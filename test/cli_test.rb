@@ -49,6 +49,12 @@ class CLITest < Minitest::Test
     end
   end
 
+  # The parts of a Rails application that RocketJob::RailsReloader asks for, in an application that does or does not
+  # reload its code.
+  RailsApplication = Struct.new(:config, :reloader, :executor, :autoloaders)
+  RailsConfig      = Struct.new(:reloading_enabled?, :reload_classes_only_on_change)
+  RailsAutoloaders = Struct.new(:main)
+
   describe RocketJob::CLI do
     describe "#run" do
       it "loads every class of a Rails application, and reloads the code that changed, before it starts the server" do
@@ -71,6 +77,29 @@ class CLITest < Minitest::Test
         RocketJob::CLI.new([]).eager_load_rails(zeitwerk_loader)
 
         zeitwerk_loader.verify
+      end
+    end
+
+    describe "#setup_reloader" do
+      after do
+        RocketJob::Worker.reloader = nil
+      end
+
+      def application(reloading_enabled:)
+        reloader = Class.new(ActiveSupport::Reloader)
+        RailsApplication.new(RailsConfig.new(reloading_enabled, true), reloader, reloader.executor, RailsAutoloaders.new)
+      end
+
+      it "reloads the code between the jobs of each worker where Rails reloads its code" do
+        RocketJob::CLI.new([]).setup_reloader(application(reloading_enabled: true))
+
+        assert_kind_of RocketJob::RailsReloader, RocketJob::Worker.reloader
+      end
+
+      it "leaves the workers without a reloader where Rails does not reload its code" do
+        RocketJob::CLI.new([]).setup_reloader(application(reloading_enabled: false))
+
+        assert_nil RocketJob::Worker.reloader
       end
     end
 

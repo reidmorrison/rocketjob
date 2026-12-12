@@ -112,8 +112,8 @@ module RocketJob
     # see RailsReloader. A job that Active Job runs goes through Rails' reloader too, which, once a file has changed,
     # unloads every class: RailsReloader also makes that reload wait for the other workers, and loads every class
     # again before they go on.
-    def setup_reloader
-      Worker.reloader = RailsReloader.new(Rails.application) if Rails.application.config.reloading_enabled?
+    def setup_reloader(application = Rails.application)
+      Worker.reloader = RailsReloader.new(application) if application.config.reloading_enabled?
     end
 
     # In a standalone environment, explicitly load config files

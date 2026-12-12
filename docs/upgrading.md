@@ -336,17 +336,19 @@ without a field that the contract requires fails its slices with `IOStreams::Err
 
 ### A server reloads code in development
 
-`bundle exec rocketjob` reloads the application's code when it changes, where Rails reloads it, such
-as in development, see [Changing a job's code](guide.html#changing-a-jobs-code). There, each worker
+`bundle exec rocketjob` reloads the application's code where Rails reloads it, such as in
+development, see [Changing a job's code](guide.html#changing-a-jobs-code). There, each worker
 reads a job and works on it in the Rails executor, as the jobs of Sidekiq and Active Job run, so the
-Active Record query cache is on while it does, and `ActiveSupport::CurrentAttributes` are cleared
-after it. Where Rails does not reload code, such as in production, workers run jobs as before.
+Active Record query cache is on while it does, for a batch job across the slices that it works on
+until it next checks for other jobs, and `ActiveSupport::CurrentAttributes` are cleared after it.
+Where Rails does not reload code, such as in production, workers run jobs as before.
 
-A server also loads all of the application's classes when it starts, as in production, also where
-`config.eager_load` is false, such as in development, and again after each reload. Before, a worker
-could read a job whose class another worker was still loading, and run it without its `perform`,
-which raised `NotImplementedError`. A file in the application that fails to load now stops the
-server from starting, in development too.
+A server also loads every class in the application's eager load paths, such as `app/jobs`, when it
+starts, as in production, also where `config.eager_load` is false, such as in development, and again
+after each reload. Before, a worker could read a job whose class another worker was still loading,
+and run it without its `perform`, which raised `NotImplementedError`. A file that fails to load, in
+the application, its engines, or a gem with a Zeitwerk loader of its own, now stops the server from
+starting, in development too.
 
 ### Removed
 
