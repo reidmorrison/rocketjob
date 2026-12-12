@@ -56,7 +56,7 @@ module RocketJob
 
       if rails?
         eager_load_rails
-        disable_rails_reloading
+        setup_reloader
       end
       Supervisor.run
     end
@@ -95,7 +95,8 @@ module RocketJob
     # threads at once: the classes in the eager load paths of the application and its engines, such as app/jobs, and
     # those of gems with a Zeitwerk loader of their own. As in production, a directory that is only in
     # `config.autoload_paths` is left to load on first use. Only the server needs it, not the commands that manage
-    # servers, such as --stop, which run no jobs.
+    # servers, such as --stop, which run no jobs. Where Rails reloads code, RailsReloader loads the application's
+    # classes again after each reload.
     #
     # Ruby makes a thread wait for a class that another thread is autoloading, but Mongoid does not: it finds a
     # subclass of RocketJob::Job by its `_type` as soon as its `class` statement starts, so a worker could read a job
@@ -107,11 +108,12 @@ module RocketJob
       end
     end
 
-    # Keeps the classes that #eager_load_rails loaded, since a server never reloads code. Where Rails reloads code,
-    # such as in development, each job that Active Job runs goes through Rails' reloader, which, once a file has
-    # changed, unloads every class while other workers run, and leaves them to autoload on first use again.
-    def disable_rails_reloading(application = Rails.application)
-      application.reloader.check = -> { false }
+    # Where Rails reloads code, such as in development, reloads the code that changed between the jobs of each worker,
+    # see RailsReloader. A job that Active Job runs goes through Rails' reloader too, which, once a file has changed,
+    # unloads every class: RailsReloader also makes that reload wait for the other workers, and loads every class
+    # again before they go on.
+    def setup_reloader
+      Worker.reloader = RailsReloader.new(Rails.application) if Rails.application.config.reloading_enabled?
     end
 
     # In a standalone environment, explicitly load config files

@@ -410,6 +410,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   its job class and properties, overridden by the supplied attributes. Only its name, pattern, job class,
   properties and archive directory are copied. Since the name and pattern must each be unique, the new
   entry is not valid until both are changed.
+- In a Rails application that reloads its code, such as in development, `bundle exec rocketjob` reloads the code
+  that changed, as `rails server` does, so that each worker runs the new code from the next job that it reads,
+  without a restart. Each worker reads a job and works on it in the Rails executor, as the jobs of Sidekiq and
+  Active Job run, and after each reload the server loads every class again before any worker reads a job.
 
 ### Fixes
 

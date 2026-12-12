@@ -47,11 +47,26 @@ ReportJob.create!
 
 The next available worker on any server picks up the job, runs `perform`, and records the result.
 
-**Note:** restart the Rocket Job servers any time a job's source code changes, so that the workers
-load the new code. In a Rails application, a server loads every class in the application's eager load
-paths, such as `app/jobs`, when it starts, in every environment, development included, and never
-reloads them. Keep job classes in those paths, rather than in a directory that is only in
-`config.autoload_paths`.
+### Changing a job's code
+
+In a Rails application that reloads its code, as it does in development (`config.enable_reloading`),
+a Rocket Job server reloads it too, as `rails server` does, so it does not need a restart after each
+change: each worker runs the new code from the next job that it reads. A reload waits for the work
+that the workers are doing to finish. A simple job runs to its end, and a worker works on the slices
+of a batch job until it next checks for other jobs, every `re_check_seconds` (60 seconds by default).
+To see changes to a batch job sooner, lower it in `config/environments/development.rb`:
+
+~~~ruby
+config.rocket_job.re_check_seconds = 5
+~~~
+
+Elsewhere, such as in production, restart the Rocket Job servers any time a job's source code
+changes, so that the workers load the new code.
+
+A server loads all of the application's classes when it starts, in every environment, and again
+after each reload. A file that fails to load after a change stops the worker that reloaded the code,
+which logs the error, and the server starts another worker in its place. The next change, such as
+the fix, reloads the code again.
 
 ### Running a job in a console
 
