@@ -9,6 +9,11 @@ module RocketJob
     attr_accessor :id, :current_filter
     attr_reader :name, :server_name
 
+    # [#wrap] Runs each pass of every worker, see #run, so that the application can reload its code between them, such
+    # as the RailsReloader that the CLI supplies when the application reloads its code, in development.
+    # Default: nil, which runs each pass on its own.
+    class_attribute :reloader, instance_accessor: false
+
     # Raised when a worker is killed so that it shutdown immediately, yet cleanly.
     #
     # Note:
@@ -96,31 +101,8 @@ module RocketJob
 
       until shutdown?
         reset_filter_if_expired
-        job = next_available_job
-
-        if job
-          # Returns true when this job has no more work immediately available,
-          # for example a batch job that has run out of slices, or was throttled.
-          no_immediate_work = job.rocket_job_work(self, false)
-
-          # Return the database connections for this thread back to the connection pool.
-          release_active_record_connections
-
-          sleep_seconds =
-            if no_immediate_work
-              # Stagger workers so that they don't all poll at the same time.
-              random_wait_interval
-            else
-              # Work was performed and more queued work is likely available,
-              # so poll again immediately rather than waiting a full interval.
-              0
-            end
-        else
-          # No work was found, so wait the full poll interval before checking again.
-          sleep_seconds = Config.max_poll_seconds
-        end
-
-        wait_for_shutdown?(sleep_seconds)
+        # Waits outside of the reloader, so that a worker without work does not hold up a reload.
+        wait_for_shutdown?(in_reloader { work_on_next_job })
       end
 
       logger.info "Stopping"
@@ -128,6 +110,40 @@ module RocketJob
       logger.fatal("Unhandled exception in job processing thread", e)
     ensure
       release_active_record_connections
+    end
+
+    # Works on the next available job, if any: one pass of #run.
+    #
+    # Returns [Float] the number of seconds to wait before the next pass.
+    def work_on_next_job
+      job = next_available_job
+      # No work was found, so wait the full poll interval before checking again.
+      return Config.max_poll_seconds unless job
+
+      # Returns true when this job has no more work immediately available,
+      # for example a batch job that has run out of slices, or was throttled.
+      no_immediate_work = job.rocket_job_work(self, false)
+
+      # Return the database connections for this thread back to the connection pool.
+      release_active_record_connections
+
+      if no_immediate_work
+        # Stagger workers so that they don't all poll at the same time.
+        random_wait_interval
+      else
+        # Work was performed and more queued work is likely available,
+        # so poll again immediately rather than waiting a full interval.
+        0
+      end
+    end
+
+    # Returns the result of the block, which it runs in the reloader, see .reloader, when there is one.
+    #
+    # The reloader reloads the application's code, when it changed, before it runs the block, and never while a
+    # worker runs one. So a pass reads its job, and works on it, with the code of one version.
+    def in_reloader(&)
+      reloader = self.class.reloader
+      reloader ? reloader.wrap(&) : yield
     end
 
     # Return the database connections for this thread back to the connection pool.

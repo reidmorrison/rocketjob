@@ -36,8 +36,8 @@ class CLITest < Minitest::Test
       steps << :eager_load_rails
     end
 
-    def disable_rails_reloading
-      steps << :disable_rails_reloading
+    def setup_reloader
+      steps << :setup_reloader
     end
 
     def perform_list_servers(_filter)
@@ -51,8 +51,8 @@ class CLITest < Minitest::Test
 
   describe RocketJob::CLI do
     describe "#run" do
-      it "loads every class of a Rails application and keeps them loaded, before it starts the server" do
-        assert_equal %i[boot_rails eager_load_rails disable_rails_reloading start_server], RailsCLI.new([]).run
+      it "loads every class of a Rails application, and reloads the code that changed, before it starts the server" do
+        assert_equal %i[boot_rails eager_load_rails setup_reloader start_server], RailsCLI.new([]).run
       end
 
       it "loads no classes of a Rails application to list the servers" do
@@ -71,16 +71,6 @@ class CLITest < Minitest::Test
         RocketJob::CLI.new([]).eager_load_rails(zeitwerk_loader)
 
         zeitwerk_loader.verify
-      end
-    end
-
-    describe "#disable_rails_reloading" do
-      it "stops Rails' reloader from reloading code" do
-        reloader    = Struct.new(:check).new(-> { true })
-        application = Struct.new(:reloader).new(reloader)
-        RocketJob::CLI.new([]).disable_rails_reloading(application)
-
-        refute reloader.check.call
       end
     end
 

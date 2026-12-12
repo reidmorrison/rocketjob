@@ -264,6 +264,65 @@ class WorkerTest < Minitest::Test
 
         assert_equal [RocketJob::Config.max_poll_seconds], worker.sleep_seconds
       end
+
+      describe "with a reloader" do
+        # Records each pass that it runs, and whether one is running, as `Rails.application.reloader.wrap` runs it.
+        let(:reloader) do
+          Class.new do
+            attr_reader :passes
+
+            def initialize
+              @passes = 0
+            end
+
+            def wrap
+              @passes += 1
+              @running = true
+              yield
+            ensure
+              @running = false
+            end
+
+            def running?
+              @running
+            end
+          end.new
+        end
+
+        let(:worker_class) do
+          Class.new(RecordingWorker) do
+            attr_reader :waited_in_reloader
+
+            def wait_for_shutdown?(timeout = nil)
+              (@waited_in_reloader ||= []) << RocketJob::Worker.reloader.running?
+              super
+            end
+          end
+        end
+
+        before do
+          RocketJob::Worker.reloader = reloader
+        end
+
+        after do
+          RocketJob::Worker.reloader = nil
+        end
+
+        it "runs each pass in the reloader, and waits outside of it" do
+          SimpleJob.create!
+          wrapper               = reloader
+          performed_in_reloader = nil
+          worker                = worker_class.new(max_polls: 2)
+          SimpleJob.stub_any_instance(:perform, -> { performed_in_reloader = wrapper.running? }) do
+            worker.run
+          end
+
+          assert performed_in_reloader
+          assert_equal 2, reloader.passes
+          assert_equal [false, false], worker.waited_in_reloader
+          assert_equal [0, RocketJob::Config.max_poll_seconds], worker.sleep_seconds
+        end
+      end
     end
 
     describe "#random_wait_interval" do
