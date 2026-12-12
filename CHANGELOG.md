@@ -418,13 +418,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 ### Fixes
 
 - `bundle exec rocketjob` loads every class in the application's eager load paths, such as `app/jobs`, before its
-  workers start, as in production, also where Rails' `config.eager_load` is false, such as in development, and keeps
-  them loaded. A worker could read a job whose class another worker was still loading, since Mongoid finds a subclass
-  of `RocketJob::Job` as soon as its `class` statement starts, and run it without the rest of its body: without its
-  `perform`, which raised `NotImplementedError`, or a batch job as a simple job. Nor does Rails' reloader unload every
-  class any more when a server runs an Active Job job after a file has changed, while other workers run. A file that
-  fails to load, in the application, its engines, or a gem with a Zeitwerk loader of its own, now stops the server from
-  starting, in development too.
+  workers start, as in production, also where Rails' `config.eager_load` is false, such as in development, and again
+  after each reload. A worker could read a job whose class another worker was still loading, since Mongoid finds a
+  subclass of `RocketJob::Job` as soon as its `class` statement starts, and run it without the rest of its body:
+  without its `perform`, which raised `NotImplementedError`, or a batch job as a simple job. Nor does Rails' reloader
+  unload every class any more when a server runs an Active Job job after a file has changed, while other workers run:
+  the reload waits for them. A file that fails to load, in the application, its engines, or a gem with a Zeitwerk
+  loader of its own, now stops the server from starting, in development too.
 - A server, `bundle exec rocketjob`, loads the Active Job adapter. Its CLI requires Rocket Job before it boots Rails,
   which loads Active Job, and Rocket Job added the adapter only when Active Job was already loaded, so with
   `config.active_job.queue_adapter = :rocket_job` loading `ActiveJob::Base` raised `NameError` in a server: it did not

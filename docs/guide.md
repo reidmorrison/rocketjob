@@ -49,24 +49,38 @@ The next available worker on any server picks up the job, runs `perform`, and re
 
 ### Changing a job's code
 
-In a Rails application that reloads its code, as it does in development (`config.enable_reloading`),
-a Rocket Job server reloads it too, as `rails server` does, so it does not need a restart after each
-change: each worker runs the new code from the next job that it reads. A reload waits for the work
-that the workers are doing to finish. A simple job runs to its end, and a worker works on the slices
-of a batch job until it next checks for other jobs, every `re_check_seconds` (60 seconds by default).
-To see changes to a batch job sooner, lower it in `config/environments/development.rb`:
+In a Rails application that reloads its code when it changes, as it does in development
+(`config.enable_reloading`, with the default `config.reload_classes_only_on_change`), a Rocket Job
+server reloads it too, as `rails server` does, so it does not need a restart after each change: each
+worker runs the new code from the next job that it reads. A reload waits for the work that the workers
+are doing to finish, and they start no other work meanwhile. A simple job runs to its end, and a
+worker works on the slices of a batch job until it next checks for other jobs, every
+`re_check_seconds` (60 seconds by default). To see changes to a batch job sooner, lower it in
+`config/environments/development.rb`:
 
 ~~~ruby
 config.rocket_job.re_check_seconds = 5
 ~~~
 
+Where Rails reloads the code before every request instead (`config.reload_classes_only_on_change =
+false`), the workers do not check for changes: the server reloads the code only after each Active
+Job job that it runs, which waits for the work of the other workers as above, so a changed Rocket
+Job job keeps its old code until then, or until the server restarts.
+
 Elsewhere, such as in production, restart the Rocket Job servers any time a job's source code
 changes, so that the workers load the new code.
 
-A server loads all of the application's classes when it starts, in every environment, and again
-after each reload. A file that fails to load after a change stops the worker that reloaded the code,
-which logs the error, and the server starts another worker in its place. The next change, such as
-the fix, reloads the code again.
+In a Rails application, a server loads every class in the application's eager load paths, such as
+`app/jobs`, when it starts, in every environment, and again after each reload, before any worker
+reads a job. Keep job classes there: one in a directory that is only in `config.autoload_paths` keeps
+the code that it was first loaded with until the server restarts, as does a job class that was
+deleted or renamed, for the jobs that are still queued. Until a file that fails to load after a
+change is fixed, each worker that tries to load it logs the error and stops, and the server starts
+others in their place, so that no job runs while its class is not loaded.
+
+In development, a job should not wait for other jobs to finish, or for threads that it starts in
+the Rails executor (`Rails.application.executor.wrap`), as with Sidekiq: a reload would wait for the
+job, and they for the reload.
 
 ### Running a job in a console
 

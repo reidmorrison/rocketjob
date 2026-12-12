@@ -139,8 +139,8 @@ module RocketJob
 
     # Returns the result of the block, which it runs in the reloader, see .reloader, when there is one.
     #
-    # The reloader reloads the application's code, when it changed, before it runs the block, and never while a
-    # worker runs one. So a pass reads its job, and works on it, with the code of one version.
+    # The reloader can reload the application's code before it runs the block, but never while a worker runs one. So
+    # a pass reads its job, and works on it, with the code of one version.
     def in_reloader(&)
       reloader = self.class.reloader
       reloader ? reloader.wrap(&) : yield
