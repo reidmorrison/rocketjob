@@ -668,6 +668,162 @@ class SchemaProposalTest < Minitest::Test
       end
     end
 
+    describe "#apply" do
+      # The :hash mode is changed to the Symbol :line, which is saved as a String.
+      let(:properties) do
+        {"input_categories" => [{"name" => "main", "format" => "csv", "allowed_columns" => %w[a], "mode" => "hash"}]}
+      end
+
+      let(:entry) do
+        RocketJob::DirmonEntry.create!(name: "Imports", job_class_name: ProposalJob.name, pattern: "in/apply/*.csv",
+                                       archive_directory: "/tmp/schema_proposal_archive", properties: properties)
+      end
+
+      let(:queued_job) do
+        job = ProposalJob.new
+        job.input_category.format          = :csv
+        job.input_category.allowed_columns = %w[a b]
+        job.save!
+        RocketJob::Job.find(job.id)
+      end
+
+      it "sets the changes in the properties of a Dirmon entry, and saves it" do
+        proposal = entry.schema_proposals.first
+
+        before, after = proposal.apply
+
+        assert_equal properties, before
+        assert_equal entry.properties, after
+        saved = RocketJob::DirmonEntry.find(entry.id).properties["input_categories"].first
+
+        assert_equal "csv", saved["format"]
+        assert_nil saved["allowed_columns"]
+        assert_equal "line", saved["mode"]
+        assert_equal [{"name" => "a"}], saved["schema"]["fields"]
+        assert_empty RocketJob::DirmonEntry.find(entry.id).schema_proposals
+        assert_equal saved["schema"], ProposalJob.from_properties(entry.properties).input_category.schema
+      end
+
+      it "shows the changes to a Dirmon entry without saving them" do
+        proposal = entry.schema_proposals.first
+
+        before, after = proposal.apply(save: false)
+
+        assert_equal properties, before
+        assert_nil after["input_categories"].first["allowed_columns"]
+        assert_equal properties, RocketJob::DirmonEntry.find(entry.id).properties
+      end
+
+      it "sets a deprecated option that the job class defines to its default, rather than removing it" do
+        klass = Class.new(ProposalJob)
+        klass.defined_input_categories = [RocketJob::Category::Input.new(format: :csv, skip_unknown: true)]
+        proposal = RocketJob::SchemaProposal.new(where: "test", category: klass.defined_input_categories.first,
+                                                 changes: {"skip_unknown" => false})
+
+        properties = klass.properties_with_schema_proposal({"input_categories" => [{"name" => "main"}]}, proposal)
+
+        assert_equal({"input_categories" => [{"name" => "main", "skip_unknown" => false}]}, properties)
+      end
+
+      it "raises for properties that no longer name the category" do
+        proposal = entry.schema_proposals.first
+        entry.properties = {"input_categories" => [{"name" => "other"}]}
+
+        error = assert_raises(ArgumentError) { proposal.apply }
+
+        assert_equal "#{proposal.where}: The properties no longer name this category", error.message
+      end
+
+      it "sets the changes in the properties of an UploadFileJob, and saves them while it is in the state it was read in" do
+        upload   = RocketJob::Jobs::UploadFileJob.create!(job_class_name: ProposalJob.name, properties: properties,
+                                                          upload_file_name: __FILE__)
+        proposal = RocketJob::Job.find(upload.id).schema_proposals.first
+
+        proposal.apply
+
+        assert_nil RocketJob::Job.find(upload.id).properties["input_categories"].first["allowed_columns"]
+      end
+
+      it "does not save the properties of an UploadFileJob that started meanwhile" do
+        upload   = RocketJob::Jobs::UploadFileJob.create!(job_class_name: ProposalJob.name, properties: properties,
+                                                          upload_file_name: __FILE__)
+        proposal = RocketJob::Job.find(upload.id).schema_proposals.first
+        RocketJob::Job.where(id: upload.id).update("$set" => {"state" => "running"})
+
+        error = assert_raises(RuntimeError) { proposal.apply }
+
+        assert_equal "#{proposal.where}: It is no longer queued, so it was not changed. Check it again.", error.message
+        assert_equal properties, RocketJob::Job.find(upload.id).properties
+      end
+
+      it "sets the changes in a category of a queued job, and saves it" do
+        proposal = queued_job.schema_proposals.first
+
+        before, after = proposal.apply
+
+        assert_equal %w[a b], before["allowed_columns"]
+        assert_nil after["allowed_columns"]
+        category = RocketJob::Job.find(queued_job.id).input_category
+
+        assert_nil category.allowed_columns
+        assert_equal(%w[a b], category.schema["fields"].map { |field| field["name"] })
+        assert_equal :csv, category.format
+      end
+
+      it "shows the changes to a queued job without saving them" do
+        proposal = queued_job.schema_proposals.first
+
+        proposal.apply(save: false)
+
+        assert_equal %w[a b], RocketJob::Job.find(queued_job.id).input_category.allowed_columns
+      end
+
+      it "does not save a queued job that a worker started meanwhile" do
+        proposal = queued_job.schema_proposals.first
+        RocketJob::Job.where(id: queued_job.id).update("$set" => {"state" => "running"})
+
+        error = assert_raises(RuntimeError) { proposal.apply }
+
+        assert_equal "#{proposal.where}: It is no longer queued, so it was not changed. Check it again.", error.message
+        assert_equal %w[a b], RocketJob::Job.find(queued_job.id).input_category.allowed_columns
+      end
+
+      it "is identified by its owner" do
+        assert_equal [entry.id], entry.schema_proposals.map(&:owner_id)
+        assert_nil proposal(input(format: :csv, allowed_columns: %w[a])).owner_id
+      end
+
+      it "raises for a job class, whose code is changed instead" do
+        proposal = proposal(input(format: :csv, allowed_columns: %w[a]))
+
+        refute_predicate proposal, :applicable?
+        error = assert_raises(ArgumentError) { proposal.apply }
+        assert_equal "#{proposal.where}: Change the code of the job class", error.message
+      end
+
+      it "raises for a proposal with an error, or without changes" do
+        with_error = RocketJob::SchemaProposal.new(where: "here", error: "Bad", changes: {"skip_unknown" => false})
+        unchanged  = RocketJob::SchemaProposal.new(where: "here")
+        [with_error, unchanged].each { |proposal| proposal.owner = entry }
+
+        refute_predicate with_error, :applicable?
+        refute_predicate unchanged, :applicable?
+        assert_equal "here: Bad", assert_raises(ArgumentError) { with_error.apply }.message
+        assert_equal "here: Nothing to apply", assert_raises(ArgumentError) { unchanged.apply }.message
+      end
+
+      it "raises, without changing its owner, for a category that would not be valid" do
+        entry.properties = {"input_categories" => [{"name" => "main", "mode" => "hash", "slice_size" => nil}]}
+        entry.save!(validate: false)
+        proposal = RocketJob::DirmonEntry.find(entry.id).schema_proposals.first
+
+        error = assert_raises(ArgumentError) { proposal.apply }
+
+        assert_equal "#{proposal.where}: Slice size can't be blank", error.message
+        assert_equal "hash", RocketJob::DirmonEntry.find(entry.id).properties["input_categories"].first["mode"]
+      end
+    end
+
     describe "an OnDemandBatchJob" do
       it "says when its code names a deprecated option" do
         job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: "upload(file, allowed_columns: %w[a])")

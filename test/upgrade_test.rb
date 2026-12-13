@@ -49,6 +49,47 @@ class UpgradeTest < Minitest::Test
       job
     end
 
+    # Returns [BSON::ObjectId] the id of a batch job saved as Rocket Job 5 saved it, with the names of its categories as
+    # BSON Symbols.
+    def saved_by_v5(state: "completed")
+      id = BSON::ObjectId.new
+      RocketJob::Job.collection.insert_one(
+        "_id"              => id,
+        "_type"            => BatchJob.name,
+        "state"            => state,
+        "input_categories" => [BSON::Symbol::Raw.new("main")]
+      )
+      id
+    end
+
+    # Returns [Object] the categories that the saved job holds, as the database returns them.
+    def saved_input_categories(id)
+      RocketJob::Job.collection.find("_id" => id).first["input_categories"]
+    end
+
+    # Loads the rake tasks into a new rake application, with a Rails application, and Zeitwerk, that add :rails and
+    # :zeitwerk to the supplied Array when they load every class, and yields. Rails is not loaded in these tests, nor
+    # Zeitwerk, which Rails loads.
+    def with_rake_tasks(loaded)
+      application = Object.new
+      application.define_singleton_method(:eager_load!) { loaded << :rails }
+      rails = Module.new
+      rails.define_singleton_method(:application) { application }
+      Object.const_set(:Rails, rails)
+      loader = Module.new
+      loader.define_singleton_method(:eager_load_all) { loaded << :zeitwerk }
+      Object.const_set(:Zeitwerk, Module.new).const_set(:Loader, loader)
+      rake = Rake.application
+      Rake.application = Rake::Application.new
+      Rake::Task.define_task(:environment)
+      load File.expand_path("../lib/rocket_job/tasks/upgrade.rake", __dir__)
+      yield
+    ensure
+      Rake.application = rake
+      Object.send(:remove_const, :Rails) if defined?(Rails)
+      Object.send(:remove_const, :Zeitwerk) if defined?(Zeitwerk)
+    end
+
     describe ".report" do
       it "says when nothing was found" do
         assert_equal RocketJob::Upgrade::NOTHING_FOUND, RocketJob::Upgrade.report([])
@@ -74,14 +115,7 @@ class UpgradeTest < Minitest::Test
 
     describe ".v5_jobs" do
       it "lists a batch job whose categories Rocket Job 5 saved" do
-        id = BSON::ObjectId.new
-        # Rocket Job 5 saved the names of the categories as BSON Symbols.
-        RocketJob::Job.collection.insert_one(
-          "_id"              => id,
-          "_type"            => BatchJob.name,
-          "state"            => "completed",
-          "input_categories" => [BSON::Symbol::Raw.new("main")]
-        )
+        id     = saved_by_v5
         modern = BatchJob.create!
 
         findings = RocketJob::Upgrade.v5_jobs
@@ -99,7 +133,8 @@ class UpgradeTest < Minitest::Test
         findings = RocketJob::Upgrade.paused_jobs
 
         assert_equal ["UpgradeTest::SimpleJob #{job.id} (paused)"], findings.map(&:where)
-        assert_match(/Unset its started_at, so that it resumes to queued/, findings.first.notes.first)
+        assert_match(/Unset its started_at, such as with rocket_job:upgrade:apply, so that it resumes to queued/,
+                     findings.first.notes.first)
       end
 
       it "leaves out a paused job without a start, and one that can be paused while it runs" do
@@ -164,33 +199,140 @@ class UpgradeTest < Minitest::Test
       end
     end
 
+    describe ".apply" do
+      let(:entry) do
+        RocketJob::DirmonEntry.create!(
+          name:              "Imports",
+          job_class_name:    BatchJob.name,
+          pattern:           "test/files/upgrade/*.csv",
+          archive_directory: "/tmp/upgrade_archive",
+          properties:        {"input_categories" => [{"name" => "main", "format" => "csv", "allowed_columns" => %w[a]}]}
+        )
+      end
+
+      it "says when there is nothing to change" do
+        assert_equal RocketJob::Upgrade::NOTHING_TO_APPLY, RocketJob::Upgrade.apply([])
+      end
+
+      it "shows each change without making it" do
+        paused = saved(SimpleJob, state: :paused, started_at: Time.now)
+        v5_id  = saved_by_v5
+        findings = entry.schema_proposals + RocketJob::Upgrade.paused_jobs + RocketJob::Upgrade.v5_jobs
+
+        out = RocketJob::Upgrade.apply(findings)
+
+        assert out.start_with?("Dirmon entry \"Imports\" #{entry.id}, input category main, in its properties\n  Before: "), out
+        assert_includes out, "UpgradeTest::SimpleJob #{paused.id} (paused)\n  Before: "
+        assert_includes out, "UpgradeTest::BatchJob #{v5_id} (completed)\n  Before: "
+        refute_includes out, "Changed."
+        assert out.end_with?("Would change 3. Review each change, then run again with confirm: true, or CONFIRM=true " \
+                             "with the rake task, to make them."), out
+        assert_equal %w[a], RocketJob::DirmonEntry.find(entry.id).properties["input_categories"].first["allowed_columns"]
+        assert RocketJob::Job.find(paused.id).started_at
+        assert_equal [:main], saved_input_categories(v5_id)
+      end
+
+      it "makes each change when confirmed" do
+        paused = saved(SimpleJob, state: :paused, started_at: Time.now)
+        v5_id  = saved_by_v5
+        findings = entry.schema_proposals + RocketJob::Upgrade.paused_jobs + RocketJob::Upgrade.v5_jobs
+
+        out = RocketJob::Upgrade.apply(findings, confirm: true)
+
+        assert_equal 3, out.scan("\n  Changed.").size, out
+        assert out.end_with?("Changed 3 of 3."), out
+        assert_nil RocketJob::DirmonEntry.find(entry.id).properties["input_categories"].first["allowed_columns"]
+        assert_nil RocketJob::Job.find(paused.id).started_at
+        assert_equal "main", saved_input_categories(v5_id).first["name"]
+        assert_empty RocketJob::Upgrade.paused_jobs
+        assert_empty RocketJob::Upgrade.v5_jobs
+      end
+
+      it "makes only the changes of the document with the supplied id" do
+        paused = saved(SimpleJob, state: :paused, started_at: Time.now)
+        findings = entry.schema_proposals + RocketJob::Upgrade.paused_jobs + RocketJob::Upgrade.singleton_jobs
+
+        out = RocketJob::Upgrade.apply(findings, confirm: true, only: paused.id.to_s)
+
+        assert out.start_with?("UpgradeTest::SimpleJob #{paused.id} (paused)\n"), out
+        assert out.end_with?("Changed 1 of 1."), out
+        assert_equal %w[a], RocketJob::DirmonEntry.find(entry.id).properties["input_categories"].first["allowed_columns"]
+        assert_equal RocketJob::Upgrade::NOTHING_TO_APPLY, RocketJob::Upgrade.apply(findings, only: BSON::ObjectId.new)
+      end
+
+      it "shows a change that fails, and makes the others" do
+        resumed  = saved(SimpleJob, state: :paused, started_at: Time.now)
+        paused   = saved(SimpleJob, state: :paused, started_at: Time.now)
+        findings = RocketJob::Upgrade.paused_jobs
+        RocketJob::Job.where(id: resumed.id).update("$set" => {"state" => "running"})
+
+        out = RocketJob::Upgrade.apply(findings, confirm: true)
+
+        assert_includes out, "UpgradeTest::SimpleJob #{resumed.id} (paused)\n  Not changed: RuntimeError: " \
+                             "UpgradeTest::SimpleJob #{resumed.id}: It is no longer paused, so it was not changed."
+        assert out.end_with?("Changed 1 of 2."), out
+        assert_nil RocketJob::Job.find(paused.id).started_at
+        assert RocketJob::Job.find(resumed.id).started_at
+      end
+
+      it "counts the findings to change by hand" do
+        saved(SimpleJob, state: :paused, started_at: Time.now)
+        saved(SingletonJob, state: :queued)
+        saved(SingletonJob, state: :paused)
+        findings = RocketJob::Upgrade.paused_jobs + RocketJob::Upgrade.singleton_jobs
+
+        out = RocketJob::Upgrade.apply(findings)
+
+        assert out.end_with?("1 more to change by hand, such as in the code of a job class: see " \
+                             "rocket_job:upgrade:check, or RocketJob::Upgrade.report."), out
+      end
+    end
+
     describe "rocket_job:upgrade:check" do
       it "loads the application's classes, and those of gems with a Zeitwerk loader, then prints the report" do
-        loaded      = []
-        application = Object.new
-        application.define_singleton_method(:eager_load!) { loaded << :rails }
-        rails = Module.new
-        rails.define_singleton_method(:application) { application }
-        Object.const_set(:Rails, rails)
-        # Rails is not loaded in these tests, nor Zeitwerk, which Rails loads.
-        loader = Module.new
-        loader.define_singleton_method(:eager_load_all) { loaded << :zeitwerk }
-        Object.const_set(:Zeitwerk, Module.new).const_set(:Loader, loader)
-        rake = Rake.application
-        Rake.application = Rake::Application.new
-        Rake::Task.define_task(:environment)
-        load File.expand_path("../lib/rocket_job/tasks/upgrade.rake", __dir__)
-
-        out, = RocketJob::Upgrade.stub(:report, "The report") do
-          capture_io { Rake::Task["rocket_job:upgrade:check"].invoke }
+        loaded = []
+        out    = nil
+        with_rake_tasks(loaded) do
+          out, = RocketJob::Upgrade.stub(:report, "The report") do
+            capture_io { Rake::Task["rocket_job:upgrade:check"].invoke }
+          end
         end
 
         assert_equal %i[rails zeitwerk], loaded
         assert_equal "The report\n", out
+      end
+    end
+
+    describe "rocket_job:upgrade:apply" do
+      def apply_task(env)
+        calls = []
+        out   = nil
+        apply = lambda do |confirm:, only:|
+          calls << [confirm, only]
+          "The changes"
+        end
+        with_rake_tasks(calls) do
+          ENV.update(env)
+          out, = RocketJob::Upgrade.stub(:apply, apply) do
+            capture_io { Rake::Task["rocket_job:upgrade:apply"].invoke }
+          end
+        end
+        [calls, out]
       ensure
-        Rake.application = rake
-        Object.send(:remove_const, :Rails) if defined?(Rails)
-        Object.send(:remove_const, :Zeitwerk) if defined?(Zeitwerk)
+        env.each_key { |key| ENV.delete(key) }
+      end
+
+      it "loads the application's classes, then shows the changes without making them" do
+        calls, out = apply_task("CONFIRM" => nil, "ONLY" => nil)
+
+        assert_equal [:rails, :zeitwerk, [false, nil]], calls
+        assert_equal "The changes\n", out
+      end
+
+      it "makes the changes with CONFIRM=true, only for the document with the id in ONLY" do
+        calls, = apply_task("CONFIRM" => "true", "ONLY" => "abc")
+
+        assert_equal [:rails, :zeitwerk, [true, "abc"]], calls
       end
     end
   end

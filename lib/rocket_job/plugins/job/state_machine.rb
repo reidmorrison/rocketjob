@@ -123,6 +123,19 @@ module RocketJob
           pausable
         end
 
+        # Clears the start of the last run of this paused job, as a job that is queued again forgets it, and saves it
+        # while it is still paused, so that it resumes to queued. For a job that was paused while queued after it ran
+        # before, such as one that failed and was retried, which resumes to running otherwise, where no worker runs it,
+        # see #pausable_while_running?.
+        #
+        # Returns [true|false] whether it was saved: false once it is no longer paused.
+        def clear_started_at_while_paused!
+          return false unless paused?
+
+          rocket_job_clear_started_at
+          rocket_job_save_in_state(:started_at, :worker_name)
+        end
+
         private
 
         # Sets the exception child object for this job based on the

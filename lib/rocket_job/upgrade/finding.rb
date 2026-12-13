@@ -9,9 +9,33 @@ module RocketJob
       # Returns [Array<String>] what Rocket Job 8 does with it, and what to change.
       attr_reader :notes
 
-      def initialize(where:, notes:)
-        @where = where
-        @notes = notes
+      # Returns [BSON::ObjectId|nil] the id of the saved document that it is about, such as to apply only the changes of
+      # one job, see RocketJob::Upgrade.apply.
+      attr_reader :owner_id
+
+      # The block, when supplied, makes the change, see #apply: it is given whether to save it, and returns what the
+      # document held before and after.
+      def initialize(where:, notes:, owner_id: nil, &change)
+        @where    = where
+        @notes    = notes
+        @owner_id = owner_id
+        @change   = change
+      end
+
+      # Returns [true|false] whether #apply can make the change, rather than a person, see #notes.
+      def applicable?
+        !@change.nil?
+      end
+
+      # Makes the change, which is saved unless `save` is false, so that it can be shown without making it.
+      #
+      # Returns [Array<Hash>] what the document held before and after.
+      #
+      # Raises ArgumentError when the change is for a person to make, see #applicable?.
+      def apply(save: true)
+        raise(ArgumentError, "#{where}: Change it by hand") unless applicable?
+
+        @change.call(save)
       end
 
       # Returns [String] the finding to show to people, as RocketJob::SchemaProposal#to_s shows a proposal.
