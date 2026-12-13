@@ -18,10 +18,9 @@ services:
   grafana:
     environment:
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/rocket_job.json
-    volumes: !override
-      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+    # Replaces only the stack's mount of its dashboards, by its target, keeping its other mounts as they are.
+    volumes:
       - dashboards:/var/lib/grafana/dashboards:ro
-      - grafana-data:/var/lib/grafana
     ports: !override
       - "127.0.0.1:${GRAFANA_PORT:-3401}:3000"
     depends_on:

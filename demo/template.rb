@@ -8,7 +8,7 @@
 
 gem "rails_semantic_logger", "~> 6.0.0.beta1"
 gem "mongoid", "~> 9.1"
-gem "rocketjob", path: "/rocketjob"
+gem "rocketjob", path: File.expand_path("..", __dir__)
 
 # Rocket Job's jobs and slices are in MongoDB, in the compose file's mongodb service.
 def add_mongoid_config

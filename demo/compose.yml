@@ -31,10 +31,10 @@ services:
       retries: 30
 
   # Copies the dashboards that the generators wrote into the demo app, Rails Semantic Logger's and Rocket Job's,
-  # into the volume that Grafana loads them from, then exits.
+  # into the volume that Grafana loads them from, in place of those of an earlier build, then exits.
   dashboards:
     image: rocketjob-demo
-    command: ["sh", "-c", "cp -R observability/grafana/dashboards/. /dashboards/"]
+    command: ["sh", "-c", "find /dashboards -mindepth 1 -delete && cp -R observability/grafana/dashboards/. /dashboards/"]
     volumes:
       - dashboards:/dashboards
 
@@ -44,12 +44,13 @@ services:
       context: ..
       dockerfile: demo/Dockerfile
     image: rocketjob-demo
-    # The version of the servers, in service.version, is the time they started, as a deploy would set it.
+    # The version of the servers, in service.version, is the minute they started, as a deploy would set it: to the
+    # minute, so that both replicas, which start a moment apart, nearly always report the same one.
     command:
       - sh
       - -c
       - >-
-        export OTEL_RESOURCE_ATTRIBUTES="service.version=$$(date -u +%Y-%m-%dT%H:%M:%SZ)" &&
+        export OTEL_RESOURCE_ATTRIBUTES="service.version=$$(date -u +%Y-%m-%dT%H:%MZ)" &&
         exec bundle exec rocketjob --workers 5
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
