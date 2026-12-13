@@ -315,14 +315,24 @@ module RocketJob
           run_at || created_at
         end
 
-        # Returns [Time|nil] when this job became ready to run, for how long it waited for a worker: the time that it
-        # was scheduled to run at, or else when it was created. Nil for a job without a `run_at` that has started
-        # before, such as one that failed and was retried, or that was paused and resumed, since when it became ready
-        # to run again is not kept. The Retry plugin schedules each retry with a `run_at`.
-        def ready_at
-          return run_at if run_at
-
-          created_at unless started_at
+        # Returns [Time|nil] when this job became ready to run, for how long it waited for a worker:
+        # - A job that has not started: when it was created, or the time that it was scheduled to run at, if later.
+        # - A job that started before, such as one that failed: the time that it was scheduled to run at, when that is
+        #   after it last started, as the Retry plugin schedules each retry. Otherwise nil, such as for a job retried
+        #   by hand, since when it became ready to run again is not kept.
+        # A job requeued from a server that died is no longer started, so it is ready from when it first was, and so
+        # is a batch job retried by hand after its before_batch callbacks failed, which starts afresh.
+        #
+        # last_started_at: [Time|nil] when this job last started, by default its `started_at`: before it starts again,
+        #   see Plugins::Job::Instrumentation, which reads it as starting the job replaces it.
+        #
+        # Named after Rocket Job, as a job class may have a field or method named `ready_at` of its own.
+        def rocket_job_ready_at(last_started_at = started_at)
+          if last_started_at
+            run_at if run_at && run_at > last_started_at
+          else
+            [run_at, created_at].compact.max
+          end
         end
 
         # Returns [Hash] the attributes of this job to show to people, for example in Rocket Job Mission Control,

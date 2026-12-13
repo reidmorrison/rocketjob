@@ -191,13 +191,9 @@ module RocketJob
         # Job failed during throttle execution?
         next if job.failed?
 
-        # Start this job! When it became ready to run is read first, since starting it sets its `started_at`.
-        ready_at = job.ready_at
+        # Start this job!
         job.fail_on_exception! { job.start!(name) }
-        next unless job.running?
-
-        Metrics.queue_wait(job.class, ready_at, job.started_at)
-        return job
+        return job if job.running?
       end
     end
 

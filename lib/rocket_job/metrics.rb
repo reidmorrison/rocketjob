@@ -85,9 +85,9 @@ module RocketJob
 
     # Records how long a job of the supplied class waited for a worker, from `ready_at`, when it became ready to run,
     # until `started_at`. Never negative, as the clock of the host that created the job can be ahead of this one's.
-    # Records nothing without `ready_at`, when it is not known.
+    # Records nothing without `ready_at`, when it is not known, or without `started_at`.
     def self.queue_wait(job_class, ready_at, started_at = Time.now)
-      return unless ready_at && collecting?
+      return unless ready_at && started_at && collecting?
 
       logger.time(QUEUE_DURATION, duration: milliseconds(started_at - ready_at), dimensions: job_dimensions(job_class))
     end
@@ -135,11 +135,6 @@ module RocketJob
     # Returns [Hash] the dimensions of every metric about a job of the supplied class.
     def self.job_dimensions(job_class)
       {"messaging.system.name" => SYSTEM, "rocket_job.job.class" => class_name(job_class)}
-    end
-
-    # Returns [String] the error.type of an exception: its class's name.
-    def self.error_type(exception)
-      class_name(exception.class)
     end
 
     # Returns [String] the name of the supplied class, or a String as it is, or OTHER for a class without a name.
