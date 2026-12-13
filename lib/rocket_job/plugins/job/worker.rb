@@ -86,10 +86,11 @@ module RocketJob
           end
         end
 
-        # Returns [Hash] the named tags of every entry logged while this job runs, by any logger: its id, as `job_id`,
-        # the name that Rails Semantic Logger's Logs dashboard filters by.
+        # Returns [Hash] the named tags of every entry logged while this job runs, by any logger: the class whose code it
+        # runs, see #rocket_job_class_name, as `job_class`, and its id, as `job_id`, the names that Active Job uses, and
+        # that Rails Semantic Logger's Logs dashboard filters by.
         def rocket_job_log_tags
-          {job_id: id.to_s}
+          {job_class: rocket_job_class_name, job_id: id.to_s}
         end
 
         # Works on this job

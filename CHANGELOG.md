@@ -217,8 +217,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   the record and `end_id` to `nil`, without raising.
 - Each log entry written while a job runs is tagged with the job's id as `job_id`, rather than `job`, which is the
   name that Rails Semantic Logger's Logs dashboard filters by. Searches and alerts on the `job` tag must use `job_id`.
-  A job that Active Job runs on Rocket Job is tagged with the id that Active Job gave it as `job_id`, as Active Job
-  tags the entries that the job logs itself, and with its own id as `provider_job_id`. The entry with which Dirmon
+  Each entry is also tagged with the job's class as `job_class`, which the Logs dashboard filters by too.
+  A job that Active Job runs on Rocket Job is tagged with the class of the Active Job as `job_class` and the id that
+  Active Job gave it as `job_id`, as Active Job tags the entries that the job logs itself, and with its own id as
+  `provider_job_id`. The entry with which Dirmon
   logs an Upload File Job that it creates names the id of the job that it will upload into as `downstream_job_id`,
   where it was `job_id`.
 - Rocket Job's metrics are renamed to follow the OpenTelemetry semantic conventions, such as

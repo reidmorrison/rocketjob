@@ -1335,7 +1335,8 @@ A blank row of a file is `nil`, as `return if row.nil?` checks. A job with a con
 one: the row is skipped, and still counts, so the numbers of the records after it are unchanged, see
 [Declaring what perform receives](#declaring-what-perform-receives).
 
-Each log entry written while a record is processed is tagged with the job's id as `job_id`, its
+Each log entry written while a record is processed is tagged with the job's class as `job_class`, its
+id as `job_id`, its
 `record`, and its `line` when it has one, so that support staff can find the row in its file.
 
 A slice answers the same numbers for each of its records, counting from 0, such as to find the row of a

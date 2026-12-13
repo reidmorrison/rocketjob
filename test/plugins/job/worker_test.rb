@@ -74,25 +74,25 @@ module Plugins
             assert_equal 15, @job.result
           end
 
-          it "tags the log entries of the job with its id, as job_id" do
+          it "tags the log entries of the job with its class, as job_class, and its id, as job_id" do
             @job = SumJob.new(first: 1, second: 2)
-            tags = @job.stub(:perform, -> { SemanticLogger.named_tags.slice(:job, :job_id) }) do
+            tags = @job.stub(:perform, -> { SemanticLogger.named_tags.slice(:job, :job_class, :job_id) }) do
               @job.perform_now
             end
 
-            assert_equal({job_id: @job.id.to_s}, tags)
+            assert_equal({job_class: SumJob.name, job_id: @job.id.to_s}, tags)
           end
 
-          it "tags the log entries of a job that fails with its id, as job_id" do
+          it "tags the log entries of a job that fails with its class and id" do
             @job = SumJob.new(first: 1, second: 2)
             tags = nil
             @job.stub(:perform, -> { raise(ArgumentError, "Report store unavailable") }) do
-              @job.stub(:fail, ->(*) { tags = SemanticLogger.named_tags.slice(:job, :job_id) }) do
+              @job.stub(:fail, ->(*) { tags = SemanticLogger.named_tags.slice(:job, :job_class, :job_id) }) do
                 assert_raises(ArgumentError) { @job.perform_now }
               end
             end
 
-            assert_equal({job_id: @job.id.to_s}, tags)
+            assert_equal({job_class: SumJob.name, job_id: @job.id.to_s}, tags)
           end
 
           it "converts type" do

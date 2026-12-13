@@ -317,16 +317,16 @@ module Batch
           assert_equal [[nil, {"record" => 1}], [nil, {"record" => 2}]], job.output.collect(&:to_a).flatten(1)
         end
 
-        it "tags the log entries of each record with the id of the job, as job_id" do
+        it "tags the log entries of each record with the class and id of the job, as job_class and job_id" do
           job = RecordNumberJob.new
           job.upload do |records|
             records << "first"
           end
-          job.stub(:perform, ->(_record) { SemanticLogger.named_tags.slice(:job, :job_id) }) do
+          job.stub(:perform, ->(_record) { SemanticLogger.named_tags.slice(:job, :job_class, :job_id) }) do
             job.perform_now
           end
 
-          assert_equal [{"job_id" => job.id.to_s}], job.output.collect(&:to_a).flatten(1)
+          assert_equal [{"job_class" => RecordNumberJob.name, "job_id" => job.id.to_s}], job.output.collect(&:to_a).flatten(1)
         end
 
         it "process multi-record file with record_counts" do
