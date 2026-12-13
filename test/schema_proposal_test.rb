@@ -617,6 +617,20 @@ class SchemaProposalTest < Minitest::Test
                      proposal.error)
       end
 
+      it "naming a category that the job class does not have say so, also without a deprecated option" do
+        entry = RocketJob::DirmonEntry.new(
+          name:           "Imports",
+          job_class_name: ProposalJob.name,
+          properties:     {"input_categories" => [{"name" => "other", "format" => "csv"}]}
+        )
+
+        proposal = entry.schema_proposals.first
+
+        assert_equal "Dirmon entry \"Imports\" #{entry.id}, input category other, in its properties", proposal.where
+        assert_match(/\ASchemaProposalTest::ProposalJob has no input category other, so a job cannot be built/,
+                     proposal.error)
+      end
+
       it "that the job class raises for say so as one proposal, rather than raise" do
         properties = {"input_categories" => [{"name" => "main", "format" => "csv", "skip_unknown" => true, "no_such_option" => 1}]}
         entry      = RocketJob::DirmonEntry.new(name: "Imports", job_class_name: ProposalJob.name, pattern: "in/*.csv",

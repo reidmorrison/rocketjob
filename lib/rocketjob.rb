@@ -40,6 +40,7 @@ module RocketJob
   autoload :ThreadWorker,            "rocket_job/thread_worker"
   autoload :ThrottleDefinition,      "rocket_job/throttle_definition"
   autoload :ThrottleDefinitions,     "rocket_job/throttle_definitions"
+  autoload :Upgrade,                 "rocket_job/upgrade"
   autoload :WorkerPool,              "rocket_job/worker_pool"
 
   module Category

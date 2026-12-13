@@ -60,6 +60,11 @@ module RocketJob
         queued? || paused? || (running? && (sub_state == :processing))
       end
 
+      # Returns [true] since a batch job can be paused while it processes its slices, see #pausable?.
+      def pausable_while_running?
+        true
+      end
+
       private
 
       # Is this job still being processed
