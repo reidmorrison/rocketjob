@@ -443,7 +443,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - In a Rails application that reloads its code, such as in development, `bundle exec rocketjob` reloads the code
   that changed, as `rails server` does, so that each worker runs the new code from the next job that it reads,
   without a restart. Each worker reads a job and works on it in the Rails executor, as the jobs of Sidekiq and
-  Active Job run, and after each reload the server loads every class again before any worker reads a job.
+  Active Job run, and after each reload the server loads the application's classes again before any worker reads a
+  job.
 
 ### Fixes
 
@@ -451,14 +452,17 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `queued`. It went straight to `running`, as a job paused while it ran does, with no worker to run it, and stayed
   there. Pausing a queued job now clears its `started_at`, as `requeue` does. A job that v7 paused this way still
   resumes to `running`: see the upgrade guide.
-- `bundle exec rocketjob` loads every class in the application's eager load paths, such as `app/jobs`, before its
-  workers start, as in production, also where Rails' `config.eager_load` is false, such as in development, and again
-  after each reload. A worker could read a job whose class another worker was still loading, since Mongoid finds a
+- `bundle exec rocketjob` loads the Rails application as Rails does in production before its workers start, also
+  where Rails' `config.eager_load` is false, such as in development: it runs the `before_eager_load` hooks, such as
+  those of `config.before_eager_load`, loads every class in the eager load paths, such as `app/jobs`, and has each
+  framework and engine in `config.eager_load_namespaces` load itself. After each reload it loads the application's
+  classes again. A worker could read a job whose class another worker was still loading, since Mongoid finds a
   subclass of `RocketJob::Job` as soon as its `class` statement starts, and run it without the rest of its body:
   without its `perform`, which raised `NotImplementedError`, or a batch job as a simple job. Nor does Rails' reloader
   unload every class any more when a server runs an Active Job job after a file has changed, while other workers run:
   the reload waits for them. A file that fails to load, in the application, its engines, or a gem with a Zeitwerk
-  loader of its own, now stops the server from starting, in development too.
+  loader of its own, now stops the server from starting, in development too, as does a `before_eager_load` hook that
+  raises.
 - A server, `bundle exec rocketjob`, loads the Active Job adapter before the application's configuration runs, as
   other Rails processes do, such as `rails server`. Its CLI requires Rocket Job before it boots Rails, which loads
   Active Job, and Rocket Job added the adapter only when Active Job was already loaded, so with

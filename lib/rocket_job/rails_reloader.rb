@@ -3,10 +3,12 @@ module RocketJob
   # as in development, between the passes of the workers of a server, see Worker.reloader, as Sidekiq and Active Job
   # reload it between jobs.
   #
-  # After each reload it loads every class again, see CLI#eager_load_rails, before any worker reads a job, as Rails does
-  # itself when `config.eager_load` is true. Mongoid keeps a reference to each subclass of RocketJob::Job, which is
-  # never reloaded, so until the class of a job is loaded again a worker would read the job with the class that was
-  # unloaded, and run the code from before the change.
+  # After each reload it loads the classes of the application's main autoloader again before any worker reads a job,
+  # as Rails does itself after a reload when `config.eager_load` is true. A reload unloads only those, the classes in
+  # the autoload paths of the application and its engines, so, as in Rails, the rest of what CLI#eager_load_rails did
+  # when the server started, such as running the `before_eager_load` hooks, is not done again. Mongoid keeps a
+  # reference to each subclass of RocketJob::Job, which is never reloaded, so until the class of a job is loaded again
+  # a worker would read the job with the class that was unloaded, and run the code from before the change.
   class RailsReloader
     include SemanticLogger::Loggable
 
@@ -25,7 +27,8 @@ module RocketJob
       reloader   = application.reloader
       # Not loaded from the unload until every class is loaded again, also when one of them fails to load.
       reloader.before_class_unload { loaded.make_false }
-      # When Rails eager loads, it loads every class again itself, after which this loads none.
+      # When Rails eager loads, it registers the same load itself, which then loads none, since this one, registered
+      # after it, runs before it.
       reloader.after_class_unload do
         RailsReloader.logger.measure_info("Loaded every class again after a reload") { autoloader.eager_load }
         loaded.make_true
