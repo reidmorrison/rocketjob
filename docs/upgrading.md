@@ -364,9 +364,9 @@ gem "rocketjob"
 ~~~
 
 Once a metric appender is added, Semantic Logger v6 records the metric of a log or `measure_*` call
-whatever the log level, so the duration of each job, slice and batch callback is recorded also on a
-server started with `--log_level warn`, where v7 recorded it only when its `Completed` entry was
-logged. See
+whatever the log level, so each metric that Rocket Job records, such as the duration of each job, is
+recorded also on a server started with `--log_level warn`, where Rocket Job v7, on Semantic Logger
+v5, recorded it only when its log entry was logged. See
 [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6)
 for its other changes.
 
