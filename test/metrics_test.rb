@@ -64,6 +64,39 @@ class MetricsTest < Minitest::Test
     end
   end
 
+  class RetryingImportJob < RocketJob::Job
+    include RocketJob::Batch
+    include RocketJob::Plugins::Retry
+
+    self.retry_limit = 2
+
+    before_batch :prepare
+
+    def perform(record)
+      record
+    end
+
+    private
+
+    def prepare
+      raise(ArgumentError, "Lookup table unavailable")
+    end
+  end
+
+  class PausableJob < RocketJob::Job
+    self.pausable = true
+
+    def perform
+    end
+  end
+
+  class WindowJob < RocketJob::Job
+    include RocketJob::Plugins::ProcessingWindow
+
+    def perform
+    end
+  end
+
   describe RocketJob::Metrics do
     include SemanticLogger::Test::Minitest
 
@@ -191,6 +224,49 @@ class MetricsTest < Minitest::Test
 
         refute(metrics.any? { |metric| metric.name == "rocket_job.job.duration" })
       end
+
+      it "records the run of a job paused while it ran, once it is aborted" do
+        job = PausableJob.create!
+        job.start!
+        job.pause!
+        metrics = semantic_logger_metrics { job.abort! }
+
+        assert_metric(metrics, name: "rocket_job.job.duration", dimensions: ->(dimensions) { dimensions["error.type"] == "aborted" })
+      end
+
+      it "records nothing for a job paused before it started, once it is aborted" do
+        job = PausableJob.create!
+        job.pause!
+        metrics = semantic_logger_metrics { job.abort! }
+
+        refute(metrics.any? { |metric| metric.name == "rocket_job.job.duration" })
+      end
+
+      it "records nothing for a job aborted while queued, after an event that it refused while it ran" do
+        job = PausableJob.create!
+        job.start!("host:1234:3")
+        job.pause!
+        assert_raises(AASM::InvalidTransition) { job.complete! }
+        job.resume!
+        job.worker_name = "host:1234:3"
+        job.requeue!("host:1234")
+        metrics = semantic_logger_metrics { job.abort! }
+
+        refute(metrics.any? { |metric| metric.name == "rocket_job.job.duration" })
+      end
+
+      it "records a run once, when it fails, and not again when the failed job is aborted" do
+        job     = ReportJob.create!(fail_with: "yes")
+        metrics = semantic_logger_metrics do
+          job.start!
+          job.rocket_job_work(RocketJob::Worker.new, false)
+          job.abort!
+        end
+
+        error_types = metrics.select { |metric| metric.name == "rocket_job.job.duration" }.map { |metric| metric.dimensions["error.type"] }
+
+        assert_equal %w[ArgumentError], error_types
+      end
     end
 
     describe "batch jobs" do
@@ -225,7 +301,21 @@ class MetricsTest < Minitest::Test
         refute(metrics.any? { |metric| metric.name == "messaging.process.duration" }, "A batch job is not one message")
       end
 
-      it "adds error.type to a slice that failed, and counts none of its records" do
+      it "records the run of a batch job whose before_batch failed, which the Retry plugin queues again" do
+        job = RetryingImportJob.new
+        job.upload { |records| records << "a" }
+        metrics = semantic_logger_metrics do
+          job.start
+          job.rocket_job_work(RocketJob::Worker.new, false)
+        end
+
+        assert_predicate job, :queued?
+        assert_metric(metrics, name: "rocket_job.job.duration", dimensions: ->(dimensions) { dimensions["error.type"] == "ArgumentError" })
+      ensure
+        job&.cleanup!
+      end
+
+      it "adds error.type to a slice that failed, and counts the records it processed before the failure" do
         job = ImportJob.new
         job.upload { |records| %w[a bad].each { |record| records << record } }
         metrics = semantic_logger_metrics do
@@ -234,7 +324,7 @@ class MetricsTest < Minitest::Test
         end
 
         assert_metric(metrics, name: "rocket_job.slice.duration", dimensions: ->(dimensions) { dimensions["error.type"] == "ArgumentError" })
-        refute(metrics.any? { |metric| metric.name == "rocket_job.slice.records" })
+        assert_metric(metrics, name: "rocket_job.slice.records", value: 1)
         # The job fails once only failed slices are left, with the class name that its exception records.
         assert_metric(metrics, name: "rocket_job.job.duration", dimensions: ->(dimensions) { dimensions["error.type"] == "RocketJob::JobException" })
       ensure
@@ -254,6 +344,31 @@ class MetricsTest < Minitest::Test
           dimensions: {"messaging.system.name" => "rocket_job", "rocket_job.job.class" => ReportJob.name}
         )
         assert_in_delta 30, wait.value, 2
+      end
+
+      it "records no wait for a job retried by hand, since when it became ready again is not kept" do
+        job = ReportJob.create!(fail_with: "yes")
+        job.start!
+        job.rocket_job_work(RocketJob::Worker.new, false)
+        job.retry!
+        metrics = semantic_logger_metrics { job.start!("server:1") }
+
+        refute(metrics.any? { |metric| metric.name == "rocket_job.queue.duration" })
+      end
+
+      it "records no wait for a job run with perform_now, which no worker started" do
+        metrics = semantic_logger_metrics { ReportJob.new(created_at: Time.now - 30).perform_now }
+
+        refute(metrics.any? { |metric| metric.name == "rocket_job.queue.duration" })
+      end
+
+      it "records no wait for a job that a plugin queues again as it starts, such as outside its processing window" do
+        hour    = (Time.now.utc.hour + 12) % 24
+        job     = WindowJob.create!(processing_schedule: "0 #{hour} * * * UTC", processing_duration: 1.hour)
+        metrics = semantic_logger_metrics { job.start!("server:1") }
+
+        assert_predicate job, :queued?
+        refute(metrics.any? { |metric| metric.name == "rocket_job.queue.duration" })
       end
 
       it "counts each time that a throttle holds back a job" do
@@ -294,20 +409,35 @@ class MetricsTest < Minitest::Test
       end
     end
 
-    describe "#ready_at" do
+    describe "#rocket_job_ready_at" do
       it "is when the job was scheduled to run" do
         run_at = Time.now + 60
 
-        assert_equal run_at, ReportJob.new(run_at: run_at).ready_at
+        assert_equal run_at, ReportJob.new(run_at: run_at).rocket_job_ready_at
       end
 
       it "is when the job was created, until it has started" do
         job = ReportJob.new
 
-        assert_equal job.created_at, job.ready_at
+        assert_equal job.created_at, job.rocket_job_ready_at
         job.started_at = Time.now
 
-        assert_nil job.ready_at
+        assert_nil job.rocket_job_ready_at
+      end
+
+      it "is when the job was created, for one scheduled to run before it was created" do
+        job = ReportJob.new(run_at: Time.now - 3600)
+
+        assert_equal job.created_at, job.rocket_job_ready_at
+      end
+
+      it "is when a job that started before was scheduled to run, only if after it last started" do
+        job = ReportJob.new(started_at: Time.now - 60, run_at: Time.now - 120)
+
+        assert_nil job.rocket_job_ready_at
+        job.run_at = Time.now + 10
+
+        assert_equal job.run_at, job.rocket_job_ready_at
       end
     end
 

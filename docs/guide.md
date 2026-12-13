@@ -1521,12 +1521,12 @@ dimensions `messaging.system.name` (`rocket_job`) and `rocket_job.job.class`, th
 
 | Metric | Kind | What it records |
 | --- | --- | --- |
-| `messaging.process.duration` | histogram, `s` | How long the run of a simple job took, its `perform` and the callbacks around it, with `error.type` when it raised |
+| `messaging.process.duration` | histogram, `s` | How long the run of a simple job took, its `perform` and the callbacks around it, with `error.type` when it raised. An Active Job that Rocket Job runs is recorded as a run of `RocketJob::Jobs::ActiveJob`; Rails Semantic Logger records it too, with `messaging.system.name` `active_job` |
 | `messaging.client.sent.messages` | counter, `{message}` | The jobs created |
-| `rocket_job.queue.duration` | histogram, `s` | How long a job waited for a worker, from when it became ready to run until a worker started it |
-| `rocket_job.job.duration` | histogram, `s` | How long a job ran, from when it started until it completed, failed or was aborted: for a batch job, across every worker that worked on it. A failed job adds the class name that its exception records as `error.type` (`RocketJob::JobException` for a batch job whose slices failed), and an aborted job adds `aborted` |
+| `rocket_job.queue.duration` | histogram, `s` | How long a job waited for a worker, from when it became ready to run (when it was created, or its `run_at` if later) until a worker started it, so not for a job run with `perform_now`. A job whose `run_at` was cleared before it came, such as with `run_now!`, waits from when it was created. A retry that the Retry plugin scheduled waits from its `run_at`, except for a batch job whose slices failed, which goes back to running without a worker starting it, and records nothing; a job retried by hand records nothing, except a batch job whose `before_batch` callbacks failed, which starts afresh |
+| `rocket_job.job.duration` | histogram, `s` | How long a job ran, from when it started until it completed, failed or was aborted while running or paused: for a batch job, across every worker that worked on it, pauses included, and from when it first started for one that failed and was retried. A failed job adds the class name that its exception records as `error.type` (`RocketJob::JobException` for a batch job whose slices failed), and an aborted job adds `aborted` |
 | `rocket_job.slice.duration` | histogram, `s` | How long a worker took to process one slice of a batch job, with `error.type` when it failed |
-| `rocket_job.slice.records` | counter, `{record}` | The records of the slices that were processed |
+| `rocket_job.slice.records` | counter, `{record}` | The records of batch jobs that were processed, also those of a slice processed before one of its records failed |
 | `rocket_job.batch.callback.duration` | histogram, `s` | How long the `before_batch` or `after_batch` callbacks took, by `rocket_job.batch.callback.name` |
 | `rocket_job.throttles` | counter, `{throttle}` | Each time that a throttle held back a job or a slice, by `rocket_job.throttle.name`, such as `throttle_running_jobs` |
 

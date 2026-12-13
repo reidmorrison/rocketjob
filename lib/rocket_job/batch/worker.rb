@@ -131,7 +131,7 @@ module RocketJob
       # Once the slice has been successfully processed it will be removed from the input collection
       # Returns [Integer] the number of records successfully processed
       #
-      # Records how long the slice took, and the records it processed, see RocketJob::Metrics.slice.
+      # Records how long the slice took, see RocketJob::Metrics.slice.
       def rocket_job_process_slice(slice, &block)
         @rocket_job_slice = slice
         count             = 0
@@ -145,7 +145,6 @@ module RocketJob
           end
         end
         @rocket_job_slice = nil
-        RocketJob::Metrics.slice_records(self.class, count)
 
         # On successful completion remove the slice from the input queue
         # TODO: Add option to complete slice instead of destroying it to retain input data.
@@ -160,6 +159,9 @@ module RocketJob
       # yields each record with its line and record number, and points the slice at the record being processed. With
       # an input contract, see RocketJob::Batch::Contracts, each record is a record of the contract, and a blank row is
       # skipped, rather than passed to `#perform` as nil.
+      #
+      # Counts the records that it processed, see RocketJob::Metrics.slice_records, also when a record raises, since
+      # the results of those before it are kept, and its retry resumes after them.
       def rocket_job_perform_slice(slice, &block)
         append = slice.partly_processed?
         record_number = slice.current_record_number if append
@@ -179,6 +181,8 @@ module RocketJob
           end
         end
         count
+      ensure
+        RocketJob::Metrics.slice_records(self.class, count)
       end
 
       # Perform a single record within the current slice, already parsed by its input category, see
@@ -310,14 +314,15 @@ module RocketJob
 
       # Logs how long the supplied block of the named callbacks takes, and the exception that it raises, and records
       # the duration as a metric, see RocketJob::Metrics.batch_callback.
-      def rocket_job_batch_measure(name, &)
+      # Named, since Ruby 3.3.0 does not forward an anonymous block from inside another block.
+      def rocket_job_batch_measure(name, &block)
         RocketJob::Metrics.batch_callback(self.class, name) do
           logger.measure_info(
             name.to_s,
             log_exception:      :full,
             on_exception_level: :error,
             silence:            log_level,
-            &
+            &block
           )
         end
       end
