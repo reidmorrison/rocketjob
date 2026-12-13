@@ -48,9 +48,10 @@ ReportJob.create!
 The next available worker on any server picks up the job, runs `perform`, and records the result.
 
 **Note:** restart the Rocket Job servers any time a job's source code changes, so that the workers
-load the new code. A server loads every class in the application's eager load paths, such as
-`app/jobs`, when it starts, in every environment, development included, and never reloads them. Keep
-job classes in those paths, rather than in one that is only autoloaded, such as `lib`.
+load the new code. In a Rails application, a server loads every class in the application's eager load
+paths, such as `app/jobs`, when it starts, in every environment, development included, and never
+reloads them. Keep job classes in those paths, rather than in a directory that is only in
+`config.autoload_paths`.
 
 ### Running a job in a console
 

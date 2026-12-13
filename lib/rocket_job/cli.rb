@@ -54,7 +54,10 @@ module RocketJob
       return perform_server_action(thread_dump, :thread_dump) if thread_dump
       return perform_list_servers(list_servers) if list_servers
 
-      eager_load_rails if rails?
+      if rails?
+        eager_load_rails
+        disable_rails_reloading
+      end
       Supervisor.run
     end
 
@@ -87,21 +90,28 @@ module RocketJob
       SemanticLogger.default_level = log_level.to_sym if log_level
     end
 
-    # Loads every class in the eager load paths, such as app/jobs, before the server starts its workers, as Rails does
-    # in production, also in an environment that does not, such as development: a server never reloads code, and its
-    # workers read jobs on many threads at once. As in production, an autoload path that is not an eager load path,
-    # such as an autoloaded `lib`, is left to load on first use. Only the server needs it, not the commands that
-    # manage servers, such as --stop, which run no jobs.
+    # Loads every class that Zeitwerk would otherwise autoload before the server starts its workers, as Rails does in
+    # production, also in an environment that does not, such as development, since the workers read jobs on many
+    # threads at once: the classes in the eager load paths of the application and its engines, such as app/jobs, and
+    # those of gems with a Zeitwerk loader of their own. As in production, a directory that is only in
+    # `config.autoload_paths` is left to load on first use. Only the server needs it, not the commands that manage
+    # servers, such as --stop, which run no jobs.
     #
     # Ruby makes a thread wait for a class that another thread is autoloading, but Mongoid does not: it finds a
     # subclass of RocketJob::Job by its `_type` as soon as its `class` statement starts, so a worker could read a job
     # whose class has none of its body yet, such as its `perform`.
-    def eager_load_rails
+    def eager_load_rails(zeitwerk_loader = Zeitwerk::Loader)
       logger.measure_info("Eager loaded Rails and all Engines") do
-        Rails.application.eager_load!
-        Rails::Engine.subclasses.each(&:eager_load!)
+        zeitwerk_loader.eager_load_all
         self.class.eager_load_jobs(File.expand_path("jobs", File.dirname(__FILE__)))
       end
+    end
+
+    # Keeps the classes that #eager_load_rails loaded, since a server never reloads code. Where Rails reloads code,
+    # such as in development, each job that Active Job runs goes through Rails' reloader, which, once a file has
+    # changed, unloads every class while other workers run, and leaves them to autoload on first use again.
+    def disable_rails_reloading(application = Rails.application)
+      application.reloader.check = -> { false }
     end
 
     # In a standalone environment, explicitly load config files
