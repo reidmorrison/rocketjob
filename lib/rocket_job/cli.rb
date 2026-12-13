@@ -54,6 +54,7 @@ module RocketJob
       return perform_server_action(thread_dump, :thread_dump) if thread_dump
       return perform_list_servers(list_servers) if list_servers
 
+      eager_load_rails if rails?
       Supervisor.run
     end
 
@@ -84,9 +85,18 @@ module RocketJob
 
       # Override Rails log level if command line option was supplied
       SemanticLogger.default_level = log_level.to_sym if log_level
+    end
 
-      return unless Rails.configuration.eager_load
-
+    # Loads every class in the eager load paths, such as app/jobs, before the server starts its workers, as Rails does
+    # in production, also in an environment that does not, such as development: a server never reloads code, and its
+    # workers read jobs on many threads at once. As in production, an autoload path that is not an eager load path,
+    # such as an autoloaded `lib`, is left to load on first use. Only the server needs it, not the commands that
+    # manage servers, such as --stop, which run no jobs.
+    #
+    # Ruby makes a thread wait for a class that another thread is autoloading, but Mongoid does not: it finds a
+    # subclass of RocketJob::Job by its `_type` as soon as its `class` statement starts, so a worker could read a job
+    # whose class has none of its body yet, such as its `perform`.
+    def eager_load_rails
       logger.measure_info("Eager loaded Rails and all Engines") do
         Rails.application.eager_load!
         Rails::Engine.subclasses.each(&:eager_load!)

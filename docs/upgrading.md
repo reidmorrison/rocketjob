@@ -334,6 +334,14 @@ before the deploy is read through the contract after it: one uploaded without a 
 of each line, which a contract cannot read, so its slices fail, also when they are retried, and a file
 without a field that the contract requires fails its slices with `IOStreams::Errors::InvalidHeader`.
 
+### A server loads every class in development too
+
+`bundle exec rocketjob` loads every class in the application's eager load paths, such as
+`app/jobs`, when it starts, as in production, also where `config.eager_load` is false, such as in
+development. Before, a worker could read a job whose class another worker was still loading, and run
+it without its `perform`, which raised `NotImplementedError`. A file in the application that fails to
+load now stops the server from starting, in development too.
+
 ### Removed
 
 These were deprecated or unused, and are removed in v8:
