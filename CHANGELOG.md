@@ -44,8 +44,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   when it is saved. A category that was saved with one, such as that of a scheduled job, raises `ArgumentError` when it
   reads or writes its records, rather than reading them as though the option were not set. An option that is blank, or
   at its default, such as a blank `format_options`, or `skip_unknown: false`, which Rocket Job 7 saved with every
-  input category, is ignored. Upgrade to 7.1 and then 7.2 first, and replace each one there, since their deprecation
-  warnings and 7.2's `RocketJob::SchemaProposal.report` find them, which v8 does not have, see the upgrade guide.
+  input category, is ignored. Upgrade to 7.1, then 7.2, and then 7.3 first, and replace each one there, since their
+  deprecation warnings, 7.2's `RocketJob::SchemaProposal.report` and 7.3's `bin/rails rocket_job:upgrade:check` find
+  them, none of which v8 has, see the upgrade guide.
 - Removed `RocketJob::Plugins::Restart`, deprecated in v6, use `RocketJob::Plugins::Cron`; `RocketJob::LookupCollection`,
   which was unused, and whose `upload` always raised `ArgumentError`; and `#work_first_slice` of a batch job,
   deprecated in v6. A batch job saved by v5, and never saved since, is no longer translated into v6 categories when
