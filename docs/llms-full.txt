@@ -225,9 +225,9 @@ HelloWorldJob.create!
 The worker process picks up the job and logs something like:
 
 ~~~
-I [job:5731...] HelloWorldJob -- Start #perform
+I {job_id: 5731...} HelloWorldJob -- Start #perform
 Hello World
-I [job:5731...] (0.120ms) HelloWorldJob -- Completed #perform
+I {job_id: 5731...} (0.120ms) HelloWorldJob -- Completed #perform
 ~~~
 
 That is the whole loop: define a job, start a worker, queue the job. The
@@ -790,9 +790,9 @@ HelloWorldJob.create!
 The worker process picks up the job and logs something like:
 
 ~~~
-I [job:5731...] HelloWorldJob -- Start #perform
+I {job_id: 5731...} HelloWorldJob -- Start #perform
 Hello World
-I [job:5731...] (0.120ms) HelloWorldJob -- Completed #perform
+I {job_id: 5731...} (0.120ms) HelloWorldJob -- Completed #perform
 ~~~
 
 `RocketJob::Config.load!` reads `config/mongoid.yml` relative to the current directory by default.
@@ -4639,7 +4639,9 @@ A few jobs ship with Rocket Job for internal use and benchmarking rather than fo
 application:
 
 * `RocketJob::Jobs::ActiveJob` wraps an Active Job so it can run on Rocket Job through the Active Job
-  adapter. It is not created directly.
+  adapter. It is not created directly. Each entry logged while it runs is tagged with the id that
+  Active Job gave the job as `job_id`, as Active Job tags the entries that the job logs itself, and
+  with its own id as `provider_job_id`.
 * `RocketJob::Jobs::SimpleJob` and `RocketJob::Jobs::PerformanceJob` are no-op jobs (simple and batch,
   respectively) used to benchmark throughput. They are driven by `bin/rocketjob_perf` and
   `bin/rocketjob_batch_perf`.
@@ -6634,6 +6636,11 @@ Each log entry written while a job runs is tagged with the job's id as `job_id`,
 `job_id`. It is the name that Rails Semantic Logger's Logs dashboard filters by, beside the `jid` of
 Sidekiq and the `provider_job_id` of Active Job, so its "Job id" filter now finds the entries of a
 Rocket Job job too.
+
+A job that Active Job runs on Rocket Job is tagged with the id that Active Job gave it as `job_id`, as
+Active Job tags the entries that the job logs itself, and with the id of its Rocket Job job as
+`provider_job_id`. The entry with which Dirmon logs each Upload File Job that it creates names the id
+of the job that it will upload the file into as `downstream_job_id`, where v7 named it `job_id`.
 
 ### Removed
 

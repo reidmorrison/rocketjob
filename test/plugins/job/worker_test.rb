@@ -83,6 +83,18 @@ module Plugins
             assert_equal({job_id: @job.id.to_s}, tags)
           end
 
+          it "tags the log entries of a job that fails with its id, as job_id" do
+            @job = SumJob.new(first: 1, second: 2)
+            tags = nil
+            @job.stub(:perform, -> { raise(ArgumentError, "Report store unavailable") }) do
+              @job.stub(:fail, ->(*) { tags = SemanticLogger.named_tags.slice(:job, :job_id) }) do
+                assert_raises(ArgumentError) { @job.perform_now }
+              end
+            end
+
+            assert_equal({job_id: @job.id.to_s}, tags)
+          end
+
           it "converts type" do
             @job = SumJob.new(first: "10", second: 5)
 

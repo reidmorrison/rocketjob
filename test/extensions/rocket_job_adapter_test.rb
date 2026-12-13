@@ -71,6 +71,16 @@ module Extensions
 
           assert_equal "hello", job.perform
         end
+
+        it "tags the entries logged while it runs with the id of the Active Job, and its own as provider_job_id" do
+          active_job = AdapterTestJob.perform_later("hello")
+          job        = RocketJob::Jobs::ActiveJob.find(active_job.provider_job_id)
+          tags       = job.stub(:perform, -> { SemanticLogger.named_tags }) do
+            job.perform_now
+          end
+
+          assert_equal({job_id: active_job.job_id, provider_job_id: job.id.to_s}, tags)
+        end
       end
 
       describe "#enqueue_at" do

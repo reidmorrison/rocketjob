@@ -306,7 +306,7 @@ module RocketJob
           upload_file_name:   RocketJob.path_display_name(archive_path),
           original_file_name: original_file_name,
           job_class_name:     job_class_name,
-          job_id:             job_id.to_s,
+          downstream_job_id:  job_id.to_s,
           upload_job_id:      job.id.to_s
         }
       )

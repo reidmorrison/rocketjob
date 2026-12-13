@@ -67,9 +67,9 @@ module RocketJob
         #   Re-raise the exception after updating the job
         #   Default: false
         def fail_on_exception!(re_raise_exceptions = false, &)
-          SemanticLogger.named_tagged(job_id: id.to_s, &)
+          SemanticLogger.named_tagged(**rocket_job_log_tags, &)
         rescue Exception => e
-          SemanticLogger.named_tagged(job_id: id.to_s) do
+          SemanticLogger.named_tagged(**rocket_job_log_tags) do
             # Not a guard clause: the `fail` event clears `worker_name`, so the
             # branches are not equivalent and must not be collapsed.
             # rubocop:disable-next Style/GuardClause
@@ -84,6 +84,12 @@ module RocketJob
 
             raise e if re_raise_exceptions
           end
+        end
+
+        # Returns [Hash] the named tags of every entry logged while this job runs, by any logger: its id, as `job_id`,
+        # the name that Rails Semantic Logger's Logs dashboard filters by.
+        def rocket_job_log_tags
+          {job_id: id.to_s}
         end
 
         # Works on this job
