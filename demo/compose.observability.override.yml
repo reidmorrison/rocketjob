@@ -1,0 +1,32 @@
+# Changes to the stack of Rails Semantic Logger's generator, merged over it by compose.yml. Relative paths here
+# are relative to the folder of that stack's compose file, as in it.
+#
+# Grafana loads the dashboards that the generators wrote into the demo app: Rails Semantic Logger's, and the
+# Rocket Job one that `rails generate rocket_job:observability` writes beside them, which the `dashboards`
+# service copies out of the app's image, so that the demo shows what an application gets.
+#
+# Each port differs from those of Rails Semantic Logger's demo, so that both can run at once.
+services:
+  clickhouse:
+    ports: !override
+      - "127.0.0.1:${CLICKHOUSE_PORT:-8124}:8123"
+
+  otel-collector:
+    ports: !override
+      - "127.0.0.1:${OTLP_PORT:-4319}:4318"
+
+  grafana:
+    environment:
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/rocket_job.json
+    volumes: !override
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports: !override
+      - "127.0.0.1:${GRAFANA_PORT:-3401}:3000"
+    depends_on:
+      dashboards:
+        condition: service_completed_successfully
+
+volumes:
+  dashboards:
