@@ -2,7 +2,6 @@
 
 source "https://rubygems.org"
 
-gem "iostreams", github: "reidmorrison/iostreams", branch: "main"
 gem "activejob", "~> 8.0.0"
 gem "activerecord", "~> 8.0.0"
 gem "mongoid", "~> 9.0.0"
