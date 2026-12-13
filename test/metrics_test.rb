@@ -107,6 +107,34 @@ class MetricsTest < Minitest::Test
     end
   end
 
+  # Gauges whose reads return what the test supplies, see #supply: each read waits until the test supplies what it
+  # returns, so that the test decides when it finishes.
+  class SuppliedGauges < RocketJob::Metrics::Gauges
+    SERIES = ["test.items", "{item}", {"test.name" => "a"}].freeze
+
+    def initialize
+      super
+      @supplied = Thread::Queue.new
+    end
+
+    # Supplies the readings that the next read returns, or an exception that it raises.
+    def supply(readings)
+      @supplied << readings
+    end
+
+    private
+
+    def read
+      readings = @supplied.pop
+      raise(readings) if readings.is_a?(Exception)
+
+      readings
+    end
+  end
+
+  # The names of the threads that read gauges.
+  READING_THREADS = ["rocketjob job counts", "rocketjob slice counts", "rocketjob supplied gauges"].freeze
+
   describe RocketJob::Metrics do
     include SemanticLogger::Test::Minitest
 
@@ -115,7 +143,35 @@ class MetricsTest < Minitest::Test
     end
 
     after do
+      finish_reads
       RocketJob::Job.destroy_all
+    end
+
+    # Returns [Array<Thread>] the threads alive that read gauges, or only those of the supplied name.
+    def reading_threads(name = nil)
+      Thread.list.select { |thread| name ? thread.name == name : READING_THREADS.include?(thread.name) }
+    end
+
+    # Waits for the reads of gauges under way to finish.
+    def finish_reads
+      reading_threads.each(&:join)
+    end
+
+    # Returns [Array<SemanticLogger::Test::MetricEvent>] what the gauges report at one collection of the metrics,
+    # which starts their next read, without waiting for it.
+    def collect(gauges)
+      semantic_logger_metrics { RocketJob::Metrics.logger.observe_metrics { |metrics| gauges.report(metrics) } }
+    end
+
+    # Returns [Array<SemanticLogger::Test::MetricEvent>] what the observers of RocketJob::Metrics.observe_jobs report
+    # at their second collection, once the reads that the first one started have finished.
+    def collect_jobs
+      semantic_logger_metrics do
+        RocketJob::Metrics.observe_jobs
+
+        assert_empty SemanticLogger::Logger.processor.read_observers, "Nothing is reported until the first reads finish"
+        finish_reads
+      end
     end
 
     describe ".declare_dimension_keys" do
@@ -501,6 +557,104 @@ class MetricsTest < Minitest::Test
       end
     end
 
+    describe RocketJob::Metrics::Gauges do
+      let(:gauges) { SuppliedGauges.new }
+      let(:log) { SemanticLogger::Test::CaptureLogEvents.new }
+      let(:series) { SuppliedGauges::SERIES }
+
+      before do
+        gauges.logger = log
+      end
+
+      after do
+        # A read that still waits for the test to supply its readings.
+        reading_threads("rocketjob supplied gauges").each do |thread|
+          thread.kill
+          thread.join
+        end
+      end
+
+      it "reads on a thread of its own, and reports the readings at the next collection" do
+        assert_empty collect(gauges), "Nothing is reported until the first read finishes"
+        assert_equal 1, reading_threads("rocketjob supplied gauges").size
+
+        gauges.supply(series => 3)
+        finish_reads
+
+        assert_metric(collect(gauges), name: "test.items", kind: :gauge, value: 3, unit: "{item}", dimensions: {"test.name" => "a"})
+      end
+
+      it "reports the readings of each read once, and starts no other read while one is under way" do
+        gauges.supply(series => 3)
+        collect(gauges)
+        finish_reads
+
+        assert_metric(collect(gauges), name: "test.items", value: 3)
+        assert_empty collect(gauges), "The read that the previous collection started is still under way"
+        assert_equal 1, reading_threads("rocketjob supplied gauges").size
+        warning = log.events.find { |event| event.level == :warn }
+
+        assert_match(/still under way/, warning&.message)
+
+        gauges.supply(series => 4)
+        finish_reads
+
+        assert_metric(collect(gauges), name: "test.items", value: 4)
+      end
+
+      it "logs a read that raises, reports nothing until a read succeeds, and then 0 once for a series it no longer has" do
+        gauges.supply(series => 3)
+        collect(gauges)
+        finish_reads
+
+        assert_metric(collect(gauges), name: "test.items", value: 3)
+
+        gauges.supply(ArgumentError.new("Lost the connection to MongoDB"))
+        finish_reads
+        error = log.events.find { |event| event.level == :error }
+
+        assert_instance_of ArgumentError, error&.exception
+        assert_empty collect(gauges), "The counts of an earlier read are not reported"
+
+        gauges.supply({})
+        finish_reads
+
+        assert_metric(collect(gauges), name: "test.items", value: 0, dimensions: {"test.name" => "a"})
+
+        gauges.supply({})
+        finish_reads
+
+        assert_empty collect(gauges)
+      end
+
+      it "reads on the calling thread with #refresh" do
+        gauges.supply(series => 5)
+
+        assert gauges.refresh
+        assert_metric(collect(gauges), name: "test.items", value: 5)
+      end
+
+      it "keeps no readings when #refresh raises, not even those of an earlier read that were not reported" do
+        gauges.supply(series => 5)
+
+        assert gauges.refresh
+        gauges.supply(ArgumentError.new("Lost the connection to MongoDB"))
+
+        refute gauges.refresh
+        assert_empty collect(gauges)
+        error = log.events.find { |event| event.level == :error }
+
+        assert_equal "Failed to read the gauges, so none are reported until a read succeeds", error&.message
+      end
+
+      it "names its reading thread after its class" do
+        collect(RocketJob::Metrics::JobCounts.new)
+        collect(RocketJob::Metrics::SliceCounts.new)
+
+        assert_equal ["rocketjob job counts", "rocketjob slice counts"], reading_threads.map(&:name).sort
+      end
+    end
+
     describe RocketJob::Metrics::JobCounts do
       it "reports the jobs in each state, the queue latency, and the slices left" do
         ReportJob.create!(created_at: Time.now - 60)
@@ -513,7 +667,7 @@ class MetricsTest < Minitest::Test
         batch.sub_state = :processing
         batch.save!
 
-        metrics = semantic_logger_metrics { RocketJob::Metrics.observe_jobs }
+        metrics = collect_jobs
 
         counts = metrics.select { |metric| metric.name == "rocket_job.job.count" }.
                  to_h { |metric| [[metric.dimensions["rocket_job.job.class"], metric.dimensions["rocket_job.job.state"]], metric.value] }
@@ -540,7 +694,10 @@ class MetricsTest < Minitest::Test
         # Retried by hand, with the run_at of its first run: when it became ready again is not kept.
         ReportJob.create!(started_at: Time.now - 30, run_at: Time.now - 7200)
 
-        latency = assert_metric(semantic_logger_metrics { RocketJob::Metrics.observe_jobs }, name: "rocket_job.queue.latency")
+        job_counts = RocketJob::Metrics::JobCounts.new
+
+        assert job_counts.refresh
+        latency = assert_metric(collect(job_counts), name: "rocket_job.queue.latency")
 
         assert_in_delta 60, latency.value, 2
       end
@@ -554,7 +711,7 @@ class MetricsTest < Minitest::Test
         batch.sub_state = :processing
         batch.save!
 
-        metrics = semantic_logger_metrics { RocketJob::Metrics.observe_jobs }
+        metrics = collect_jobs
 
         assert_metric(metrics, name: "rocket_job.job.count", value: 1,
                                dimensions: ->(dimensions) { dimensions["rocket_job.job.class"] == "GoneBatchJob" })
@@ -575,14 +732,17 @@ class MetricsTest < Minitest::Test
         batch.sub_state = :processing
         batch.save!
         slice_counts = RocketJob::Metrics::SliceCounts.new
-        observe      = -> { semantic_logger_metrics { RocketJob::Metrics.logger.observe_metrics { |m| slice_counts.report(m) } } }
 
-        assert_metric(observe.call, name: "rocket_job.slice.count", value: 2)
+        assert slice_counts.refresh
+        assert_metric(collect(slice_counts), name: "rocket_job.slice.count", value: 2)
 
         batch.input.drop
 
-        assert_metric(observe.call, name: "rocket_job.slice.count", value: 0)
-        assert_empty observe.call
+        # Waits for the read that the collection started, which may have read the slices before they were dropped.
+        assert slice_counts.refresh
+        assert_metric(collect(slice_counts), name: "rocket_job.slice.count", value: 0)
+        assert slice_counts.refresh
+        assert_empty collect(slice_counts)
       ensure
         batch&.cleanup!
       end
@@ -590,15 +750,18 @@ class MetricsTest < Minitest::Test
       it "reports 0 once for a series that no longer has any jobs" do
         job        = ReportJob.create!(state: :failed, started_at: Time.now, completed_at: Time.now)
         job_counts = RocketJob::Metrics::JobCounts.new
-        observe    = -> { semantic_logger_metrics { RocketJob::Metrics.logger.observe_metrics { |m| job_counts.report(m) } } }
 
-        assert_metric(observe.call, name: "rocket_job.job.count", value: 1)
+        assert job_counts.refresh
+        assert_metric(collect(job_counts), name: "rocket_job.job.count", value: 1)
 
         job.destroy
 
-        assert_metric(observe.call, name: "rocket_job.job.count", value: 0,
-                                    dimensions: ->(dimensions) { dimensions["rocket_job.job.state"] == "failed" })
-        assert_empty observe.call
+        # Waits for the read that the collection started, which may have read the job before it was destroyed.
+        assert job_counts.refresh
+        assert_metric(collect(job_counts), name: "rocket_job.job.count", value: 0,
+                                           dimensions: ->(dimensions) { dimensions["rocket_job.job.state"] == "failed" })
+        assert job_counts.refresh
+        assert_empty collect(job_counts)
       end
     end
   end

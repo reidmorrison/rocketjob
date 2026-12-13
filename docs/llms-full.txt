@@ -2404,9 +2404,15 @@ each server also reports, once in each interval, the gauges `rocket_job.job.coun
 class in each state (`rocket_job.job.state`, where `scheduled` is a job queued to run later),
 `rocket_job.queue.latency`, how long the job of each class that has been ready to run the longest has
 waited, and `rocket_job.slice.count`, the slices that the running batch jobs have left, by
-`rocket_job.slice.state`. It is off by default, since each report reads MongoDB from every server.
-Every server reads the same jobs, so take the highest reading of a gauge across the servers, never
-their sum.
+`rocket_job.slice.state`. It is off by default, since every server reads them from MongoDB once in
+each interval. Every server reads the same jobs, so take the highest reading of a gauge across the
+servers, never their sum.
+
+A server reads these gauges on threads of their own, so that a slow read, such as over a large jobs
+collection, never holds up the export of its other metrics. Each interval reports the counts read at
+the previous one, so they are one interval old, and none are reported until the first read finishes.
+A read that fails is logged, and the gauges are left out until a read succeeds, as they are while a
+read that takes longer than the interval is still under way.
 
 ### Dashboard
 
