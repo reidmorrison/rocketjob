@@ -123,7 +123,18 @@ class RailsReloaderTest < Minitest::Test
       config = FakeConfig.new(reload_classes_only_on_change)
       FakeApplication.new(config, reloader, executor, FakeAutoloaders.new(autoloader))
     end
-    let(:rails_reloader) { RocketJob::RailsReloader.new(application) }
+    # Checks for a change in every pass.
+    let(:rails_reloader) { RocketJob::RailsReloader.new(application, check_interval: 0) }
+    # The monotonic time, in seconds, that `timed_reloader` reads.
+    let(:now) { [100.0] }
+    # Checks for a change at most once a second, as the reloader that the CLI builds does, by the time in `now`, rather
+    # than by the clock.
+    let(:timed_reloader) do
+      now      = self.now
+      reloader = RocketJob::RailsReloader.new(application)
+      reloader.define_singleton_method(:monotonic_time) { now.first }
+      reloader
+    end
 
     before do
       RocketJob::Job.destroy_all
@@ -212,6 +223,63 @@ class RailsReloaderTest < Minitest::Test
           assert_raises(SyntaxError) { rails_reloader.wrap { flunk "Ran a pass while a class is not loaded" } }
         end
       end
+
+      describe "that checks for a change at most once a second" do
+        let(:rails_reloader) { timed_reloader }
+
+        it "runs the code that changed from the first pass that starts a second after the last check" do
+          assert_equal "before", run_job
+
+          write_job("after")
+          changed[0] = true
+          now[0]     = 100.9
+
+          assert_equal "before", run_job
+
+          now[0] = 101.0
+
+          assert_equal "after", run_job
+        end
+
+        it "tries to load every class again before each pass after one failed to load, also between checks" do
+          File.write(job_file, "class ReloadableJob < RocketJob::Job\n  def perform(\nend\n")
+          changed[0] = true
+
+          assert_raises(SyntaxError) { rails_reloader.wrap { flunk "Ran a pass after a class failed to load" } }
+          now[0] = 100.5
+
+          assert_raises(SyntaxError) { rails_reloader.wrap { flunk "Ran a pass while a class is not loaded" } }
+
+          write_job("after")
+
+          assert_equal "after", run_job
+        end
+
+        describe "when a reload by another worker fails after the pass found every class loaded" do
+          let(:executor) do
+            job_file = self.job_file
+            changed  = self.changed
+            reloader = self.reloader
+            ExecutorAfter.new(
+              reloader.executor,
+              lambda do
+                File.write(job_file, "class ReloadableJob < RocketJob::Job\n  def perform(\nend\n")
+                changed[0] = true
+                assert_raises(SyntaxError) { reloader.wrap { nil } }
+              end,
+              # After the first pass, in which the worker checks for a change, before the next one.
+              2
+            )
+          end
+
+          it "does not run the pass while a class is not loaded" do
+            rails_reloader.wrap { nil }
+            now[0] = 100.5
+
+            assert_raises(SyntaxError) { rails_reloader.wrap { flunk "Ran a pass while a class is not loaded" } }
+          end
+        end
+      end
     end
 
     describe "#wrap" do
@@ -245,6 +313,82 @@ class RailsReloaderTest < Minitest::Test
           Array.new(2) { Thread.new { workers_reloader.wrap { nil } } }.each(&:join)
 
           assert_equal %i[start finish start finish], checks.to_a
+        end
+      end
+
+      describe "that checks for a change at most once a second" do
+        let(:rails_reloader) { timed_reloader }
+        # The time of each check.
+        let(:checks) { Concurrent::Array.new }
+        let(:check) do
+          checks = self.checks
+          now    = self.now
+          lambda do
+            checks << now.first
+            false
+          end
+        end
+
+        it "checks in the first pass, and then in the first pass that starts a second after the last check" do
+          [100.0, 100.5, 100.999, 101.0, 101.5, 102.5].each do |at|
+            now[0] = at
+            rails_reloader.wrap { nil }
+          end
+
+          assert_equal [100.0, 101.0, 102.5], checks.to_a
+        end
+
+        describe "while another worker checks for a change" do
+          let(:checking) { Queue.new }
+          let(:release) { Queue.new }
+          let(:check) do
+            checks   = self.checks
+            now      = self.now
+            checking = self.checking
+            release  = self.release
+            lambda do
+              checks << now.first
+              # Only the first check takes a while.
+              if checks.size == 1
+                checking << true
+                release.pop
+              end
+              false
+            end
+          end
+
+          it "runs a pass that starts less than a second after that check without waiting for it" do
+            # Built before the threads start, since `let` is not thread safe.
+            workers_reloader = rails_reloader
+            first            = Thread.new { workers_reloader.wrap { nil } }
+            checking.pop
+            begin
+              second = Thread.new { workers_reloader.wrap { :ran } }
+
+              assert second.join(5), "Waited for the check of another worker"
+            ensure
+              release << true
+              first.join
+            end
+
+            assert_equal :ran, second.value
+            assert_equal [100.0], checks.to_a
+          end
+
+          it "checks once for the workers that wait for it, when the next check is due by the time it finishes" do
+            # Built before the threads start, since `let` is not thread safe.
+            workers_reloader = rails_reloader
+            first            = Thread.new { workers_reloader.wrap { nil } }
+            checking.pop
+            # As when a check takes longer than a second.
+            now[0] = 101.5
+            waiting = Array.new(2) { Thread.new { workers_reloader.wrap { nil } } }
+            Thread.pass until waiting.all?(&:stop?)
+            release << true
+            [first, *waiting].each(&:join)
+
+            assert_equal [100.0, 101.5], checks.to_a
+          end
         end
       end
 

@@ -12,15 +12,26 @@ module RocketJob
   class RailsReloader
     include SemanticLogger::Loggable
 
+    # Seconds from one check for a changed file to the next, by all the workers of a server, see #wrap.
+    CHECK_INTERVAL = 1
+
     # Parameters
     #   application: [Rails::Application]
     #     An application that reloads its code.
-    def initialize(application)
-      @application = application
-      @mutex       = Mutex.new
-      @loaded      = Concurrent::AtomicBoolean.new(true)
+    #
+    #   check_interval: [Numeric]
+    #     Seconds from one check for a changed file to the next, by all the workers of the server.
+    #     Default: CHECK_INTERVAL
+    def initialize(application, check_interval: CHECK_INTERVAL)
+      @application    = application
+      @check_interval = check_interval
+      @mutex          = Mutex.new
+      @loaded         = Concurrent::AtomicBoolean.new(true)
       # Otherwise Rails reloads, and this loads, every class before each pass, see #wrap.
-      @check       = application.config.reload_classes_only_on_change
+      @check          = application.config.reload_classes_only_on_change
+      # The monotonic time of the last check for a changed file, nil before the first. Set only under the mutex, and
+      # read without it too, see #wrap, so that it is atomic, as `@loaded` is, for every thread that reads it.
+      @checked_at     = Concurrent::AtomicReference.new
 
       loaded     = @loaded
       autoloader = application.autoloaders.main
@@ -46,24 +57,41 @@ module RocketJob
     # Active Job runs in the reloader itself, can reload it in its pass. They ask the reloader's own check, and only
     # then run the reloader, since that too holds that a reload is needed until such a job finishes.
     #
+    # Between them, the workers of a server check for a change at most once every `check_interval` seconds, rather
+    # than in every pass: a pass is one simple job, a stretch of a batch job, or one poll when there is no work, and
+    # with Rails' default file watcher (`ActiveSupport::FileUpdateChecker`) each check looks at every file that it
+    # watches, so several workers running short jobs would look at them many times a second, each waiting for the
+    # checks of the others. So a change is picked up by the first pass that starts at least `check_interval` seconds
+    # after the last check, and a pass that starts sooner runs the code from before it. The first pass checks.
+    #
+    # A pass that does not check does not wait for the mutex either, unless a class is not loaded, see below: it reads
+    # the time of the last check without the mutex. A pass that finds a check due reads the time again once it holds
+    # the mutex, since another worker can check while it waits for it, so that only one of them checks. The time is
+    # set only under the mutex, before the check, so that a pass that starts during a check does not wait for it
+    # either, and so that a check that raises, such as a reload after which a class fails to load, is not made again
+    # by the next pass, which reloads the code anyway while a class is not loaded.
+    #
     # Where Rails reloads the code before every request, rather than when it changed
     # (`config.reload_classes_only_on_change`), the workers do not check for a change, and only an Active Job job
     # reloads it, after which every class is loaded again too.
     #
-    # When a class failed to load after the last reload, such as a file with a syntax error, it reloads the code
-    # again, which raises until the file is fixed, so that no pass reads a job while its class is not loaded. It looks
-    # in the executor, which waits for a reload that is under way, such as one by an Active Job job, rather than
-    # reload the code again once it finished. Since a reload by another worker can start, and fail, before the pass
-    # holds its share of the executor, the pass checks again once it does.
+    # When a class failed to load after the last reload, such as a file with a syntax error, each pass reloads the
+    # code again under the mutex, also between checks, which raises until the file is fixed, so that no pass reads a
+    # job while its class is not loaded. It looks in the executor first, which waits for a reload that is under way,
+    # such as one by an Active Job job, rather than reload the code again once it finished. Since a reload by another
+    # worker can start, and fail, after a pass looked, or after it found every class loaded without the mutex, the pass
+    # looks again once it holds its share of the executor.
     #
     # Not a `loop`, which would rescue a StopIteration raised by the pass and return nil.
     def wrap
       ran    = false
       result = nil
       until ran
-        @mutex.synchronize do
-          @application.reloader.wrap { nil } if @check && @application.reloader.check.call
-          @application.reloader.reload! unless @application.executor.wrap { @loaded.true? }
+        if check_due? || !@loaded.true?
+          @mutex.synchronize do
+            check_for_change if check_due?
+            @application.reloader.reload! unless @application.executor.wrap { @loaded.true? }
+          end
         end
         @application.executor.wrap do
           next unless @loaded.true?
@@ -73,6 +101,27 @@ module RocketJob
         end
       end
       result
+    end
+
+    private
+
+    # Returns whether a pass checks for a change: where Rails reloads the code when it changed, once `check_interval`
+    # seconds have passed since the last check by any worker, and before the first.
+    def check_due?
+      return false unless @check
+
+      checked_at = @checked_at.get
+      checked_at.nil? || monotonic_time - checked_at >= @check_interval
+    end
+
+    # Reloads the code when it changed. Called only under the mutex.
+    def check_for_change
+      @checked_at.set(monotonic_time)
+      @application.reloader.wrap { nil } if @application.reloader.check.call
+    end
+
+    def monotonic_time
+      Process.clock_gettime(Process::CLOCK_MONOTONIC)
     end
   end
 end
