@@ -45,9 +45,9 @@ the category options that a schema replaces, and v7.2 the other options that v8 
 IOStreams 2.2 and Ruby 3.2, so those changes can be made, and tested, before v8 changes Ruby,
 IOStreams and how files are read.
 
-Rocket Job v8 requires IOStreams 3.0, and so Ruby 3.3 or later, which IOStreams 3.0 requires, and
-Ruby 3.3.1 or later, since Ruby 3.3.0 rejects some of Rocket Job's code. On JRuby that is JRuby 10.0
-or later. Upgrade Ruby before upgrading Rocket Job. It also requires Semantic Logger 6.0, see
+Rocket Job v8 requires Ruby 3.3.1 or later: it requires IOStreams 3.0, which requires Ruby 3.3, and
+Ruby 3.3.0 rejects some of Rocket Job's code. On JRuby that is JRuby 10.0 or later. Upgrade Ruby
+before upgrading Rocket Job. It also requires Semantic Logger 6.0, see
 [Semantic Logger v6 is required](#semantic-logger-v6-is-required).
 
 Upgrade every server that runs workers at the same time, rather than running v7 and v8 workers
