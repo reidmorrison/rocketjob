@@ -1692,7 +1692,8 @@ ReportJob.create!(retry_limit: 0)
   `failed`, in [Mission Control](mission_control.html).
 * A job is not retried if it has expired, if it exceeds its `retry_limit`, or if it fails
   validations when the retry is attempted (an error is logged and the job is not retried).
-* When a job is retried, its previous exception is logged and the `exception` attribute is cleared.
+* While a job waits to be retried, its `exception` attribute keeps the exception that it failed with.
+  Retrying a job by hand, such as from Mission Control, clears it, as for any job.
 
 ## Singleton
 

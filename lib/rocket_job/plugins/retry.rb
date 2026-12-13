@@ -92,7 +92,8 @@ module RocketJob
       private
 
       def rocket_job_retry
-        # Failure count is incremented during before_fail
+        # `failure_count` already counts this failure (before_fail), but `failed_at_list`, which decides whether to
+        # retry, does not: the failure is added to it below, just before the job is retried.
         return if expired? || !rocket_job_retry_on_fail?
 
         delay_seconds = rocket_job_retry_seconds_to_delay

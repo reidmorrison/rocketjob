@@ -119,6 +119,30 @@ module Plugins
           assert_predicate @job, :queued?, -> { @job.attributes.ai }
           assert_nil @job.exception
         end
+
+        it "clears the exception when a job that still has retries left is retried" do
+          @job = RetryJob.create!(retry_limit: 1)
+
+          2.times do
+            assert_raises RuntimeError do
+              @job.perform_now
+            end
+          end
+
+          assert_predicate @job, :failed?, -> { @job.attributes.ai }
+
+          # Retries are left again, but the job is retried by hand, such as from Mission Control.
+          @job.retry_limit = 5
+
+          assert_equal "RuntimeError", @job.exception.class_name
+          assert_predicate @job, :rocket_job_retry_on_fail?
+
+          @job.retry!
+          @job.reload
+
+          assert_predicate @job, :queued?, -> { @job.attributes.ai }
+          assert_nil @job.exception
+        end
       end
     end
   end
