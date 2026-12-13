@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
-## [7.3.0] Unreleased
+## [7.3.0] 2026-12-13
 
 7.3 lists what to change in the database before upgrading to Rocket Job 8, and makes the changes that need no change of
 code. It also runs on Semantic Logger 6, which Rocket Job 8 requires, as well as 5. It needs no other change from 7.2.
