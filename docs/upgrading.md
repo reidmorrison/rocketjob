@@ -368,8 +368,9 @@ Where Rails does not reload code, such as in production, workers run jobs as bef
 A server also loads the application as Rails does in production when it starts, also where
 `config.eager_load` is false, such as in development: it runs the `before_eager_load` hooks, such as
 those of `config.before_eager_load`, loads every class in the eager load paths, such as `app/jobs`,
-and has each framework and engine in `config.eager_load_namespaces` load itself. After each reload it
-loads the application's classes again. Before, a worker could read a job whose class another worker
+and has each framework and engine in `config.eager_load_namespaces` load itself, once the application
+has initialized, so the hooks run after its `after_initialize` blocks, rather than before them. After
+each reload it loads the application's classes again. Before, a worker could read a job whose class another worker
 was still loading, and run it without its `perform`, which raised `NotImplementedError`. A file that
 fails to load, in the application, its engines, or a gem with a Zeitwerk loader of its own, now stops
 the server from starting, in development too, as does a `before_eager_load` hook that raises.

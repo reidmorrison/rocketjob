@@ -98,8 +98,10 @@ module RocketJob
     # such as app/jobs, and those of gems with a Zeitwerk loader of their own, and then asks Rails, and each framework
     # and engine in `config.eager_load_namespaces`, to load itself. As in production, a directory that is only in
     # `config.autoload_paths` is left to load on first use. Where `config.eager_load` is true, Rails took these steps
-    # while the application initialized, so they are not taken again. Either way it loads Rocket Job's own jobs, which
-    # no Zeitwerk loader holds.
+    # while the application initialized, so only the Zeitwerk loaders are loaded again. Where it is false, the steps
+    # can only be taken once the application has initialized, so the hooks run after its `after_initialize` blocks,
+    # rather than before them as in production. Either way it loads Rocket Job's own jobs, which no Zeitwerk loader
+    # holds.
     #
     # Only the server needs it, not the commands that manage servers, such as --stop, which run no jobs. Where Rails
     # reloads code, RailsReloader loads the application's classes again after each reload.
@@ -109,9 +111,12 @@ module RocketJob
     # whose class has none of its body yet, such as its `perform`.
     def eager_load_rails(application = Rails.application, zeitwerk_loader = Zeitwerk::Loader, rails = Rails)
       logger.measure_info("Eager loaded Rails and all Engines") do
-        unless application.config.eager_load
-          ActiveSupport.run_load_hooks(:before_eager_load, application)
-          zeitwerk_loader.eager_load_all
+        eager_loaded = application.config.eager_load
+        ActiveSupport.run_load_hooks(:before_eager_load, application) unless eager_loaded
+        # Also where Rails eager loaded, for a Zeitwerk loader set up after it did, such as that of a gem required in an
+        # `after_initialize` block: one that Rails already loaded returns at once.
+        zeitwerk_loader.eager_load_all
+        unless eager_loaded
           rails.eager_load!
           application.config.eager_load_namespaces.each(&:eager_load!)
         end

@@ -30,7 +30,7 @@ module RocketJob
       # When Rails eager loads, it registers the same load itself, which then loads none, since this one, registered
       # after it, runs before it.
       reloader.after_class_unload do
-        RailsReloader.logger.measure_info("Loaded every class again after a reload") { autoloader.eager_load }
+        RailsReloader.logger.measure_info("Loaded the application's classes again after a reload") { autoloader.eager_load }
         loaded.make_true
       end
     end

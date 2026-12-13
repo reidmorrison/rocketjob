@@ -73,7 +73,9 @@ class CLITest < Minitest::Test
 
   # As `config.before_eager_load` in a Rails application, which Rails runs with the application before it eager loads.
   ActiveSupport.on_load(:before_eager_load, yield: true) do |application|
-    application.steps << :before_eager_load
+    # Not for an application of another test: ActiveSupport runs this hook with every application that a test passes
+    # to `run_load_hooks(:before_eager_load, ...)`.
+    application.steps << :before_eager_load if application.respond_to?(:steps)
   end
 
   describe RocketJob::CLI do
@@ -110,8 +112,8 @@ class CLITest < Minitest::Test
                      eager_load_rails(eager_load: false)
       end
 
-      it "loads only Rocket Job's own jobs where Rails eager loaded the application" do
-        assert_equal %i[rocket_job_jobs], eager_load_rails(eager_load: true)
+      it "loads only the Zeitwerk loaders, for any set up after Rails eager loaded, and Rocket Job's own jobs, where Rails eager loaded the application" do
+        assert_equal %i[zeitwerk_loaders rocket_job_jobs], eager_load_rails(eager_load: true)
       end
     end
 

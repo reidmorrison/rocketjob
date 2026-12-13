@@ -455,8 +455,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - `bundle exec rocketjob` loads the Rails application as Rails does in production before its workers start, also
   where Rails' `config.eager_load` is false, such as in development: it runs the `before_eager_load` hooks, such as
   those of `config.before_eager_load`, loads every class in the eager load paths, such as `app/jobs`, and has each
-  framework and engine in `config.eager_load_namespaces` load itself. After each reload it loads the application's
-  classes again. A worker could read a job whose class another worker was still loading, since Mongoid finds a
+  framework and engine in `config.eager_load_namespaces` load itself. There it can do so only once the application
+  has initialized, so the hooks run after its `after_initialize` blocks, rather than before them. After each reload
+  it loads the application's classes again. A worker could read a job whose class another worker was still loading, since Mongoid finds a
   subclass of `RocketJob::Job` as soon as its `class` statement starts, and run it without the rest of its body:
   without its `perform`, which raised `NotImplementedError`, or a batch job as a simple job. Nor does Rails' reloader
   unload every class any more when a server runs an Active Job job after a file has changed, while other workers run:

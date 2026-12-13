@@ -74,7 +74,9 @@ In a Rails application, a server loads the application as Rails does in producti
 in every environment, before any worker reads a job: it runs the `before_eager_load` hooks, such as
 those of `config.before_eager_load`, loads every class in the eager load paths of the application
 and its engines, such as `app/jobs`, and those of gems with a Zeitwerk loader of their own, and has
-each framework and engine in `config.eager_load_namespaces` load itself. After each reload it loads
+each framework and engine in `config.eager_load_namespaces` load itself. Where `config.eager_load`
+is false, such as in development, it can do so only once the application has initialized, so the
+hooks run after its `after_initialize` blocks, rather than before them. After each reload it loads
 the application's classes again, as Rails does where `config.eager_load` is true, without running
 the hooks again. Keep job classes in an eager load path: one in a directory that is only in
 `config.autoload_paths` keeps the code that it was first loaded with until the server restarts, as
