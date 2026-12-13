@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## [7.3.0] Unreleased
+
+7.3 lists what to change in the database before upgrading to Rocket Job 8. See
+[Upgrading to v7.3](https://rocketjob.reidmorrison.com/upgrading.html#upgrading-to-v73).
+
+### New features
+
+- `bin/rails rocket_job:upgrade:check`, or `RocketJob::Upgrade.report` from a console, lists what to change in the
+  database before upgrading to Rocket Job 8, and changes nothing: the schema proposed for each category option that
+  Rocket Job 8 removes, see `RocketJob::SchemaProposal`, each batch job whose categories Rocket Job 5 saved, each
+  paused job that would resume to `running` with no worker to run it, and each class of Singleton jobs with more than
+  one job running, queued or paused, which Rocket Job 8 counts as active.
+- The schema proposals of a Dirmon entry or an `UploadFileJob` name each category in its properties that its job class
+  does not define, also when it holds no deprecated option, since the job cannot be built from them.
+
 ## [7.2.0] 2026-11-17
 
 7.2 prepares an application for Rocket Job 8. It reports a deprecation warning for each of the other options that

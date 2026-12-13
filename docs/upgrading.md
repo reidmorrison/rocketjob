@@ -27,13 +27,59 @@ before you upgrade to the next version:
    change what each warning reports, until none are left.
 3. Change the saved documents that still hold a deprecated option, such as Dirmon entries, scheduled
    jobs and `UploadFileJob`s, since reading one back reports no warning, see
-   [Propose the schema of each category](#propose-the-schema-of-each-category).
+   [Propose the schema of each category](#propose-the-schema-of-each-category). From v7.3,
+   `bin/rails rocket_job:upgrade:check` lists them, with everything else in the database to change
+   before upgrading to v8, see
+   [Check the database before upgrading to v8](#check-the-database-before-upgrading-to-v8).
 4. Deploy, and only then upgrade to the next version.
 
 A minor release, such as v7.1, adds what replaces the options that the next major release removes,
 and deprecates them, so that each change can be made, and tested, while the old option still works.
 The next major release, such as v8, then removes what was deprecated, so code that still uses it
 stops working.
+
+## Upgrading to v7.3
+
+v7.3 adds a rake task that lists what to change in the database before upgrading to v8. Upgrade to
+v7.2 first, see [Upgrading to v7.2](#upgrading-to-v72), and change the code that its deprecation
+warnings name. v7.3 deprecates nothing more.
+
+### Check the database before upgrading to v8
+
+The deprecation warnings name the code to change, but not what the database holds, which v8 cannot
+use, or uses differently, since reading a saved document back reports no warning. In a Rails
+application, list it with:
+
+~~~bash
+bin/rails rocket_job:upgrade:check
+~~~
+
+It loads the application's classes, changes nothing, and lists:
+
+* each category option that v8 removes, in a job class, a saved job that can still run, a Dirmon
+  entry or an `UploadFileJob`, with the schema that replaces it, see
+  [Propose the schema of each category](#propose-the-schema-of-each-category),
+* each Dirmon entry and `UploadFileJob` whose properties name a category that its job class does not
+  define, which v8 does not save, see
+  [A category that only a subclass defines](#a-category-that-only-a-subclass-defines),
+* each batch job whose categories Rocket Job 5 saved, which v8 cannot read: destroy it, or save it
+  with v7, which saves its categories as v8 reads them,
+* each paused job that was paused while queued, after an earlier run, such as a job that failed and
+  was retried, and still holds the `started_at` of that run, so that it resumes to `running`, where no
+  worker runs it: unset its `started_at`. A job whose class sets `self.pausable = true` can be paused
+  while it runs, so it is not listed: check those of its paused jobs that failed before by hand, and
+* each class of jobs that includes `RocketJob::Plugins::Singleton` with more than one job that is
+  running, queued or paused. v8 counts a paused job as active, so each of them fails validation when
+  it is saved, such as when a server starts it: abort or destroy all but one of them.
+
+Outside Rails, run the same from a console of the application, once its job classes are loaded:
+
+~~~ruby
+puts RocketJob::Upgrade.report
+~~~
+
+Run it again just before stopping the servers to upgrade, since the jobs that run until then can add
+to what it lists, such as a scheduled job whose next run is created from it.
 
 ## Upgrading to v7.2
 
@@ -398,7 +444,9 @@ archives each file that it picks up for the entry, and the `UploadFileJob` that 
 file fails. Name the subclass as its job class, or define the category in the parent class. Each
 failed `UploadFileJob` holds its own copy of the job class and properties, so it succeeds when it is
 retried once its `job_class_name` is changed to the subclass, which can be edited on the failed
-job, or once the parent class defines the category.
+job, or once the parent class defines the category. From v7.3, `bin/rails rocket_job:upgrade:check`
+lists each Dirmon entry and `UploadFileJob` whose properties name a category that its job class does
+not define, see [Check the database before upgrading to v8](#check-the-database-before-upgrading-to-v8).
 
 ### Declare the file name of a simple job as a path
 

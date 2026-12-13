@@ -116,6 +116,13 @@ module RocketJob
           queued? || paused? || pausable
         end
 
+        # Returns [true|false] whether this job can be paused while it runs, see `pausable`, so that a paused job with a
+        # `started_at` was paused while it ran, and resumes to running. One that cannot was paused while queued.
+        # Overridden by batch, which can be paused while it processes its slices.
+        def pausable_while_running?
+          pausable
+        end
+
         private
 
         # Sets the exception child object for this job based on the
