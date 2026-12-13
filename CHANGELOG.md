@@ -254,6 +254,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `RocketJob::Config.report_job_counts = true` the jobs of each class in each state, how long the job queued the
   longest has waited, and the slices that the running batch jobs have left, as the gauges `rocket_job.job.count`,
   `rocket_job.queue.latency` and `rocket_job.slice.count`.
+- `bin/rails generate rocket_job:observability` adds a Rocket Job dashboard to the local observability stack that
+  `bin/rails generate rails_semantic_logger:observability` writes, see
+  [Dashboard](https://rocketjob.reidmorrison.com/guide.html#dashboard).
 - A batch job declares the contract of its main input category with `input_contract`, as a block of fields or an
   `IOStreams::Contract` class, and `#perform` receives a record of the contract for each record, such as
   `order.amount`, whatever the source: a file in any format, a query, a range, or the Hashes or Arrays of

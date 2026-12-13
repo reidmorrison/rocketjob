@@ -2396,6 +2396,23 @@ waited, and `rocket_job.slice.count`, the slices that the running batch jobs hav
 Every server reads the same jobs, so take the highest reading of a gauge across the servers, never
 their sum.
 
+### Dashboard
+
+In development, a Rails application can show these metrics on a Rocket Job dashboard in the local
+OpenTelemetry Collector, ClickHouse and Grafana stack of
+[Rails Semantic Logger](https://logger.reidmorrison.com/rails-observability.html):
+
+~~~bash
+bin/rails generate rails_semantic_logger:observability
+bin/rails generate rocket_job:observability
+~~~
+
+The first writes the stack, and sends the application's logs and metrics to it in development. The
+second writes `observability/grafana/dashboards/rocket_job.json`, which Grafana loads beside the
+Rails dashboards when it starts. It charts each metric above by job class, and each job class links to
+its log entries on the stack's Logs dashboard. Its Queue charts, and the slices left by the running
+batch jobs, need `config.rocket_job.report_job_counts = true`.
+
 ## Writing Tests
 
 ### In-memory jobs
