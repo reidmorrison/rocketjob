@@ -138,7 +138,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Require Semantic Logger 6.0 (was 5.0), a pre-release until 6.0.0 is released, and so, in a Rails application,
   Rails Semantic Logger 6.0. Once a metric appender is added, each metric that Rocket Job records, such as the
   duration of each job, is recorded whatever the log level, such as on a server started with `--log_level warn`,
-  where Semantic Logger 5 recorded it only when its log entry was logged.
+  where Semantic Logger 5 recorded it only when its log entry was logged. Rocket Job 7.3 runs on Semantic Logger 5
+  or 6, so upgrade Semantic Logger first, on 7.3, see
+  [Semantic Logger v6 is required](https://rocketjob.reidmorrison.com/upgrading.html#semantic-logger-v6-is-required).
 - Uploaded files are read as UTF-8 text, and a UTF-8 byte order mark at the start of a file is removed.
   Previously the lines were binary strings, so uploading any file with a non-ASCII character, without
   setting `option(:encode, encoding: "UTF-8")` on the path, raised `Encoding::UndefinedConversionError`
