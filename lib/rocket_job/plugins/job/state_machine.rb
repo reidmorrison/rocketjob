@@ -96,11 +96,13 @@ module RocketJob
 
             event :pause do
               transitions from: :running, to: :paused, if: :pausable?
-              # All jobs are pausable prior to starting the job.
-              transitions from: :queued, to: :paused
+              # All jobs are pausable prior to starting the job. One that ran before, such as a job that failed and was
+              # retried, is no longer started, so that it resumes to queued, where a worker can start it again.
+              transitions from: :queued, to: :paused, after: :rocket_job_clear_started_at
             end
 
             event :resume do
+              # A job paused while it ran is still started.
               transitions from: :paused, to: :running, if: -> { pausable? && started_at }
               # All jobs paused before processing started are pausable.
               transitions from: :paused, to: :queued, unless: -> { started_at }
