@@ -172,16 +172,19 @@ module RocketJob
       end
     end
 
-    # Returns [Hash] the dimensions of every metric about a job of the supplied class.
+    # Returns [Hash] the dimensions of every metric about a job of the supplied class: a Class, or the name of one, as a
+    # job names the class whose code it runs, see Plugins::Job::Model#rocket_job_class_name, which is nil for a class
+    # without a name.
     def self.job_dimensions(job_class)
       {"messaging.system.name" => SYSTEM, "rocket_job.job.class" => class_name(job_class)}
     end
 
-    # Returns [String] the name of the supplied class, or a String as it is, or OTHER for a class without a name.
+    # Returns [String] the name of the supplied class, or a String as it is, or OTHER for a class without a name, or
+    # for nil, the name of such a class.
     def self.class_name(klass)
       return klass if klass.is_a?(String)
 
-      klass.name || OTHER
+      klass&.name || OTHER
     end
 
     def self.process_dimensions(job_class)

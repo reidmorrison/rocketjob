@@ -7,8 +7,20 @@ module RocketJob
       field :active_job_class, type: String
       field :active_job_queue, type: String
 
+      # Returns [Hash] an aggregation expression that gives the class of the Active Job job of each job, see
+      # .rocket_job_class_name_expression of a job class: its `active_job_class`, or this class for a job without one.
+      def self.rocket_job_class_name_expression
+        {"$ifNull" => ["$active_job_class", "$_type"]}
+      end
+
       def perform
         ::ActiveJob::Base.execute data
+      end
+
+      # Returns [String] the class of the Active Job job that this job runs, which its metrics name, rather than this
+      # class, which runs every Active Job job, see #rocket_job_class_name of a job.
+      def rocket_job_class_name
+        active_job_class.presence || super
       end
 
       # Returns [Hash] the named tags of every entry logged while this job runs: the id that Active Job gave the job

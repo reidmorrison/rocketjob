@@ -163,7 +163,7 @@ module RocketJob
           end
 
           # Returns [Array<Hash>] how many jobs of each class are in each state, with one aggregation over the jobs:
-          #   job_class: [String] the name of the class.
+          #   job_class: [String] the name of the class, as each job names it, see #rocket_job_class_name.
           #   state:     [Symbol] the state, or `:scheduled` for a job queued to run after `now`, see #scheduled?.
           #   count:     [Integer] how many jobs of the class are in the state.
           #   ready_at:  [Time|nil] for the jobs queued to run now, when the one that has waited the longest became
@@ -182,7 +182,10 @@ module RocketJob
               {"$match" => criteria.selector},
               {
                 "$group" => {
-                  "_id"      => {"job_class" => "$_type", "state" => {"$cond" => [scheduled, "scheduled", "$state"]}},
+                  "_id"      => {
+                    "job_class" => rocket_job_class_names_expression,
+                    "state"     => {"$cond" => [scheduled, "scheduled", "$state"]}
+                  },
                   "count"    => {"$sum" => 1},
                   "ready_at" => {"$min" => {"$cond" => [{"$eq" => ["$state", "queued"]}, ready_at, nil]}}
                 }
@@ -197,6 +200,25 @@ module RocketJob
                 ready_at:  (group["ready_at"] if state == :queued)
               }
             end
+          end
+
+          # Returns [Hash|nil] the expression of an aggregation over the jobs of this class that gives the name of the
+          # class that each one reports, see #rocket_job_class_name, or nil when that is the name of this class, which
+          # its `_type` holds. A class whose jobs report another class, such as RocketJob::Jobs::ActiveJob, overrides
+          # it, so that the job counts name the same class as the other metrics, see .state_counts.
+          def rocket_job_class_name_expression
+            nil
+          end
+
+          # Returns [String|Hash] the expression of an aggregation over the jobs of this class and its subclasses that
+          # gives the name of the class that each one reports: its `_type`, or what the class of each loaded subclass
+          # whose jobs report another class answers, see .rocket_job_class_name_expression.
+          def rocket_job_class_names_expression
+            branches = [self, *descendants].filter_map do |klass|
+              expression = klass.rocket_job_class_name_expression
+              {"case" => {"$eq" => ["$_type", klass.name]}, "then" => expression} if expression && klass.name
+            end
+            branches.empty? ? "$_type" : {"$switch" => {"branches" => branches, "default" => "$_type"}}
           end
 
           # Defines all the fields that are accessible on the Document
@@ -370,6 +392,14 @@ module RocketJob
           else
             [run_at, created_at].compact.max
           end
+        end
+
+        # Returns [String] the name of the class whose code this job runs, which its metrics name, see
+        # RocketJob::Metrics: the name of its own class, unless it runs the code of another, as
+        # RocketJob::Jobs::ActiveJob runs that of an Active Job job. Named after Rocket Job, as a job class may have a
+        # field or method named `class_name` of its own.
+        def rocket_job_class_name
+          self.class.name
         end
 
         # Returns [Hash] the attributes of this job to show to people, for example in Rocket Job Mission Control,

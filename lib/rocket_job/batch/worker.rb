@@ -86,7 +86,7 @@ module RocketJob
           return false
         end
 
-        RocketJob::Metrics.throttled(self.class, throttle.name)
+        RocketJob::Metrics.throttled(rocket_job_class_name, throttle.name)
         # Restore retrieved slice so that other workers can process it later.
         slice.set(worker_name: nil, state: :queued, started_at: nil)
         worker.add_to_current_filter(throttle.extract_filter(self, slice))
@@ -136,7 +136,7 @@ module RocketJob
         @rocket_job_slice = slice
         count             = 0
 
-        RocketJob::Metrics.slice(self.class) do
+        RocketJob::Metrics.slice(rocket_job_class_name) do
           run_callbacks(:slice) do
             # Allow before_slice callbacks to fail, complete or abort this slice.
             return 0 unless running?
@@ -182,7 +182,7 @@ module RocketJob
         end
         count
       ensure
-        RocketJob::Metrics.slice_records(self.class, count)
+        RocketJob::Metrics.slice_records(rocket_job_class_name, count)
       end
 
       # Perform a single record within the current slice, already parsed by its input category, see
@@ -316,7 +316,7 @@ module RocketJob
       # the duration as a metric, see RocketJob::Metrics.batch_callback.
       # Named, since Ruby 3.3.0 does not forward an anonymous block from inside another block.
       def rocket_job_batch_measure(name, &block)
-        RocketJob::Metrics.batch_callback(self.class, name) do
+        RocketJob::Metrics.batch_callback(rocket_job_class_name, name) do
           logger.measure_info(
             name.to_s,
             log_exception:      :full,

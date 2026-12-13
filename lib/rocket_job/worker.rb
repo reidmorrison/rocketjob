@@ -220,7 +220,7 @@ module RocketJob
       throttle = job.rocket_job_throttles.matching_throttle(job)
       return false unless throttle
 
-      Metrics.throttled(job.class, throttle.name)
+      Metrics.throttled(job.rocket_job_class_name, throttle.name)
       add_to_current_filter(throttle.extract_filter(job))
       # Restore retrieved job so that other workers can process it later, recording
       # why it was throttled so it is visible in Mission Control. This reuses the

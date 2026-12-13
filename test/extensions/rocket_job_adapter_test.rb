@@ -17,6 +17,11 @@ module Extensions
       queue_with_priority 20
     end
 
+    class PlainJob < RocketJob::Job
+      def perform
+      end
+    end
+
     describe ActiveJob::QueueAdapters::RocketJobAdapter do
       before do
         ActiveJob::Base.logger = ActiveSupport::TaggedLogging.new(::Logger.new(IO::NULL))
@@ -80,6 +85,51 @@ module Extensions
           end
 
           assert_equal({job_id: active_job.job_id, provider_job_id: job.id.to_s}, tags)
+        end
+      end
+
+      describe "metrics" do
+        include SemanticLogger::Test::Minitest
+
+        before do
+          RocketJob::Job.delete_all
+        end
+
+        after do
+          PlainJob.delete_all
+        end
+
+        it "names the class of the Active Job, rather than the class that runs every Active Job" do
+          metrics = semantic_logger_metrics do
+            active_job = AdapterTestJob.perform_later("hello")
+            RocketJob::Jobs::ActiveJob.find(active_job.provider_job_id).perform_now
+          end
+
+          %w[messaging.client.sent.messages messaging.process.duration].each do |name|
+            assert_metric(metrics, name: name, dimensions: ->(dimensions) { dimensions["rocket_job.job.class"] == AdapterTestJob.name })
+          end
+          refute(metrics.any? { |metric| metric.dimensions["rocket_job.job.class"] == RocketJob::Jobs::ActiveJob.name })
+        end
+
+        it "counts the jobs by the class of the Active Job, and the other jobs by their own class" do
+          AdapterTestJob.perform_later("hello")
+          PriorityTestJob.perform_later("hello")
+          PriorityTestJob.perform_later("hello")
+          PlainJob.create!
+          # Saved without the class of its Active Job.
+          RocketJob::Jobs::ActiveJob.create!
+
+          counts = RocketJob::Job.state_counts.to_h { |row| [[row[:job_class], row[:state]], row[:count]] }
+
+          assert_equal(
+            {
+              [AdapterTestJob.name, :queued]             => 1,
+              [PriorityTestJob.name, :queued]            => 2,
+              [PlainJob.name, :queued]                   => 1,
+              [RocketJob::Jobs::ActiveJob.name, :queued] => 1
+            },
+            counts
+          )
         end
       end
 

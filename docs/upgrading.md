@@ -405,6 +405,9 @@ recorded through one logger, `RocketJob`, rather than the logger of each job cla
 | `MyJob/before_batch`, `MyJob/after_batch` | `rocket_job.batch.callback.duration`, by `rocket_job.batch.callback.name` |
 | `MyJob/dependent_jobs_throttle` | `rocket_job.throttles`, by `rocket_job.throttle.name`, for every throttle |
 
+An Active Job that Rocket Job runs, which v7 recorded as `RocketJob::Jobs::ActiveJob/perform`, is
+recorded under the class of the Active Job, such as `WelcomeEmailJob`, as `rocket_job.job.class`.
+
 Update the dashboards and alerts that read them. v8 records more, see [Metrics](guide.html#metrics).
 
 ### The job's id is tagged as job_id
