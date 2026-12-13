@@ -809,6 +809,16 @@ class DirmonEntryTest < Minitest::Test
           assert_predicate job, :queued?
         end
 
+        it "names the downstream job in its entry as downstream_job_id, apart from the job_id tag of the job running it" do
+          job     = nil
+          events  = semantic_logger_events { job = dirmon_entry.later(iopath) }
+          created = events.find { |event| event.message == "Created RocketJob::Jobs::UploadFileJob" }
+
+          assert_equal job.job_id.to_s, created.payload[:downstream_job_id]
+          assert_equal job.id.to_s, created.payload[:upload_job_id]
+          refute created.payload.key?(:job_id)
+        end
+
         it "leaves the file where it is when an UploadFileJob cannot start the job class" do
           # Such as a class that changed after the entry was saved.
           dirmon_entry.job_class_name = NoUploadJob.name

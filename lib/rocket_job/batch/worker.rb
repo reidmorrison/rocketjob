@@ -37,7 +37,7 @@ module RocketJob
           return false unless running?
         end
 
-        SemanticLogger.named_tagged(job_id: id.to_s) do
+        SemanticLogger.named_tagged(**rocket_job_log_tags) do
           until worker.shutdown?
             slice = input.next_slice(worker.name)
             if slice
