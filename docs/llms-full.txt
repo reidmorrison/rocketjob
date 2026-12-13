@@ -6776,6 +6776,25 @@ entry was logged. See
 [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6)
 for its other changes.
 
+### MongoDB commands are logged as the driver logs them
+
+v7 replaced the two lines that the MongoDB driver logs for each command, one as it starts and one as
+it completes, with one `Mongo` entry at the `debug` level, holding its duration and the whole
+command. v8 leaves the driver's logging as it is:
+
+* In a Rails application, Rails Semantic Logger v6 logs one structured entry for each command, named
+  after it, such as `find`, which v7 kept it from logging.
+* Elsewhere, the driver logs its own lines through `Mongo::Logger.logger`, which the `rocketjob`
+  command sets to `SemanticLogger[Mongo]`. Mongoid gives that logger the level of its `log_level`,
+  `:info` by default, as it loads its configuration, so a server started with `--log_level debug` no
+  longer logs the commands. To log them, set `log_level` in the `options` of `mongoid.yml`:
+
+~~~yaml
+development:
+  options:
+    log_level: :debug
+~~~
+
 ### Metrics follow the OpenTelemetry names
 
 Rocket Job's metrics are renamed to follow the
