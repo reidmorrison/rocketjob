@@ -182,16 +182,16 @@ module RocketJob
       def rocket_job_perform_slice(slice, &block)
         slice.processing_record_number ||= 0
         append                         = false
+        # Number of the records in this slice before the first one to process.
+        start                          = 0
 
-        # Skip processed records in this slice if it has no output categories.
+        # Resume a failed slice at the record that failed, appending to its output.
         records =
           if slice.processing_record_number.to_i > 1
             append = true
-            logger.info("Resuming previously incomplete slice from record number #{slice.processing_record_number}")
-            unprocessed = slice.unprocessed_records
-            # Step back onto the record being resumed, since each record below advances the number first.
-            slice.processing_record_number -= 1
-            unprocessed
+            logger.info("Resuming previously incomplete slice from record #{slice.processing_record_number} of the slice")
+            start = slice.processing_record_number - 1
+            slice.unprocessed_records
           else
             # Reprocess all records in this slice.
             slice.processing_record_number = 0
@@ -200,8 +200,9 @@ module RocketJob
 
         count = 0
         RocketJob::Sliced::Writer::Output.collect(self, input_slice: slice, append: append) do |writer|
-          records.each do |record|
-            slice.processing_record_number += 1
+          records.each_with_index do |record, index|
+            # Set rather than advanced, so that the slice keeps the record that failed until the next one is reached.
+            slice.processing_record_number = start + index + 1
             # `current_record_number` reads Mongoid fields, so compute it once per
             # record and reuse it for both the log tag and `#perform`.
             record_number = slice.current_record_number

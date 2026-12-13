@@ -39,8 +39,11 @@ module Batch
 
       # Times that the record 42 fails before it succeeds.
       class_attribute :failures, default: 0
+      # Record numbers that the record 42 was processed with.
+      class_attribute :record_numbers, default: []
 
       def perform(count)
+        self.class.record_numbers += [rocket_job_record_number] if count == 42
         if count == 42 && self.class.failures.positive?
           self.class.failures -= 1
           raise ArgumentError, "Record 42 failed"
@@ -363,8 +366,9 @@ module Batch
         end
 
         it "resumes a slice at the record that failed each time it is retried" do
-          FlakyJob.failures = 2
-          job = FlakyJob.new
+          FlakyJob.failures       = 2
+          FlakyJob.record_numbers = []
+          job                     = FlakyJob.new
           job.upload do |records|
             (40..44).each { |i| records << i }
           end
@@ -382,8 +386,10 @@ module Batch
 
           assert_predicate job, :completed?, -> { job.input.to_a.inspect }
           assert_equal [40, 41, 42, 43, 44], job.output.collect(&:to_a).flatten
+          assert_equal [3, 3, 3], FlakyJob.record_numbers
         ensure
-          FlakyJob.failures = 0
+          FlakyJob.failures       = 0
+          FlakyJob.record_numbers = []
         end
 
         it "completes a failed slice whose records were all removed when it is retried" do
