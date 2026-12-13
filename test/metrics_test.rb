@@ -424,9 +424,9 @@ class MetricsTest < Minitest::Test
         end
 
         assert_metric(metrics, name: "rocket_job.worker.count", kind: :up_down_counter, value: 2, unit: "{worker}",
-                               dimensions: {"rocket_job.worker.state" => "busy"})
+                               dimensions: {"messaging.system.name" => "rocket_job", "rocket_job.worker.state" => "busy"})
         assert_metric(metrics, name: "rocket_job.worker.count", kind: :up_down_counter, value: 3,
-                               dimensions: {"rocket_job.worker.state" => "idle"})
+                               dimensions: {"messaging.system.name" => "rocket_job", "rocket_job.worker.state" => "idle"})
       end
 
       it "is busy only while it works on a job" do
@@ -456,7 +456,7 @@ class MetricsTest < Minitest::Test
         RocketJob::Config.report_job_counts = true
         observers = supervisor.observe_metrics
 
-        assert_equal 2, observers.size
+        assert_equal 3, observers.size
         observers.each(&:remove)
       end
     end
@@ -530,6 +530,59 @@ class MetricsTest < Minitest::Test
         assert_metric(metrics, name: "rocket_job.slice.count", kind: :gauge, value: 2, unit: "{slice}",
                                dimensions: {"messaging.system.name" => "rocket_job", "rocket_job.job.class" => ImportJob.name,
                                             "rocket_job.slice.state" => "queued"})
+      ensure
+        batch&.cleanup!
+      end
+
+      it "reads when each queued job became ready to run as the job does, see #rocket_job_ready_at" do
+        # Scheduled to run before it was created: ready once it was created.
+        ReportJob.create!(created_at: Time.now - 60, run_at: Time.now - 3600)
+        # Retried by hand, with the run_at of its first run: when it became ready again is not kept.
+        ReportJob.create!(started_at: Time.now - 30, run_at: Time.now - 7200)
+
+        latency = assert_metric(semantic_logger_metrics { RocketJob::Metrics.observe_jobs }, name: "rocket_job.queue.latency")
+
+        assert_in_delta 60, latency.value, 2
+      end
+
+      it "leaves out a running batch job whose class cannot be loaded, or is not a batch job here" do
+        RocketJob::Job.collection.insert_one(_type: "GoneBatchJob", state: "running", sub_state: "processing")
+        RocketJob::Job.collection.insert_one(_type: ReportJob.name, state: "running", sub_state: "processing")
+        batch = ImportJob.new
+        batch.upload { |records| %w[a b c].each { |record| records << record } }
+        batch.start
+        batch.sub_state = :processing
+        batch.save!
+
+        metrics = semantic_logger_metrics { RocketJob::Metrics.observe_jobs }
+
+        assert_metric(metrics, name: "rocket_job.job.count", value: 1,
+                               dimensions: ->(dimensions) { dimensions["rocket_job.job.class"] == "GoneBatchJob" })
+        assert_metric(metrics, name: "rocket_job.job.count", value: 1,
+                               dimensions: ->(dimensions) { dimensions["rocket_job.job.class"] == ReportJob.name })
+        slice_counts = metrics.select { |metric| metric.name == "rocket_job.slice.count" }
+
+        assert_equal [ImportJob.name], slice_counts.map { |metric| metric.dimensions["rocket_job.job.class"] }.uniq
+      ensure
+        batch&.cleanup!
+        RocketJob::Job.collection.delete_many(_type: "GoneBatchJob")
+      end
+
+      it "reports 0 once for the slices of a batch job that no longer has any left" do
+        batch = ImportJob.new
+        batch.upload { |records| %w[a b c].each { |record| records << record } }
+        batch.start
+        batch.sub_state = :processing
+        batch.save!
+        slice_counts = RocketJob::Metrics::SliceCounts.new
+        observe      = -> { semantic_logger_metrics { RocketJob::Metrics.logger.observe_metrics { |m| slice_counts.report(m) } } }
+
+        assert_metric(observe.call, name: "rocket_job.slice.count", value: 2)
+
+        batch.input.drop
+
+        assert_metric(observe.call, name: "rocket_job.slice.count", value: 0)
+        assert_empty observe.call
       ensure
         batch&.cleanup!
       end

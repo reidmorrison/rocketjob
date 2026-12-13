@@ -153,9 +153,10 @@ module RocketJob
       end
 
       # Returns [Hash<String, Integer>] how many slices are in each state, such as `{"queued" => 12, "running" => 3}`,
-      # with one aggregation over the collection.
+      # with one aggregation over the collection, sorted by state first, so that MongoDB counts them from the index on
+      # their state, see #create_indexes, rather than read every slice and its records.
       def state_counts
-        all.collection.aggregate([{"$group" => {"_id" => "$state", "count" => {"$sum" => 1}}}]).
+        all.collection.aggregate([{"$sort" => {"state" => 1}}, {"$group" => {"_id" => "$state", "count" => {"$sum" => 1}}}]).
           to_h { |group| [group["_id"].to_s, group["count"]] }
       end
 

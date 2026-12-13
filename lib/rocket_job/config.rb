@@ -74,7 +74,8 @@ module RocketJob
 
     # [true|false] Whether each server reports, once in each metrics interval, how many jobs are in each state, how
     # long the job queued the longest has waited, and how many slices the running batch jobs have left, see
-    # RocketJob::Metrics::JobCounts. Only while the application has added a metric appender, such as `metric: :otlp`.
+    # RocketJob::Metrics::JobCounts and RocketJob::Metrics::SliceCounts. Only while the application has added a metric
+    # appender, such as `metric: :otlp`.
     #
     # Off by default, since each report reads MongoDB: one aggregation over every job, and one over the input slices
     # of each running batch job, from every server.

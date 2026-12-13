@@ -53,6 +53,12 @@ module RocketJob
         end
       end
 
+      # Returns [Hash<String, Integer>] how many slices of its main input this job has left to process, by state:
+      # `queued`, `running`, and `failed`, waiting to be retried. A state without slices is left out.
+      def slices_left
+        input.state_counts.slice("queued", "running", "failed")
+      end
+
       # Returns [Hash] status of this job
       def status(time_zone = "Eastern Time (US & Canada)")
         h = {}
