@@ -1,6 +1,7 @@
 require_relative "../test_helper"
 require "active_job"
 require "rocket_job/extensions/rocket_job_adapter"
+require "open3"
 
 module Extensions
   class RocketJobAdapterTest < Minitest::Test
@@ -28,6 +29,20 @@ module Extensions
 
       it "is the adapter that Active Job creates for :rocket_job" do
         assert_kind_of ActiveJob::QueueAdapters::RocketJobAdapter, AdapterTestJob.queue_adapter
+      end
+
+      it "is loaded when Active Job loads after Rocket Job, as in a server" do
+        # In a process of its own, since this one loaded Active Job and the adapter already.
+        script = <<~RUBY
+          require "rocketjob"
+          require "active_job"
+          ActiveJob::Base.queue_adapter = :rocket_job
+          print ActiveJob::Base.queue_adapter.class.name
+        RUBY
+        output, status = Open3.capture2e(RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", script)
+
+        assert_predicate status, :success?, output
+        assert_equal ActiveJob::QueueAdapters::RocketJobAdapter.name, output
       end
 
       describe "#enqueue" do
