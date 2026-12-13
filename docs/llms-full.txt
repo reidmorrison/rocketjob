@@ -6371,8 +6371,8 @@ upgrade steps that need code or data changes when moving between versions.
 
 ## Upgrade one version at a time
 
-Upgrade through each version in turn, such as from v7.0 to v7.1, to v7.2, and then to v8, rather
-than from v7.0 straight to v8. After each upgrade, fix every deprecation warning that it reports
+Upgrade through each version in turn, such as from v7.0 to v7.1, to v7.2, to v7.3, and then to v8,
+rather than from v7.0 straight to v8. After each upgrade, fix every deprecation warning that it reports
 before you upgrade to the next version:
 
 1. Upgrade to the next version, following its section below.
@@ -6393,11 +6393,13 @@ stops working.
 
 ## Upgrading to v8
 
-Upgrade to v7.1, and then to v7.2, first, and fix every deprecation warning that each reports, see
-[Upgrading to v7.1](#upgrading-to-v71) and [Upgrading to v7.2](#upgrading-to-v72). v7.1 deprecates
-the category options that a schema replaces, and v7.2 the other options that v8 removes. Both run on
-IOStreams 2.2 and Ruby 3.2, so those changes can be made, and tested, before v8 changes Ruby,
-IOStreams and how files are read.
+Upgrade to v7.1, then to v7.2, and then to v7.3, first, and fix every deprecation warning that each
+reports, see [Upgrading to v7.1](#upgrading-to-v71) and [Upgrading to v7.2](#upgrading-to-v72). v7.1
+deprecates the category options that a schema replaces, and v7.2 the other options that v8 removes.
+v7.3 deprecates nothing more, and adds two rake tasks: `rocket_job:upgrade:check` lists what to
+change in the database before upgrading to v8, and `rocket_job:upgrade:apply` makes the changes that
+need no change of code. Each runs on IOStreams 2.2 and Ruby 3.2, so those changes can be made, and tested, before v8
+changes Ruby, IOStreams and how files are read.
 
 Rocket Job v8 requires Ruby 3.3.1 or later: it requires IOStreams 3.0, which requires Ruby 3.3, and
 Ruby 3.3.0 rejects some of Rocket Job's code. On JRuby that is JRuby 10.0 or later. Upgrade Ruby
@@ -6750,13 +6752,16 @@ gem "rails_semantic_logger", "~> 6.0.0.beta1"
 gem "rocketjob", "~> 7.3"
 ~~~
 
-Outside Rails, ask for `gem "semantic_logger", "~> 6.0.0.beta1"` instead. Then upgrade Rocket Job:
+Outside Rails, ask for `gem "semantic_logger", "~> 6.0.0.beta1"` instead. Then upgrade Rocket Job,
+in a Rails application:
 
 ~~~ruby
 # Gemfile
 gem "rails_semantic_logger", "~> 6.0.0.beta1"
 gem "rocketjob"
 ~~~
+
+Outside Rails, v8 requires Semantic Logger v6 itself, so the `semantic_logger` line can be dropped.
 
 Once a metric appender is added, Semantic Logger v6 records metrics whatever the log level, also
 under v7.3, so each metric that Rocket Job records, such as the duration of each job, is recorded also
