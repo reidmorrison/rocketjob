@@ -151,6 +151,7 @@ module RocketJob
 
       logger.info "Rails not detected. Running standalone: #{environment}"
       RocketJob::Config.load!(environment, mongo_config, symmetric_encryption_config)
+      keep_mongo_log_level
       self.class.eager_load_jobs(File.expand_path("jobs", File.dirname(__FILE__)))
       self.class.eager_load_jobs
     end
@@ -193,7 +194,18 @@ module RocketJob
       SemanticLogger.add_signal_handler
 
       ::Mongoid.logger       = SemanticLogger[::Mongoid]
-      ::Mongo::Logger.logger = SemanticLogger[::Mongo]
+      ::Mongo::Logger.logger = mongo_logger
+    end
+
+    # The logger of the MongoDB driver, which logs its commands at debug level.
+    def mongo_logger
+      @mongo_logger ||= SemanticLogger[::Mongo]
+    end
+
+    # Mongoid gives the driver's logger the level of its own `log_level` as it loads its configuration. Clears it, so
+    # that the driver logs at the server's log level, such as `--log_level debug`, or one that a SIGUSR2 changes.
+    def keep_mongo_log_level
+      mongo_logger.level = nil
     end
 
     # Eager load files in jobs folder

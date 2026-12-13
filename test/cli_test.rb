@@ -151,6 +151,36 @@ class CLITest < Minitest::Test
       end
     end
 
+    describe "#boot_standalone" do
+      it "logs the commands of the MongoDB driver at the server's log level, which Mongoid set to its own" do
+        previous_level         = SemanticLogger.default_level
+        previous_mongoid       = ::Mongoid.logger
+        previous_mongo         = ::Mongo::Logger.logger
+        log_file               = File.join(Dir.tmpdir, "rocketjob_cli_test.log")
+        cli                    = RocketJob::CLI.new(["--quiet", "--log_level", "debug", "--log_file", log_file])
+        # As Mongoid does as it loads its configuration, with its default log_level.
+        load_config            = ->(*) { ::Mongo::Logger.logger.level = :info }
+        SemanticLogger.stub(:add_signal_handler, nil) do
+          cli.setup_logger
+        end
+        Bundler.stub(:require, nil) do
+          SemanticLogger.stub(:add_appender, nil) do
+            RocketJob::Config.stub(:load!, load_config) do
+              RocketJob::CLI.stub(:eager_load_jobs, nil) do
+                cli.boot_standalone
+              end
+            end
+          end
+        end
+
+        assert_predicate ::Mongo::Logger.logger, :debug?
+      ensure
+        SemanticLogger.default_level = previous_level
+        ::Mongoid.logger             = previous_mongoid
+        ::Mongo::Logger.logger       = previous_mongo
+      end
+    end
+
     describe "#write_pidfile" do
       it "writes the id of this process" do
         pidfile = File.join(Dir.tmpdir, "rocketjob_cli_test_#{Process.pid}.pid")
