@@ -17,8 +17,8 @@ while, so that the queue grows and drains:
 docker compose -f demo/compose.yml run --rm traffic bin/rails demo:burst
 ```
 
-The servers' version is the time they started. Restart them to release a new version, which every
-dashboard marks with a purple line:
+The servers' version is the minute they started. Restart them to release a new version, which every
+dashboard marks with a purple line (a restart within the same minute keeps the version):
 
 ```sh
 docker compose -f demo/compose.yml restart rocketjob
@@ -29,7 +29,7 @@ delete its data, with `docker compose -f demo/compose.yml down --volumes`.
 
 The ports are not those of the Rails Semantic Logger demo, so both can run at once: Grafana on 3401
 (`GRAFANA_PORT`), ClickHouse on 8124 (`CLICKHOUSE_PORT`) and the Collector on 4319 (`OTLP_PORT`).
-To use a checkout elsewhere, set `RAILS_SEMANTIC_LOGGER_PATH` to it.
+To use a checkout elsewhere, set `RAILS_SEMANTIC_LOGGER_PATH` to its absolute path.
 
 ## How it is built
 
@@ -63,14 +63,14 @@ the Rocket Job dashboard to see its log entries on the Logs dashboard.
 
 Rails Semantic Logger's `check_dashboards.rb` runs the query of every panel through Grafana, and fails
 when any returns an error or no rows. It also follows each panel's links, and runs the release
-annotation, so restart the servers once first. With the Rocket Job dashboard and the Logs dashboard that
+annotation, so restart the servers once first, at least a minute after they started. With the Rocket Job dashboard and the Logs dashboard that
 its links open in a directory of their own:
 
 ```sh
 mkdir -p tmp/check-dashboards
 docker compose -f demo/compose.yml cp rocketjob:/rocketjob_demo/observability/grafana/dashboards/rocket_job.json tmp/check-dashboards/
 docker compose -f demo/compose.yml cp rocketjob:/rocketjob_demo/observability/grafana/dashboards/logs.json tmp/check-dashboards/
-GRAFANA_URL=http://localhost:3401 ruby ../rails_semantic_logger/demo/check_dashboards.rb tmp/check-dashboards rocketjob_demo
+GRAFANA_URL=http://localhost:3401 ruby ${RAILS_SEMANTIC_LOGGER_PATH:-../rails_semantic_logger}/demo/check_dashboards.rb tmp/check-dashboards rocketjob_demo
 ```
 
 It reports one failure, on the Logs dashboard: "Show every entry of this trace" finds nothing, since the
