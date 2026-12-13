@@ -44,7 +44,10 @@ See [Upgrading to v7.3](https://rocketjob.reidmorrison.com/upgrading.html#upgrad
 - A failed slice that is retried resumes at the record that failed, and if that record fails again, the slice keeps it
   as the record that failed. Each retry moved the slice one record further on, so a record that failed twice was
   skipped by the next retry, and the job could complete without processing it. Mission Control showed the record after
-  it as the one that failed.
+  it as the one that failed, and a resumed record was given, as `rocket_job_record_number` and in its `record` log tag,
+  the number of the record after it. A slice that failed more than once on an earlier version was saved one record on
+  for each retry, and still is: before retrying one whose `failure_count` is above 1, check in Mission Control that
+  its failed record is the one that its exception names, since the records before it are not processed again.
 - A compressed or encrypted slice whose records were all removed, such as by deleting the last record of a failed slice
   in Mission Control, is read again as a slice without records. It raised `NoMethodError`, so the job's failed slices
   could no longer be listed, and a worker or a retry that read the slice failed.
