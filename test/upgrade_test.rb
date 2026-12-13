@@ -29,6 +29,12 @@ class UpgradeTest < Minitest::Test
     end
   end
 
+  class SingletonSubJob < SingletonJob
+  end
+
+  class OtherSingletonSubJob < SingletonJob
+  end
+
   describe RocketJob::Upgrade do
     before do
       RocketJob::Job.delete_all
@@ -129,6 +135,25 @@ class UpgradeTest < Minitest::Test
         assert_match(/Abort or destroy all but one of them/, findings.first.notes.first)
       end
 
+      it "lists a class of Singleton jobs with a job that is active while one of its subclass is" do
+        queued = saved(SingletonJob, state: :queued)
+        paused = saved(SingletonSubJob, state: :paused)
+
+        findings = RocketJob::Upgrade.singleton_jobs
+
+        assert_equal 1, findings.size
+        assert findings.first.where.start_with?("UpgradeTest::SingletonJob: "), findings.first.where
+        assert_includes findings.first.where, "#{queued.id} (queued)"
+        assert_includes findings.first.where, "#{paused.id} (paused, UpgradeTest::SingletonSubJob)"
+      end
+
+      it "leaves out a class without an active job of its own, whose subclasses each have one" do
+        saved(SingletonSubJob, state: :queued)
+        saved(OtherSingletonSubJob, state: :paused)
+
+        assert_empty RocketJob::Upgrade.singleton_jobs
+      end
+
       it "leaves out a class with one active job, and a class that is not a Singleton" do
         saved(SingletonJob, state: :queued)
         saved(SingletonJob, state: :aborted)
@@ -140,13 +165,18 @@ class UpgradeTest < Minitest::Test
     end
 
     describe "rocket_job:upgrade:check" do
-      it "loads the application's classes, then prints the report" do
-        loaded      = false
+      it "loads the application's classes, and those of gems with a Zeitwerk loader, then prints the report" do
+        loaded      = []
         application = Object.new
-        application.define_singleton_method(:eager_load!) { loaded = true }
+        application.define_singleton_method(:eager_load!) { loaded << :rails }
         rails = Module.new
         rails.define_singleton_method(:application) { application }
         Object.const_set(:Rails, rails)
+        # Rails is not loaded in these tests, nor Zeitwerk, which Rails loads.
+        loader = Module.new
+        loader.define_singleton_method(:eager_load_all) { loaded << :zeitwerk }
+        Object.const_set(:Zeitwerk, Module.new).const_set(:Loader, loader)
+        rake = Rake.application
         Rake.application = Rake::Application.new
         Rake::Task.define_task(:environment)
         load File.expand_path("../lib/rocket_job/tasks/upgrade.rake", __dir__)
@@ -155,10 +185,12 @@ class UpgradeTest < Minitest::Test
           capture_io { Rake::Task["rocket_job:upgrade:check"].invoke }
         end
 
-        assert loaded
+        assert_equal %i[rails zeitwerk], loaded
         assert_equal "The report\n", out
       ensure
+        Rake.application = rake
         Object.send(:remove_const, :Rails) if defined?(Rails)
+        Object.send(:remove_const, :Zeitwerk) if defined?(Zeitwerk)
       end
     end
   end

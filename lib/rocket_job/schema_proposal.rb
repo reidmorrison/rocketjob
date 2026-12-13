@@ -56,7 +56,8 @@ module RocketJob
     # proposes schemas or that is not loaded, see RocketJob::Plugins::Job::Model#schema_proposals and
     # RocketJob::Plugins::Job::Model::ClassMethods#proposes_schemas?, and every Dirmon entry, see
     # RocketJob::DirmonEntry#schema_proposals. In an application that loads its classes lazily, such as Rails in
-    # development, load them first, for example with `Rails.application.eager_load!`.
+    # development, load them first, for example with `Rails.application.eager_load!` and
+    # `Zeitwerk::Loader.eager_load_all`, see the `rocket_job:upgrade:load_classes` rake task.
     def self.all
       proposals = []
       RocketJob::Job.descendants.sort_by(&:to_s).each do |klass|

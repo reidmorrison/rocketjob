@@ -5631,7 +5631,8 @@ application, list it with:
 bin/rails rocket_job:upgrade:check
 ~~~
 
-It loads the application's classes, changes nothing, and lists:
+It loads the job classes, those of the application, its engines and the gems that load their
+classes with Zeitwerk, changes nothing, and lists:
 
 * each category option that v8 removes, in a job class, a saved job that can still run, a Dirmon
   entry or an `UploadFileJob`, with the schema that replaces it, see
@@ -5645,11 +5646,14 @@ It loads the application's classes, changes nothing, and lists:
   was retried, and still holds the `started_at` of that run, so that it resumes to `running`, where no
   worker runs it: unset its `started_at`. A job whose class sets `self.pausable = true` can be paused
   while it runs, so it is not listed: check those of its paused jobs that failed before by hand, and
-* each class of jobs that includes `RocketJob::Plugins::Singleton` with more than one job that is
-  running, queued or paused. v8 counts a paused job as active, so each of them fails validation when
-  it is saved, such as when a server starts it: abort or destroy all but one of them.
+* each class of jobs that includes `RocketJob::Plugins::Singleton` with a job that is running, queued
+  or paused while another job of the class, or of one of its subclasses, is too. v8 counts a paused
+  job as active, so the job of the class fails validation when it is saved, such as when a server
+  starts it: abort or destroy all but one of them.
 
-Outside Rails, run the same from a console of the application, once its job classes are loaded:
+Outside Rails, run the same from a console of the application, once its job classes are loaded. In
+a Rails console, load them first with `Rails.application.eager_load!` and
+`Zeitwerk::Loader.eager_load_all`:
 
 ~~~ruby
 puts RocketJob::Upgrade.report

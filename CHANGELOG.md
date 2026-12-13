@@ -13,8 +13,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - `bin/rails rocket_job:upgrade:check`, or `RocketJob::Upgrade.report` from a console, lists what to change in the
   database before upgrading to Rocket Job 8, and changes nothing: the schema proposed for each category option that
   Rocket Job 8 removes, see `RocketJob::SchemaProposal`, each batch job whose categories Rocket Job 5 saved, each
-  paused job that would resume to `running` with no worker to run it, and each class of Singleton jobs with more than
-  one job running, queued or paused, which Rocket Job 8 counts as active.
+  paused job that would resume to `running` with no worker to run it, and each class of Singleton jobs with a job
+  running, queued or paused while another of the class or of its subclasses is too, since Rocket Job 8 counts a paused
+  job as active.
 - The schema proposals of a Dirmon entry or an `UploadFileJob` name each category in its properties that its job class
   does not define, also when it holds no deprecated option, since the job cannot be built from them.
 
