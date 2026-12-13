@@ -101,13 +101,20 @@ module RocketJob
         now         = Time.now
         self.run_at = now + delay_seconds
         failed_at_list << now
+        @rocket_job_retrying = true
         new_record? ? self.retry : retry!
+      ensure
+        @rocket_job_retrying = false
       end
 
-      # Prevent exception from being cleared on retry
+      # Keeps the exception when this plugin retries the job, so that it shows why the job is waiting to run again,
+      # also on its last retry. A retry asked for, such as from Mission Control, clears it, as for any job.
+      #
+      # Whether retries are left cannot tell the two apart: #rocket_job_retry counts a failure before it retries the
+      # job, so on the last retry none are left, as for a job whose retries have run out.
       def rocket_job_clear_exception
         self.completed_at = nil
-        self.exception    = nil unless rocket_job_retry_on_fail?
+        self.exception    = nil unless @rocket_job_retrying
         self.worker_name  = nil
       end
 
