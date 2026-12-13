@@ -62,14 +62,16 @@ module RocketJob
     # with Rails' default file watcher (`ActiveSupport::FileUpdateChecker`) each check looks at every file that it
     # watches, so several workers running short jobs would look at them many times a second, each waiting for the
     # checks of the others. So a change is picked up by the first pass that starts at least `check_interval` seconds
-    # after the last check, and a pass that starts sooner runs the code from before it. The first pass checks.
+    # after the last check ended, and a pass that starts sooner runs the code from before it. The first pass checks.
     #
-    # A pass that does not check does not wait for the mutex either, unless a class is not loaded, see below: it reads
+    # A pass that starts between checks, while every class is loaded, does not wait for the mutex, see below: it reads
     # the time of the last check without the mutex. A pass that finds a check due reads the time again once it holds
     # the mutex, since another worker can check while it waits for it, so that only one of them checks. The time is
-    # set only under the mutex, before the check, so that a pass that starts during a check does not wait for it
-    # either, and so that a check that raises, such as a reload after which a class fails to load, is not made again
-    # by the next pass, which reloads the code anyway while a class is not loaded.
+    # set only under the mutex, once the check, and the reload that it found needed, ended, so that a pass that starts
+    # during a check waits for it, rather than run the code from before a change that the check finds, so that the
+    # interval is measured between checks, however long one takes, and so that a check that raises, such as a reload
+    # after which a class fails to load, is not made again by the next pass, which reloads the code anyway while a
+    # class is not loaded.
     #
     # Where Rails reloads the code before every request, rather than when it changed
     # (`config.reload_classes_only_on_change`), the workers do not check for a change, and only an Active Job job
@@ -114,10 +116,12 @@ module RocketJob
       checked_at.nil? || monotonic_time - checked_at >= @check_interval
     end
 
-    # Reloads the code when it changed. Called only under the mutex.
+    # Reloads the code when it changed, then notes when it checked, also when the reload raised. Called only under the
+    # mutex.
     def check_for_change
-      @checked_at.set(monotonic_time)
       @application.reloader.wrap { nil } if @application.reloader.check.call
+    ensure
+      @checked_at.set(monotonic_time)
     end
 
     def monotonic_time

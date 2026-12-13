@@ -357,15 +357,16 @@ class RailsReloaderTest < Minitest::Test
             end
           end
 
-          it "runs a pass that starts less than a second after that check without waiting for it" do
+          it "makes a pass that starts during the check wait for it, rather than check again or run the code from before it" do
             # Built before the threads start, since `let` is not thread safe.
             workers_reloader = rails_reloader
             first            = Thread.new { workers_reloader.wrap { nil } }
             checking.pop
             begin
               second = Thread.new { workers_reloader.wrap { :ran } }
+              Thread.pass until second.stop?
 
-              assert second.join(5), "Waited for the check of another worker"
+              assert_predicate second, :alive?, "Ran without waiting for the check of another worker"
             ensure
               release << true
               first.join
@@ -375,7 +376,7 @@ class RailsReloaderTest < Minitest::Test
             assert_equal [100.0], checks.to_a
           end
 
-          it "checks once for the workers that wait for it, when the next check is due by the time it finishes" do
+          it "measures the interval from the end of the check, so that the workers that waited for it do not check again" do
             # Built before the threads start, since `let` is not thread safe.
             workers_reloader = rails_reloader
             first            = Thread.new { workers_reloader.wrap { nil } }
@@ -387,7 +388,17 @@ class RailsReloaderTest < Minitest::Test
             release << true
             [first, *waiting].each(&:join)
 
-            assert_equal [100.0, 101.5], checks.to_a
+            assert_equal [100.0], checks.to_a
+
+            now[0] = 102.4
+            workers_reloader.wrap { nil }
+
+            assert_equal [100.0], checks.to_a, "Checked less than a second after the end of the last check"
+
+            now[0] = 102.5
+            workers_reloader.wrap { nil }
+
+            assert_equal [100.0, 102.5], checks.to_a
           end
         end
       end
