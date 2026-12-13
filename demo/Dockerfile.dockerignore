@@ -1,0 +1,9 @@
+# Only what the demo image needs from this checkout: the gem's files, which its gemspec lists, and the demo.
+# Not tmp/, which may hold worktrees.
+*
+!lib
+!bin
+!rocketjob.gemspec
+!LICENSE.txt
+!README.md
+!demo

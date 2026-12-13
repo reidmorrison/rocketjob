@@ -1561,6 +1561,10 @@ Rails dashboards when it starts. It charts each metric above by job class, and e
 its log entries on the stack's Logs dashboard. Its Queue charts, and the slices left by the running
 batch jobs, need `config.rocket_job.report_job_counts = true`.
 
+To see it without an application of your own, the
+[demo](https://github.com/reidmorrison/rocketjob/tree/main/demo) runs Rocket Job servers with sample
+jobs in Docker, sending their logs and metrics to the stack.
+
 ## Writing Tests
 
 ### In-memory jobs

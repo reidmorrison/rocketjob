@@ -1,0 +1,77 @@
+# The Rocket Job demo: Rocket Job servers running sample jobs in a Rails app, sending their logs and metrics to
+# the observability stack that `rails generate rails_semantic_logger:observability` writes, with the Rocket Job
+# dashboard beside the Rails Semantic Logger ones. Needs only Docker, and the rails_semantic_logger checkout
+# beside this one (or RAILS_SEMANTIC_LOGGER_PATH).
+#
+#   docker compose -f demo/compose.yml up --build -d
+#   open http://localhost:3401       # Grafana: the Rocket Job dashboard
+#
+#   docker compose -f demo/compose.yml run --rm traffic bin/rails demo:burst
+#
+# Each start of the servers is a new release, versioned by when it started, which the dashboards mark:
+#
+#   docker compose -f demo/compose.yml restart rocketjob
+name: rocketjob-demo
+
+include:
+  # The stack of Rails Semantic Logger's generator, as its own demo runs it, merged with the changes in
+  # compose.observability.override.yml: the Rocket Job dashboard, and ports of its own.
+  - path:
+      - ${RAILS_SEMANTIC_LOGGER_PATH:-../../rails_semantic_logger}/lib/generators/rails_semantic_logger/observability/templates/compose.observability.yml
+      - compose.observability.override.yml
+
+services:
+  mongodb:
+    image: mongo:8.2
+    volumes:
+      - mongodb-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 2s
+      retries: 30
+
+  # Copies the dashboards that the generators wrote into the demo app, Rails Semantic Logger's and Rocket Job's,
+  # into the volume that Grafana loads them from, then exits.
+  dashboards:
+    image: rocketjob-demo
+    command: ["sh", "-c", "cp -R observability/grafana/dashboards/. /dashboards/"]
+    volumes:
+      - dashboards:/dashboards
+
+  # Rocket Job servers, each with 5 workers. Two of them, so that the dashboard shows the workers of each.
+  rocketjob:
+    build:
+      context: ..
+      dockerfile: demo/Dockerfile
+    image: rocketjob-demo
+    # The version of the servers, in service.version, is the time they started, as a deploy would set it.
+    command:
+      - sh
+      - -c
+      - >-
+        export OTEL_RESOURCE_ATTRIBUTES="service.version=$$(date -u +%Y-%m-%dT%H:%M:%SZ)" &&
+        exec bundle exec rocketjob --workers 5
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    deploy:
+      replicas: 2
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+
+  # Creates a steady mix of jobs, as an application would, see files/lib/tasks/demo.rake.
+  traffic:
+    image: rocketjob-demo
+    command: ["bin/rails", "demo:traffic"]
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      rocketjob:
+        condition: service_started
+
+volumes:
+  mongodb-data:
