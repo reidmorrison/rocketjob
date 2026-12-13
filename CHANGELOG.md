@@ -691,6 +691,59 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   its properties for the new job class, and starts a job of that class when it is retried in the same process.
   Previously it kept the job class that it had first read.
 
+## [7.3.0] 2026-12-13
+
+7.3 lists what to change in the database before upgrading to Rocket Job 8, and makes the changes that need no change of
+code. It also runs on Semantic Logger 6, which Rocket Job 8 requires, as well as 5. It needs no other change from 7.2.
+See [Upgrading to v7.3](https://rocketjob.reidmorrison.com/upgrading.html#upgrading-to-v73).
+
+### New features
+
+- `bin/rails rocket_job:upgrade:check`, or `RocketJob::Upgrade.report` from a console, lists what to change in the
+  database before upgrading to Rocket Job 8, and changes nothing: the schema proposed for each category option that
+  Rocket Job 8 removes, see `RocketJob::SchemaProposal`, each batch job whose categories Rocket Job 5 saved, each
+  paused job that would resume to `running` with no worker to run it, and each class of Singleton jobs with a job
+  running, queued or paused while another of the class or of its subclasses is too, since Rocket Job 8 counts a paused
+  job as active.
+- `bin/rails rocket_job:upgrade:apply`, or `RocketJob::Upgrade.apply` from a console, makes the changes that the check
+  lists which need no change of code: it sets the schema proposal of each Dirmon entry, `UploadFileJob` and queued job
+  in its properties or category, saves each batch job whose categories Rocket Job 5 saved, and unsets the `started_at`
+  of each paused job that would resume to `running`. It shows each change, before and after, and makes them only with
+  `CONFIRM=true` (`confirm: true`), or only those of the documents with the ids in `ONLY=<id>,<id>` (`only:`). A
+  queued job or paused job is changed only while it is still in the state that it was read in.
+- `RocketJob::SchemaProposal#apply` applies one proposal of a saved job, Dirmon entry or `UploadFileJob`, and
+  `#apply(save: false)` shows its change without saving it.
+- The schema proposals of a Dirmon entry or an `UploadFileJob` name each category in its properties that its job class
+  does not define, also when it holds no deprecated option, since the job cannot be built from them.
+- Runs on Semantic Logger 6, a pre-release until 6.0.0 is released, as well as on Semantic Logger 5, so that Semantic
+  Logger, and in a Rails application Rails Semantic Logger, can be upgraded to 6 on their own before upgrading to Rocket
+  Job 8, which requires Semantic Logger 6. While it is a pre-release, Bundler chooses it only when the Gemfile asks for
+  it. On Semantic Logger 6, the metrics that Rocket Job records, such as `MyJob/perform` and `MyJob/slice`, keep their
+  names. Once a metric appender is added, they are recorded whatever the log level, such as on a server started with
+  `--log_level warn`, where Semantic Logger 5 recorded each only when its log entry was logged; the metric of a run, a
+  slice or a batch callback that raises has the dimension `error.type`, the class name of the exception; and each is
+  sent once per interval, rather than once per run or slice. In a Rails application without `rails_semantic_logger`, the
+  `rocketjob` command names its version on Semantic Logger 6, `'~> 6.0.0.beta1'`, since without one Bundler can choose
+  Rails Semantic Logger 5.3, which does not support Semantic Logger 6. See
+  [Upgrade Semantic Logger to v6](https://rocketjob.reidmorrison.com/upgrading.html#upgrade-semantic-logger-to-v6).
+
+### Fixes
+
+- A failed slice that is retried resumes at the record that failed, and if that record fails again, the slice keeps it
+  as the record that failed. Each retry moved the slice one record further on, so a record that failed twice was
+  skipped by the next retry, and the job could complete without processing it. Mission Control showed the record after
+  it as the one that failed, and a resumed record was given, as `rocket_job_record_number` and in its `record` log tag,
+  the number of the record after it. A slice that failed more than once on an earlier version was saved one record on
+  for each retry, and still is: before retrying one whose `failure_count` is above 1, check in Mission Control that
+  its failed record is the one that its exception names, since the records before it are not processed again.
+- A compressed or encrypted slice whose records were all removed, such as by deleting the last record of a failed slice
+  in Mission Control, is read again as a slice without records. It raised `NoMethodError`, so the job's failed slices
+  could no longer be listed, and a worker or a retry that read the slice failed.
+- A failed slice whose records were all removed is completed when it is retried, rather than failing again with
+  `NoMethodError`. One that holds records, but fewer than come before the record that failed, such as after records
+  before it were removed in Mission Control, fails again with a message that says so, since which of its records were
+  processed cannot be told.
+
 ## [7.2.0] 2026-11-17
 
 7.2 prepares an application for Rocket Job 8. It reports a deprecation warning for each of the other options that
