@@ -273,6 +273,24 @@ module Batch
           assert_equal 50, category.slice_size
         end
 
+        it "answers the categories that Rocket Job 5 saved, and as reading it converted them, without credentials" do
+          job = from_legacy("input_categories" => [:main], "upload_file_name" => "sftp://user:secret@sftp.example.org/in.csv")
+
+          before, after = job.converted_categories
+
+          assert_equal({"input_categories" => [:main]}, before)
+          assert_equal "main", after["input_categories"].first["name"]
+          assert_equal "sftp://sftp.example.org/in.csv", after["input_categories"].first["file_name"]
+          assert_equal "sftp://user:secret@sftp.example.org/in.csv", job.input_category.file_name.to_s
+        end
+
+        it "answers its categories as they are, when Rocket Job 5 did not save them" do
+          before, after = CategoriesJob.new.converted_categories
+
+          assert_equal after, before
+          assert_equal "main", after["input_categories"].first["name"]
+        end
+
         it "migrates an encrypted v5 job" do
           job      = from_legacy("input_categories" => [:main], "encrypt" => true)
           category = job.input_category(:main)

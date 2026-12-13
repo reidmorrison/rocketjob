@@ -124,18 +124,26 @@ module RocketJob
 
         private
 
-        # Saves the supplied fields of this job, as this job holds them, without validating it, only while the saved job
-        # is still in the state that this job holds, for a change that is wrong once its state changed, such as once a
-        # worker started a queued job.
+        # Saves the supplied values of fields of this job, by name, without validating it, only while the saved job is
+        # still in the state that this job holds, for a change that is wrong once its state changed, such as once a worker
+        # started a queued job. Then reloads this job, so that it holds them. This job is not changed when they are not
+        # saved.
         #
-        # Returns [true|false] whether it was saved: false once its state changed, or once it was destroyed.
-        def rocket_job_save_in_state(*names)
-          document = as_document
-          values   = names.to_h { |name| [name.to_s, document[name.to_s]] }
-          result   = self.class.with(write: {w: 1}) do |query|
+        # Returns [true|false] whether they were saved: false once its state changed, or once it was destroyed.
+        def rocket_job_save_in_state(values)
+          result = self.class.with(write: {w: 1}) do |query|
             query.where(id: id, state: state).update("$set" => values)
           end
-          result.matched_count.positive?
+          return false unless result.matched_count.positive?
+
+          reload
+          true
+        end
+
+        # Returns [true|false] whether the saved job is still in the state that this job holds, see
+        # #rocket_job_save_in_state.
+        def rocket_job_saved_in_state?
+          self.class.with(read: {mode: :primary}) { |query| query.where(id: id, state: state).exists? }
         end
       end
     end

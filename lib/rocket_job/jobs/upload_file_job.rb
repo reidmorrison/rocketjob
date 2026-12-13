@@ -68,27 +68,39 @@ module RocketJob
         klass = rocket_job_class
         return [] unless klass && properties.is_a?(Hash)
 
-        klass.property_schema_proposals(properties, where).each { |proposal| proposal.owner = self }
+        proposals = klass.property_schema_proposals(properties, where)
+        return proposals.each { |proposal| proposal.owner = self } unless running? && proposals.any?
+
+        # One that is running has created its job already, or is creating it, see RocketJob::SchemaProposal#owner.
+        [
+          RocketJob::SchemaProposal.new(
+            where: where,
+            notes: ["It is creating its job from these properties as they are, so they are not changed. Let it " \
+                    "finish, then check the job that it created."]
+          )
+        ]
       rescue StandardError => e
         [RocketJob::SchemaProposal.unreadable(where, e)]
       end
 
       # Sets the supplied schema proposal, one of #schema_proposals, in the properties of the job that this job creates,
       # as its job class holds them, see RocketJob::Batch::Categories::ClassMethods#properties_with_schema_proposal,
-      # and saves them unless `save` is false, while this job is in the state that it was read in, since one that
-      # started meanwhile has created its job already. See RocketJob::SchemaProposal#apply.
+      # and saves them, while this job is in the state that it was read in, since one that started meanwhile has
+      # created its job already. With `save` false, only answers the properties that it would save, and changes
+      # nothing. See RocketJob::SchemaProposal#apply.
       #
-      # Returns [Array<Hash>] the properties before and after.
+      # Returns [Array<Hash>] the properties before and after, to show, with their paths shown without any credentials,
+      # see RocketJob::Plugins::Job::Model::ClassMethods#display_properties.
       #
       # Raises RuntimeError when its state changed, and the properties were not saved.
       def apply_schema_proposal(proposal, save: true)
-        before          = properties.deep_dup
-        self.properties = rocket_job_class.properties_with_schema_proposal(properties, proposal)
-        if save && !rocket_job_save_in_state(:properties)
+        before = properties.deep_dup
+        after  = rocket_job_class.properties_with_schema_proposal(properties, proposal)
+        if save && !rocket_job_save_in_state("properties" => after)
           raise("#{proposal.where}: It is no longer #{state}, so it was not changed. Check it again.")
         end
 
-        [before, properties]
+        [rocket_job_class.display_properties(before), rocket_job_class.display_properties(after)]
       end
 
       # Returns [Hash] the attributes to show, see RocketJob::Plugins::Job::Model#display_attributes, with the paths

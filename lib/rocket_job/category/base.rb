@@ -128,6 +128,12 @@ module RocketJob
         end
       end
 
+      # Returns [Hash] the attributes of this category, without its id, with a path shown without any credentials, see
+      # .display_properties.
+      def display_attributes
+        self.class.display_properties(attributes.except("_id"))
+      end
+
       # Return which slice serializer class to use that matches the current options.
       def serializer_class
         case serializer

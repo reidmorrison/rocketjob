@@ -231,15 +231,26 @@ module RocketJob
     end
 
     # Sets the supplied schema proposal, one of #schema_proposals, in this entry's properties, as its job class holds
-    # them, see RocketJob::Batch::Categories::ClassMethods#properties_with_schema_proposal, and saves it unless `save`
-    # is false. See RocketJob::SchemaProposal#apply.
+    # them, see RocketJob::Batch::Categories::ClassMethods#properties_with_schema_proposal, and saves it. With `save`
+    # false, only answers the properties that it would save, and changes nothing. See RocketJob::SchemaProposal#apply.
     #
-    # Returns [Array<Hash>] the properties before and after.
+    # Returns [Array<Hash>] the properties before and after, to show, with their paths shown without any credentials,
+    # see RocketJob::Plugins::Job::Model::ClassMethods#display_properties.
+    #
+    # Raises Mongoid::Errors::Validations when the entry is not valid, and leaves its properties as they were.
     def apply_schema_proposal(proposal, save: true)
-      before          = properties.deep_dup
-      self.properties = rocket_job_class.properties_with_schema_proposal(properties, proposal)
-      save! if save
-      [before, properties]
+      before = properties.deep_dup
+      after  = rocket_job_class.properties_with_schema_proposal(properties, proposal)
+      if save
+        self.properties = after
+        begin
+          save!
+        rescue StandardError
+          self.properties = before
+          raise
+        end
+      end
+      [rocket_job_class.display_properties(before), rocket_job_class.display_properties(after)]
     end
 
     # Returns [String] the pattern to show, for example in a web interface, which leaves out any credentials,

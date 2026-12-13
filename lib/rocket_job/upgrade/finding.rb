@@ -22,6 +22,12 @@ module RocketJob
         @change   = change
       end
 
+      # Returns [Array<String>] what to check before making the change, see #apply, as RocketJob::Upgrade.apply shows it:
+      # none, since #notes say what the change is.
+      def checks
+        []
+      end
+
       # Returns [true|false] whether #apply can make the change, rather than a person, see #notes.
       def applicable?
         !@change.nil?

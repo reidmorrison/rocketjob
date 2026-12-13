@@ -22,6 +22,16 @@ class UpgradeTest < Minitest::Test
     end
   end
 
+  class CsvBatchJob < RocketJob::Job
+    include RocketJob::Batch
+
+    output_category
+
+    def perform(record)
+      record
+    end
+  end
+
   class SingletonJob < RocketJob::Job
     include RocketJob::Plugins::Singleton
 
@@ -51,11 +61,11 @@ class UpgradeTest < Minitest::Test
 
     # Returns [BSON::ObjectId] the id of a batch job saved as Rocket Job 5 saved it, with the names of its categories as
     # BSON Symbols.
-    def saved_by_v5(state: "completed")
+    def saved_by_v5(state: "completed", job_class: BatchJob)
       id = BSON::ObjectId.new
       RocketJob::Job.collection.insert_one(
         "_id"              => id,
-        "_type"            => BatchJob.name,
+        "_type"            => job_class.name,
         "state"            => state,
         "input_categories" => [BSON::Symbol::Raw.new("main")]
       )
@@ -224,11 +234,42 @@ class UpgradeTest < Minitest::Test
         assert out.start_with?("Dirmon entry \"Imports\" #{entry.id}, input category main, in its properties\n  Before: "), out
         assert_includes out, "UpgradeTest::SimpleJob #{paused.id} (paused)\n  Before: "
         assert_includes out, "UpgradeTest::BatchJob #{v5_id} (completed)\n  Before: "
+        assert_includes out, "\n  Check: A name that 7.0 cleansed"
+        refute_includes out, "Check: It was paused"
         refute_includes out, "Changed."
-        assert out.end_with?("Would change 3. Review each change, then run again with confirm: true, or CONFIRM=true " \
-                             "with the rake task, to make them."), out
+        assert out.end_with?("Would change 3 of 3. Review each change, then run again with confirm: true, or " \
+                             "CONFIRM=true with the rake task, to make them."), out
         assert_equal %w[a], RocketJob::DirmonEntry.find(entry.id).properties["input_categories"].first["allowed_columns"]
         assert RocketJob::Job.find(paused.id).started_at
+        assert_equal [:main], saved_input_categories(v5_id)
+      end
+
+      it "shows the categories of a job as Rocket Job 5 saved them, and as Rocket Job 7 saves them" do
+        saved_by_v5
+
+        before, after = RocketJob::Upgrade.v5_jobs.first.apply(save: false)
+
+        assert_equal({"input_categories" => [:main]}, before)
+        assert_equal "main", after["input_categories"].first["name"]
+      end
+
+      it "shows the categories of a job whose categories Rocket Job 5 saved as they are, once they were saved since" do
+        v5_id    = saved_by_v5
+        findings = RocketJob::Upgrade.v5_jobs
+        RocketJob::Job.find(v5_id).save!(validate: false)
+
+        before, after = findings.first.apply(save: true)
+
+        assert_equal after, before
+        assert_equal "main", after["input_categories"].first["name"]
+      end
+
+      it "does not change a job whose categories Rocket Job 5 saved, when its class is no longer a batch job" do
+        v5_id = saved_by_v5(job_class: SimpleJob)
+
+        out = RocketJob::Upgrade.apply(RocketJob::Upgrade.v5_jobs, confirm: true)
+
+        assert_includes out, "Not changed: RuntimeError: UpgradeTest::SimpleJob #{v5_id}: Its class is no longer a batch job"
         assert_equal [:main], saved_input_categories(v5_id)
       end
 
@@ -258,6 +299,78 @@ class UpgradeTest < Minitest::Test
         assert out.end_with?("Changed 1 of 1."), out
         assert_equal %w[a], RocketJob::DirmonEntry.find(entry.id).properties["input_categories"].first["allowed_columns"]
         assert_equal RocketJob::Upgrade::NOTHING_TO_APPLY, RocketJob::Upgrade.apply(findings, only: BSON::ObjectId.new)
+      end
+
+      it "makes only the changes of the documents with the supplied ids, separated by commas" do
+        paused   = saved(SimpleJob, state: :paused, started_at: Time.now)
+        findings = entry.schema_proposals + RocketJob::Upgrade.paused_jobs
+
+        out = RocketJob::Upgrade.apply(findings, only: "#{paused.id}, #{entry.id}")
+
+        assert out.end_with?("Would change 2 of 2. Review each change, then run again with confirm: true, or " \
+                             "CONFIRM=true with the rake task, to make them."), out
+      end
+
+      it "counts a change that fails without making it" do
+        saved(SimpleJob, state: :paused, started_at: Time.now)
+        findings = entry.schema_proposals + RocketJob::Upgrade.paused_jobs
+        entry.properties = {"input_categories" => [{"name" => "other"}]}
+
+        out = RocketJob::Upgrade.apply(findings)
+
+        assert_includes out, "Not changed: ArgumentError: "
+        assert_includes out, "Would change 1 of 2."
+      end
+
+      it "does not save a queued job that Rocket Job 5 saved once a server started it" do
+        id = BSON::ObjectId.new
+        RocketJob::Job.collection.insert_one(
+          "_id"                  => id,
+          "_type"                => CsvBatchJob.name,
+          "state"                => "queued",
+          "input_categories"     => [BSON::Symbol::Raw.new("main")],
+          "tabular_input_format" => "csv",
+          "tabular_input_header" => %w[a b]
+        )
+        findings = RocketJob::SchemaProposal.all.select(&:applicable?)
+        RocketJob::Job.collection.update_one({"_id" => id}, {"$set" => {"state" => "running"}})
+
+        out = RocketJob::Upgrade.apply(findings, confirm: true)
+
+        assert_includes out, "It is no longer queued, so it was not changed. Check it again."
+        assert_equal [:main], saved_input_categories(id)
+      end
+
+      it "saves a queued job that Rocket Job 5 saved before setting a schema proposal in its categories" do
+        id = BSON::ObjectId.new
+        RocketJob::Job.collection.insert_one(
+          "_id"                  => id,
+          "_type"                => CsvBatchJob.name,
+          "state"                => "queued",
+          "input_categories"     => [BSON::Symbol::Raw.new("main")],
+          "output_categories"    => [BSON::Symbol::Raw.new("main")],
+          "tabular_input_format" => "csv",
+          "tabular_input_header" => %w[a b],
+          "collect_output"       => true,
+          "slice_size"           => 7
+        )
+        # The schema proposal of the job comes before its finding, so that it is applied first.
+        findings = RocketJob::SchemaProposal.all.select(&:applicable?) + RocketJob::Upgrade.v5_jobs
+
+        out = RocketJob::Upgrade.apply(findings, confirm: true)
+
+        assert_equal 2, findings.size
+        assert out.end_with?("Changed 2 of 2."), out
+        document = RocketJob::Job.collection.find("_id" => id).first
+
+        refute document.key?("tabular_input_header")
+        refute document.key?("collect_output")
+        job = RocketJob::Job.find(id)
+
+        assert_equal [:main], job.output_categories.map(&:name)
+        assert_equal :csv, job.input_category.format
+        assert_equal 7, job.input_category.slice_size
+        assert_empty RocketJob::Upgrade.v5_jobs
       end
 
       it "shows a change that fails, and makes the others" do
