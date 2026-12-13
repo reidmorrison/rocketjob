@@ -1,0 +1,985 @@
+{
+  "uid": "rocket-job",
+  "title": "Rocket Job",
+  "description": "Rocket Job jobs and batch jobs: throughput, failures, durations, queue wait, slices, the jobs in each state, and the workers of each server.",
+  "tags": [
+    "semantic_logger",
+    "rocket_job"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 41,
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "refresh": "10s",
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "query": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 3 DAY ORDER BY ServiceName",
+        "definition": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 3 DAY ORDER BY ServiceName",
+        "refresh": 2,
+        "sort": 1,
+        "current": {}
+      },
+      {
+        "name": "process",
+        "label": "Process",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE ScopeName = 'RocketJob' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE ScopeName = 'RocketJob' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "refresh": 2,
+        "sort": 0,
+        "current": {}
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "Semantic Logger",
+      "type": "dashboards",
+      "tags": [
+        "semantic_logger"
+      ],
+      "asDropdown": false,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "enable": true,
+        "iconColor": "purple",
+        "name": "Releases",
+        "target": {
+          "refId": "Releases",
+          "editorType": "sql",
+          "format": 1,
+          "rawSql": "SELECT mark.1 AS time, concat('Version ', mark.2) AS text\nFROM (\n  SELECT changes[1] AS first, changes[-1] AS last,\n         arrayMax(arrayMap(c -> c.1, arrayFilter(c -> c.2 = first.2, changes))) AS first_version_last_start,\n         arrayMin(arrayMap(c -> c.1, arrayFilter(c -> c.2 = last.2, changes))) AS last_version_start\n  FROM (\n    SELECT arraySort(groupArray((start, version))) AS changes\n    FROM (\n      SELECT start, version, sum(new_burst) OVER (ORDER BY start ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS burst\n      FROM (\n        SELECT start, version,\n               start > lagInFrame(start, 1, toDateTime64(0, 9)) OVER (ORDER BY start ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) + INTERVAL 10 MINUTE AS new_burst\n        FROM (\n          SELECT start, version,\n                 lagInFrame(version, 1, '') OVER (ORDER BY start ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS previous\n          FROM (\n            SELECT ResourceAttributes['service.instance.id'] AS process, min(Timestamp) AS start,\n                   any(ResourceAttributes['service.version']) AS version\n            FROM otel.otel_logs\n            WHERE ServiceName = ${service:sqlstring} AND ResourceAttributes['service.version'] != ''\n              AND Timestamp > now() - INTERVAL 3 DAY\n            GROUP BY process\n          )\n        )\n        WHERE previous != '' AND version != previous AND start > now() - INTERVAL 3 DAY + INTERVAL 1 HOUR\n      )\n    )\n    GROUP BY burst\n  )\n)\nARRAY JOIN if(last.2 = first.2 OR first_version_last_start > last_version_start,\n              [first], [first, (last_version_start, last.2)]) AS mark\nWHERE $__timeFilter(mark.1)\nORDER BY time"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "row",
+      "title": "Jobs",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "id": 1
+    },
+    {
+      "type": "timeseries",
+      "title": "Jobs completed by class",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['rocket_job.job.class'] AS series, Attributes['rocket_job.job.class'] AS job, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'rocket_job.job.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['error.type'] = ''\nGROUP BY time, series, job\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Jobs that completed per second, simple and batch, from rocket_job.job.duration.",
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      },
+      "id": 2
+    },
+    {
+      "type": "timeseries",
+      "title": "Failed and aborted jobs by class and error",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['rocket_job.job.class'], ': ', Attributes['error.type']) AS series, Attributes['rocket_job.job.class'] AS job, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'rocket_job.job.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['error.type'] != ''\nGROUP BY time, series, job\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the errors of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}&var-level=error"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Jobs that failed, by the class of the exception that failed them, or that were aborted, per second, from rocket_job.job.duration. A batch job fails once all of its remaining slices failed, with _OTHER. A job that the Retry plugin retries counts each time that it fails.",
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      },
+      "id": 3
+    },
+    {
+      "type": "timeseries",
+      "title": "Job duration p95 by class",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, series, job, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['rocket_job.job.class'] AS series, Attributes['rocket_job.job.class'] AS job,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rocket_job.job.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, series, job\n)\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "How long jobs ran, from when they started until they completed, failed or were aborted, across every worker that worked on them: for a batch job, the time that it took to process all of its slices.",
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "id": 4
+    },
+    {
+      "type": "timeseries",
+      "title": "Queue wait p95 by class",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, series, job, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['rocket_job.job.class'] AS series, Attributes['rocket_job.job.class'] AS job,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rocket_job.queue.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, series, job\n)\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "How long jobs waited for a worker, from when they became ready to run (their run_at, or else when they were created) until a worker started them, from rocket_job.queue.duration. Jobs keep waiting while every worker is busy, or a throttle holds them back.",
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "id": 5
+    },
+    {
+      "type": "timeseries",
+      "title": "Jobs created by class",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['rocket_job.job.class'] AS series, Attributes['rocket_job.job.class'] AS job, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'messaging.client.sent.messages' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['messaging.system.name'] = 'rocket_job'\nGROUP BY time, series, job\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Jobs created per second, from messaging.client.sent.messages, by the process that created them.",
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 12,
+        "h": 8
+      },
+      "id": 6
+    },
+    {
+      "type": "timeseries",
+      "title": "Simple job run p95 by class",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, series, job, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['rocket_job.job.class'] AS series, Attributes['rocket_job.job.class'] AS job,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0 AND Attributes['messaging.system.name'] = 'rocket_job'\n  GROUP BY time, series, job\n)\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "How long each run of a simple job took, its perform and the callbacks around it, from messaging.process.duration, failed runs included.",
+      "gridPos": {
+        "x": 12,
+        "y": 17,
+        "w": 12,
+        "h": 8
+      },
+      "id": 7
+    },
+    {
+      "type": "row",
+      "title": "Batch jobs",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 24,
+        "h": 1
+      },
+      "id": 8
+    },
+    {
+      "type": "timeseries",
+      "title": "Records processed by class",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['rocket_job.job.class'] AS series, Attributes['rocket_job.job.class'] AS job, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'rocket_job.slice.records' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series, job\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: rec/s",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Records of batch jobs processed per second, from rocket_job.slice.records: those of the slices that were processed without an error.",
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "id": 9
+    },
+    {
+      "type": "timeseries",
+      "title": "Slices processed by class",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['error.type'] = '', Attributes['rocket_job.job.class'], concat(Attributes['rocket_job.job.class'], ' failed')) AS series, Attributes['rocket_job.job.class'] AS job, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'rocket_job.slice.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series, job\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Slices processed per second, and those that failed, from rocket_job.slice.duration.",
+      "gridPos": {
+        "x": 12,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "id": 10
+    },
+    {
+      "type": "timeseries",
+      "title": "Slice duration p95 by class",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, series, job, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['rocket_job.job.class'] AS series, Attributes['rocket_job.job.class'] AS job,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rocket_job.slice.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, series, job\n)\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "How long a worker took to process one slice, from rocket_job.slice.duration, failed slices included.",
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 12,
+        "h": 8
+      },
+      "id": 11
+    },
+    {
+      "type": "timeseries",
+      "title": "Failed slices by error",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['rocket_job.job.class'], ': ', Attributes['error.type']) AS series, Attributes['error.type'] AS error, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'rocket_job.slice.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['error.type'] != ''\nGROUP BY time, series, error\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the log entries of this exception",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-exception=${__field.labels.error:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Slices that failed per second, by job class and the class of the exception that failed them, from rocket_job.slice.duration. Retry them in Mission Control once the cause is fixed.",
+      "gridPos": {
+        "x": 12,
+        "y": 34,
+        "w": 12,
+        "h": 8
+      },
+      "id": 12
+    },
+    {
+      "type": "timeseries",
+      "title": "Slices left by class and state",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, series, job, max(latest) AS slices\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['rocket_job.job.class'], ' ', Attributes['rocket_job.slice.state']) AS series, Attributes['rocket_job.job.class'] AS job,\n         ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_gauge\n  WHERE MetricName = 'rocket_job.slice.count' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n  GROUP BY time, series, job, instance\n)\nGROUP BY time, series, job\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Slices that the running batch jobs of each class have left in their main input: queued, running and failed, from rocket_job.slice.count. Reported only with RocketJob::Config.report_job_counts = true (config.rocket_job.report_job_counts in Rails), by every server, which all read the same jobs: the highest reading of the servers.",
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 12,
+        "h": 8
+      },
+      "id": 13
+    },
+    {
+      "type": "timeseries",
+      "title": "Batch callbacks p95 by class",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, series, job, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['rocket_job.job.class'], ' ', Attributes['rocket_job.batch.callback.name']) AS series, Attributes['rocket_job.job.class'] AS job,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rocket_job.batch.callback.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, series, job\n)\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "How long the before_batch and after_batch callbacks took, from rocket_job.batch.callback.duration. No slice is processed while the before_batch callbacks run.",
+      "gridPos": {
+        "x": 12,
+        "y": 42,
+        "w": 12,
+        "h": 8
+      },
+      "id": 14
+    },
+    {
+      "type": "row",
+      "title": "Queue",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 50,
+        "w": 24,
+        "h": 1
+      },
+      "id": 15
+    },
+    {
+      "type": "timeseries",
+      "title": "Jobs by state",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, state AS series, max(jobs) AS jobs\nFROM (\n  SELECT time, state, instance, sum(latest) AS jobs\n  FROM (\n    SELECT $__timeInterval(TimeUnix) AS time, Attributes['rocket_job.job.state'] AS state, Attributes['rocket_job.job.class'] AS job,\n           ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n    FROM otel.otel_metrics_gauge\n    WHERE MetricName = 'rocket_job.job.count' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n    GROUP BY time, state, job, instance\n  )\n  GROUP BY time, state, instance\n)\nGROUP BY time, series\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "displayName": "${__field.labels.series}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Jobs in each state, of every class, from rocket_job.job.count: queued jobs are ready to run now, scheduled ones are queued to run later, and completed ones are those kept once they completed (destroy_on_complete false). Reported only with RocketJob::Config.report_job_counts = true (config.rocket_job.report_job_counts in Rails), by every server, which all read the same jobs: the highest reading of the servers.",
+      "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 12,
+        "h": 8
+      },
+      "id": 16
+    },
+    {
+      "type": "timeseries",
+      "title": "Queued jobs by class",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, series, job, max(latest) AS jobs\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['rocket_job.job.class'] AS series, Attributes['rocket_job.job.class'] AS job,\n         ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_gauge\n  WHERE MetricName = 'rocket_job.job.count' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['rocket_job.job.state'] = 'queued'\n  GROUP BY time, series, job, instance\n)\nGROUP BY time, series, job\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Jobs ready to run now, waiting for a worker, from rocket_job.job.count: not those scheduled to run later. A class whose jobs keep growing needs more workers, or a throttle holds it back. Reported only with RocketJob::Config.report_job_counts = true (config.rocket_job.report_job_counts in Rails), by every server, which all read the same jobs: the highest reading of the servers.",
+      "gridPos": {
+        "x": 12,
+        "y": 51,
+        "w": 12,
+        "h": 8
+      },
+      "id": 17
+    },
+    {
+      "type": "timeseries",
+      "title": "Oldest queued job by class",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, series, job, max(latest) AS wait\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['rocket_job.job.class'] AS series, Attributes['rocket_job.job.class'] AS job,\n         ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_gauge\n  WHERE MetricName = 'rocket_job.queue.latency' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n  GROUP BY time, series, job, instance\n)\nGROUP BY time, series, job\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "How long the job of each class that has been ready to run the longest has waited for a worker, from rocket_job.queue.latency. Reported only with RocketJob::Config.report_job_counts = true (config.rocket_job.report_job_counts in Rails), by every server, which all read the same jobs: the highest reading of the servers.",
+      "gridPos": {
+        "x": 0,
+        "y": 59,
+        "w": 12,
+        "h": 8
+      },
+      "id": 18
+    },
+    {
+      "type": "timeseries",
+      "title": "Failed jobs by class",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, series, job, max(latest) AS jobs\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['rocket_job.job.class'] AS series, Attributes['rocket_job.job.class'] AS job,\n         ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_gauge\n  WHERE MetricName = 'rocket_job.job.count' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['rocket_job.job.state'] = 'failed'\n  GROUP BY time, series, job, instance\n)\nGROUP BY time, series, job\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the errors of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}&var-level=error"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Jobs that failed and wait to be retried or aborted, from rocket_job.job.count. Reported only with RocketJob::Config.report_job_counts = true (config.rocket_job.report_job_counts in Rails), by every server, which all read the same jobs: the highest reading of the servers.",
+      "gridPos": {
+        "x": 12,
+        "y": 59,
+        "w": 12,
+        "h": 8
+      },
+      "id": 19
+    },
+    {
+      "type": "row",
+      "title": "Workers",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 67,
+        "w": 24,
+        "h": 1
+      },
+      "id": 20
+    },
+    {
+      "type": "timeseries",
+      "title": "Workers busy and idle",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, state AS series, sum(latest) AS workers\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['rocket_job.worker.state'] AS state,\n         ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'rocket_job.worker.count' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n  GROUP BY time, state, instance\n)\nGROUP BY time, series\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "decimals": 0,
+          "custom": {
+            "stacking": {
+              "mode": "normal"
+            },
+            "fillOpacity": 30
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "The workers of every server, busy working on a job, or idle waiting for one, from rocket_job.worker.count: the last reading of each server, added together. Idle workers while jobs are queued point to a throttle or a filter holding them back.",
+      "gridPos": {
+        "x": 0,
+        "y": 68,
+        "w": 12,
+        "h": 8
+      },
+      "id": 21
+    },
+    {
+      "type": "timeseries",
+      "title": "Worker use by server",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, concat(server, ' (', substring(process, 1, 8), ')') AS series, process,\n       sumIf(latest, state = 'busy') / sum(latest) AS used\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, ResourceAttributes['service.instance.id'] AS process,\n         concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid']) AS server,\n         Attributes['rocket_job.worker.state'] AS state, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'rocket_job.worker.count' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n  GROUP BY time, process, server, state\n)\nGROUP BY time, series, process\nHAVING sum(latest) > 0\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this process",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-process=${__field.labels.process:percentencode}"
+            }
+          ],
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "The share of its workers that each server had busy, from rocket_job.worker.count.",
+      "gridPos": {
+        "x": 12,
+        "y": 68,
+        "w": 12,
+        "h": 8
+      },
+      "id": 22
+    },
+    {
+      "type": "timeseries",
+      "title": "Throttled by class and throttle",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['rocket_job.job.class'], ' ', Attributes['rocket_job.throttle.name']) AS series, Attributes['rocket_job.job.class'] AS job, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'rocket_job.throttles' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series, job\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this job class",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "How often per second a throttle held back a job, or a slice of a batch job, from rocket_job.throttles. Each worker that finds the job throttled counts it.",
+      "gridPos": {
+        "x": 0,
+        "y": 76,
+        "w": 12,
+        "h": 8
+      },
+      "id": 23
+    }
+  ]
+}
