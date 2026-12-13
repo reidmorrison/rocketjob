@@ -28,6 +28,12 @@ code. It needs no other change from 7.2. See
 - The schema proposals of a Dirmon entry or an `UploadFileJob` name each category in its properties that its job class
   does not define, also when it holds no deprecated option, since the job cannot be built from them.
 
+### Fixes
+
+- A compressed or encrypted slice whose records were all removed, such as by deleting the last record of a failed slice
+  in Mission Control, is read again as a slice without records. It raised `NoMethodError`, so the job's failed slices
+  could no longer be listed, and a worker or a retry that read the slice failed.
+
 ## [7.2.0] 2026-11-17
 
 7.2 prepares an application for Rocket Job 8. It reports a deprecation warning for each of the other options that
