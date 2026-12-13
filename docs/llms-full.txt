@@ -2407,9 +2407,10 @@ servers, never their sum.
 
 A server reads these gauges on threads of their own, so that a slow read, such as over a large jobs
 collection, never holds up the export of its other metrics. Each interval reports the counts read at
-the previous one, so they are one interval old, and none are reported until the first read finishes.
-A read that fails is logged, and the gauges are left out until a read succeeds, as they are while a
-read that takes longer than the interval is still under way.
+the previous one, so they are at least one interval old, and none are reported until the first read
+finishes. A read that fails leaves the gauges out until a read succeeds, and so does a read still
+under way at the next interval, such as one that takes longer than the interval, until it finishes.
+The first of a run of failed reads is logged, and the first skipped read, but not the rest.
 
 ### Dashboard
 

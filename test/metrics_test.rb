@@ -600,6 +600,67 @@ class MetricsTest < Minitest::Test
         finish_reads
 
         assert_metric(collect(gauges), name: "test.items", value: 4)
+        assert_empty collect(gauges), "The read that the previous collection started is still under way"
+        assert_equal 1, log.events.count { |event| event.level == :warn }, "Only the first skipped read is logged"
+
+        gauges.supply(series => 5)
+        finish_reads
+      end
+
+      it "starts the next read once the last one kept its readings, though its thread has not ended yet" do
+        ended = Thread::Queue.new
+        # Keeps the reading thread alive once it has kept its readings, until the test lets it end.
+        gauges.define_singleton_method(:refresh) do |**options|
+          super(**options).tap { ended.pop if Thread.current.name == "rocketjob supplied gauges" }
+        end
+        gauges.supply(series => 3)
+        collect(gauges)
+        Thread.pass until gauges.instance_variable_get(:@readings)
+
+        assert_metric(collect(gauges), name: "test.items", value: 3)
+        assert_equal 2, reading_threads("rocketjob supplied gauges").size, "The next read started"
+        assert_empty(log.events.select { |event| event.level == :warn })
+      ensure
+        2.times { ended << true }
+        gauges.supply({})
+      end
+
+      it "does not end the read that a collection started when #refresh reads before it" do
+        caller_thread = Thread.current
+        go            = Thread::Queue.new
+        # Holds the reading thread before it reads, so that #refresh reads first.
+        gauges.define_singleton_method(:refresh) do |**options|
+          go.pop unless Thread.current.equal?(caller_thread)
+          super(**options)
+        end
+        collect(gauges)
+        gauges.supply(series => 1)
+
+        assert gauges.refresh
+        assert_metric(collect(gauges), name: "test.items", value: 1)
+        assert_equal 1, reading_threads("rocketjob supplied gauges").size, "No other read started"
+        assert_match(/still under way/, log.events.find { |event| event.level == :warn }&.message)
+
+        go << true
+        gauges.supply(series => 2)
+        finish_reads
+
+        assert_metric(collect(gauges), name: "test.items", value: 2)
+      ensure
+        go << true
+        gauges.supply({})
+      end
+
+      it "starts the next read once the last one ended without keeping its readings" do
+        collect(gauges)
+        reading_threads("rocketjob supplied gauges").each do |thread|
+          thread.kill
+          thread.join
+        end
+
+        assert_empty collect(gauges)
+        assert_equal 1, reading_threads("rocketjob supplied gauges").size, "The next read started"
+        assert_empty(log.events.select { |event| event.level == :warn })
       end
 
       it "logs a read that raises, reports nothing until a read succeeds, and then 0 once for a series it no longer has" do
@@ -627,6 +688,24 @@ class MetricsTest < Minitest::Test
         assert_empty collect(gauges)
       end
 
+      it "logs only the first of a run of reads that raise, until a read succeeds" do
+        gauges.supply(ArgumentError.new("Lost the connection to MongoDB"))
+
+        refute gauges.refresh
+        gauges.supply(ArgumentError.new("Lost the connection to MongoDB"))
+
+        refute gauges.refresh
+        assert_equal 1, log.events.count { |event| event.level == :error }, "Only the first of a run of failures is logged"
+
+        gauges.supply(series => 3)
+
+        assert gauges.refresh
+        gauges.supply(ArgumentError.new("Lost the connection to MongoDB again"))
+
+        refute gauges.refresh
+        assert_equal 2, log.events.count { |event| event.level == :error }, "Only the first of a run of failures is logged"
+      end
+
       it "reads on the calling thread with #refresh" do
         gauges.supply(series => 5)
 
@@ -644,14 +723,24 @@ class MetricsTest < Minitest::Test
         assert_empty collect(gauges)
         error = log.events.find { |event| event.level == :error }
 
-        assert_equal "Failed to read the gauges, so none are reported until a read succeeds", error&.message
+        assert_equal "Failed to read the gauges: none are reported, and no further failure is logged, until a read succeeds",
+                     error&.message
       end
 
       it "names its reading thread after its class" do
-        collect(RocketJob::Metrics::JobCounts.new)
-        collect(RocketJob::Metrics::SliceCounts.new)
+        finish = Thread::Queue.new
+        [RocketJob::Metrics::JobCounts.new, RocketJob::Metrics::SliceCounts.new].each do |counts|
+          # Holds the read, so that its thread is still alive when the names are read.
+          counts.define_singleton_method(:read) do
+            finish.pop
+            {}
+          end
+          collect(counts)
+        end
 
         assert_equal ["rocketjob job counts", "rocketjob slice counts"], reading_threads.map(&:name).sort
+      ensure
+        2.times { finish << true }
       end
     end
 
