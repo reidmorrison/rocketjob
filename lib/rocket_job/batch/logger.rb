@@ -25,14 +25,14 @@ module RocketJob
       private
 
       # Add logging around processing of each slice
-      #   - metric allows duration to be forwarded to statsd, etc.
       #   - log_exception logs entire exception if raised
       #   - on_exception_level changes log level from info to error on exception
       #   - silence noisy jobs by raising log level
+      #
+      # The worker records how long each slice took as a metric, whatever is logged, see RocketJob::Metrics.slice.
       def rocket_job_batch_slice_logger(&)
         logger.measure_info(
           "Completed slice",
-          metric:             "#{self.class.name}/slice",
           log_exception:      :full,
           on_exception_level: :error,
           silence:            log_level,

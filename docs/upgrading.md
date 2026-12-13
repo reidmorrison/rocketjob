@@ -370,6 +370,22 @@ v5, recorded it only when its log entry was logged. See
 [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6)
 for its other changes.
 
+### Metrics follow the OpenTelemetry names
+
+Rocket Job's metrics are renamed to follow the
+[OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/general/naming/), with
+the class of the job as the dimension `rocket_job.job.class` rather than in the name, and are
+recorded through one logger, `RocketJob`, rather than the logger of each job class:
+
+| v7 | v8 |
+| --- | --- |
+| `MyJob/perform` | `messaging.process.duration` |
+| `MyJob/slice` | `rocket_job.slice.duration` |
+| `MyJob/before_batch`, `MyJob/after_batch` | `rocket_job.batch.callback.duration`, by `rocket_job.batch.callback.name` |
+| `MyJob/dependent_jobs_throttle` | `rocket_job.throttles`, by `rocket_job.throttle.name`, for every throttle |
+
+Update the dashboards and alerts that read them. v8 records more, see [Metrics](guide.html#metrics).
+
 ### The job's id is tagged as job_id
 
 Each log entry written while a job runs is tagged with the job's id as `job_id`, where v7 tagged it as

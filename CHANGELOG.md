@@ -219,6 +219,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   tags the entries that the job logs itself, and with its own id as `provider_job_id`. The entry with which Dirmon
   logs an Upload File Job that it creates names the id of the job that it will upload into as `downstream_job_id`,
   where it was `job_id`.
+- Rocket Job's metrics are renamed to follow the OpenTelemetry semantic conventions, such as
+  `messaging.process.duration` where it was `MyJob/perform`, with the class of the job as the dimension
+  `rocket_job.job.class`, and are recorded through the `RocketJob` logger rather than the logger of each job class,
+  see [Metrics follow the OpenTelemetry names](https://rocketjob.reidmorrison.com/upgrading.html#metrics-follow-the-opentelemetry-names).
 
 ### Security
 
@@ -242,6 +246,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### New features
 
+- Rocket Job records how long each job waits for a worker and runs, the jobs created, the records of each slice and
+  each time a throttle holds back a job or a slice, as OpenTelemetry metrics through Semantic Logger, beside the
+  durations of each simple job, slice and batch callback that it already recorded, see
+  [Metrics](https://rocketjob.reidmorrison.com/guide.html#metrics).
 - A batch job declares the contract of its main input category with `input_contract`, as a block of fields or an
   `IOStreams::Contract` class, and `#perform` receives a record of the contract for each record, such as
   `order.amount`, whatever the source: a file in any format, a query, a range, or the Hashes or Arrays of

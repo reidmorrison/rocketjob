@@ -13,15 +13,15 @@ module RocketJob
         private
 
         # Add logging around the perform call
-        #   - metric allows duration to be forwarded to statsd, etc.
         #   - log_exception logs entire exception if raised
         #   - on_exception_level changes log level from info to error on exception
         #   - silence noisy jobs by raising log level
+        #
+        # The worker records how long the job ran as a metric, whatever is logged, see RocketJob::Metrics.process.
         def rocket_job_around_logger(&)
           logger.info("Start #perform")
           logger.measure_info(
             "Completed #perform",
-            metric:             "#{self.class.name}/perform",
             log_exception:      :full,
             on_exception_level: :error,
             silence:            log_level,

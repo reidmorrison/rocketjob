@@ -191,9 +191,13 @@ module RocketJob
         # Job failed during throttle execution?
         next if job.failed?
 
-        # Start this job!
+        # Start this job! When it became ready to run is read first, since starting it sets its `started_at`.
+        ready_at = job.ready_at
         job.fail_on_exception! { job.start!(name) }
-        return job if job.running?
+        next unless job.running?
+
+        Metrics.queue_wait(job.class, ready_at, job.started_at)
+        return job
       end
     end
 
@@ -203,6 +207,7 @@ module RocketJob
       throttle = job.rocket_job_throttles.matching_throttle(job)
       return false unless throttle
 
+      Metrics.throttled(job.class, throttle.name)
       add_to_current_filter(throttle.extract_filter(job))
       # Restore retrieved job so that other workers can process it later, recording
       # why it was throttled so it is visible in Mission Control. This reuses the

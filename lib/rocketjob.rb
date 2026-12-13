@@ -26,6 +26,7 @@ module RocketJob
   autoload :Heartbeat,               "rocket_job/heartbeat"
   autoload :Job,                     "rocket_job/job"
   autoload :JobException,            "rocket_job/job_exception"
+  autoload :Metrics,                 "rocket_job/metrics"
   autoload :Worker,                  "rocket_job/worker"
   autoload :Performance,             "rocket_job/performance"
   autoload :RailsReloader,           "rocket_job/rails_reloader"
@@ -49,6 +50,7 @@ module RocketJob
     module Job
       autoload :Callbacks,           "rocket_job/plugins/job/callbacks"
       autoload :StateMachine,        "rocket_job/plugins/job/state_machine"
+      autoload :Instrumentation,     "rocket_job/plugins/job/instrumentation"
       autoload :Logger,              "rocket_job/plugins/job/logger"
       autoload :Model,               "rocket_job/plugins/job/model"
       autoload :Persistence,         "rocket_job/plugins/job/persistence"
@@ -90,6 +92,9 @@ module RocketJob
     autoload :Worker,                "rocket_job/subscribers/worker"
   end
 end
+
+# Before the application adds its metric appenders, which keep the redaction of what they already hold.
+RocketJob::Metrics.declare_dimension_keys
 
 # Adds the Active Job adapter, also once Active Job loads after Rocket Job, as it does in a server, whose CLI requires
 # Rocket Job before it boots Rails. The hook runs before the one with which Rails sets the queue adapter, since

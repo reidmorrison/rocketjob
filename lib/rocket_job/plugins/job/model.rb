@@ -315,6 +315,16 @@ module RocketJob
           run_at || created_at
         end
 
+        # Returns [Time|nil] when this job became ready to run, for how long it waited for a worker: the time that it
+        # was scheduled to run at, or else when it was created. Nil for a job without a `run_at` that has started
+        # before, such as one that failed and was retried, or that was paused and resumed, since when it became ready
+        # to run again is not kept. The Retry plugin schedules each retry with a `run_at`.
+        def ready_at
+          return run_at if run_at
+
+          created_at unless started_at
+        end
+
         # Returns [Hash] the attributes of this job to show to people, for example in Rocket Job Mission Control,
         # with each path or url shown by its display name, without any credentials, see `.display_properties`.
         def display_attributes
