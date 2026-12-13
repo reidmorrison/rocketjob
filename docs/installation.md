@@ -205,7 +205,7 @@ Add Rocket Job to an existing Rails 7.2 or newer application.
 Add to the bottom of your `Gemfile`:
 
 ~~~ruby
-gem "rails_semantic_logger"
+gem "rails_semantic_logger", "~> 6.0.0.beta1"
 gem "rocketjob"
 ~~~
 
@@ -364,7 +364,7 @@ cd rjmc
 Add to the bottom of the `Gemfile`:
 
 ~~~ruby
-gem "rails_semantic_logger"
+gem "rails_semantic_logger", "~> 6.0.0.beta1"
 gem "rocketjob"
 gem "rocketjob_mission_control"
 gem "puma"

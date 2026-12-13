@@ -46,7 +46,8 @@ IOStreams 2.2 and Ruby 3.2, so those changes can be made, and tested, before v8 
 IOStreams and how files are read.
 
 Rocket Job v8 requires IOStreams 3.0, and so Ruby 3.3 or later, which IOStreams 3.0 requires. On
-JRuby that is JRuby 10.0 or later. Upgrade Ruby before upgrading Rocket Job.
+JRuby that is JRuby 10.0 or later. Upgrade Ruby before upgrading Rocket Job. It also requires Semantic
+Logger 6.0, see [Semantic Logger v6 is required](#semantic-logger-v6-is-required).
 
 Upgrade every server that runs workers at the same time, rather than running v7 and v8 workers
 together. A v7 worker reads the jobs that v8 saves, but ignores the options that v8 adds, such as a
@@ -349,6 +350,25 @@ after each reload. Before, a worker could read a job whose class another worker 
 and run it without its `perform`, which raised `NotImplementedError`. A file that fails to load, in
 the application, its engines, or a gem with a Zeitwerk loader of its own, now stops the server from
 starting, in development too.
+
+### Semantic Logger v6 is required
+
+Rocket Job v8 requires Semantic Logger v6, a pre-release until 6.0.0 is released. In a Rails
+application, upgrade `rails_semantic_logger` to v6 at the same time: without a version, Bundler
+can choose `rails_semantic_logger` 5.3, which is not supported with Semantic Logger v6.
+
+~~~ruby
+# Gemfile
+gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "rocketjob"
+~~~
+
+Once a metric appender is added, Semantic Logger v6 records the metric of a log or `measure_*` call
+whatever the log level, so the duration of each job, slice and batch callback is recorded also on a
+server started with `--log_level warn`, where v7 recorded it only when its `Completed` entry was
+logged. See
+[Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6)
+for its other changes.
 
 ### The job's id is tagged as job_id
 

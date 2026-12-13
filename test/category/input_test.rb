@@ -2,6 +2,21 @@ require_relative "../test_helper"
 
 module Batch
   class CategoryTest < Minitest::Test
+    # Records the deprecation warnings of this thread, and drops its other warnings, while #deprecation_warnings runs.
+    # Prepended to Warning rather than stubbing Warning.warn: when Semantic Logger has prepended its own #warn to
+    # Warning (with json 2.8 to 3.0), a stub, once removed, leaves an alias of it on Warning whose `super` calls
+    # itself, so that every later warning overflows the stack.
+    module DeprecationRecorder
+      def warn(message, *, category: nil, **)
+        warnings = Thread.current[:rocket_job_test_deprecations]
+        return super unless warnings
+
+        warnings << message if category == :deprecated
+        nil
+      end
+    end
+    Warning.singleton_class.prepend(DeprecationRecorder)
+
     describe RocketJob::Category::Input do
       let(:mode_message) do
         "mode: was removed in Rocket Job v8: use validate_rows: true in place of mode: :hash, which parses each row " \
@@ -386,10 +401,13 @@ module Batch
       end
 
       describe "#parse" do
-        def deprecation_warnings(&)
+        def deprecation_warnings
           warnings = []
-          Warning.stub(:warn, ->(message, category: nil) { warnings << message if category == :deprecated }, &)
+          Thread.current[:rocket_job_test_deprecations] = warnings
+          yield
           warnings
+        ensure
+          Thread.current[:rocket_job_test_deprecations] = nil
         end
 
         it "reads the header row that an upload stored without a deprecation warning" do
