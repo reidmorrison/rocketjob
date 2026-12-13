@@ -437,9 +437,9 @@ A few jobs ship with Rocket Job for internal use and benchmarking rather than fo
 application:
 
 * `RocketJob::Jobs::ActiveJob` wraps an Active Job so it can run on Rocket Job through the Active Job
-  adapter. It is not created directly. Each entry logged while it runs is tagged with the id that
-  Active Job gave the job as `job_id`, as Active Job tags the entries that the job logs itself, and
-  with its own id as `provider_job_id`.
+  adapter. It is not created directly. Each entry logged while it runs is tagged with the class of
+  the Active Job as `job_class` and the id that Active Job gave the job as `job_id`, as Active Job
+  tags the entries that the job logs itself, and with its own id as `provider_job_id`.
 * `RocketJob::Jobs::SimpleJob` and `RocketJob::Jobs::PerformanceJob` are no-op jobs (simple and batch,
   respectively) used to benchmark throughput. They are driven by `bin/rocketjob_perf` and
   `bin/rocketjob_batch_perf`.

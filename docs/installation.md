@@ -339,9 +339,9 @@ HelloWorldJob.create!
 The worker process picks up the job and logs something like:
 
 ~~~
-I {job_id: 5731...} HelloWorldJob -- Start #perform
+I {job_class: HelloWorldJob, job_id: 5731...} HelloWorldJob -- Start #perform
 Hello World
-I {job_id: 5731...} (0.120ms) HelloWorldJob -- Completed #perform
+I {job_class: HelloWorldJob, job_id: 5731...} (0.120ms) HelloWorldJob -- Completed #perform
 ~~~
 
 `RocketJob::Config.load!` reads `config/mongoid.yml` relative to the current directory by default.

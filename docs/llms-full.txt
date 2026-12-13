@@ -225,9 +225,9 @@ HelloWorldJob.create!
 The worker process picks up the job and logs something like:
 
 ~~~
-I {job_id: 5731...} HelloWorldJob -- Start #perform
+I {job_class: HelloWorldJob, job_id: 5731...} HelloWorldJob -- Start #perform
 Hello World
-I {job_id: 5731...} (0.120ms) HelloWorldJob -- Completed #perform
+I {job_class: HelloWorldJob, job_id: 5731...} (0.120ms) HelloWorldJob -- Completed #perform
 ~~~
 
 That is the whole loop: define a job, start a worker, queue the job. The
@@ -790,9 +790,9 @@ HelloWorldJob.create!
 The worker process picks up the job and logs something like:
 
 ~~~
-I {job_id: 5731...} HelloWorldJob -- Start #perform
+I {job_class: HelloWorldJob, job_id: 5731...} HelloWorldJob -- Start #perform
 Hello World
-I {job_id: 5731...} (0.120ms) HelloWorldJob -- Completed #perform
+I {job_class: HelloWorldJob, job_id: 5731...} (0.120ms) HelloWorldJob -- Completed #perform
 ~~~
 
 `RocketJob::Config.load!` reads `config/mongoid.yml` relative to the current directory by default.
@@ -2327,7 +2327,8 @@ hand-rolling a singleton validation.
 
 Every job has a `logger`, provided by [Semantic Logger](https://logger.reidmorrison.com), which names
 each entry after the job's class. Each entry written while the job runs, by any logger, is tagged with
-the job's id as `job_id`, so that every entry of one run of a job can be found by its id:
+the job's class as `job_class` and its id as `job_id`, so that every entry of one run of a job can be
+found by its id, and those of every job of a class by its class:
 
 ~~~ruby
 class ReportJob < RocketJob::Job
@@ -3908,8 +3909,9 @@ A blank row of a file is `nil`, as `return if row.nil?` checks. A job with a con
 one: the row is skipped, and still counts, so the numbers of the records after it are unchanged, see
 [Declaring what perform receives](#declaring-what-perform-receives).
 
-Each log entry written while a record is processed is tagged with the job's id as `job_id`, its
-`record`, and its `line` when it has one, so that support staff can find the row in its file.
+Each log entry written while a record is processed is tagged with the job's class as `job_class`, its
+id as `job_id`, its `record`, and its `line` when it has one, so that support staff can find the row
+in its file.
 
 A slice answers the same numbers for each of its records, counting from 0, such as to find the row of a
 failed record:
@@ -4706,9 +4708,9 @@ A few jobs ship with Rocket Job for internal use and benchmarking rather than fo
 application:
 
 * `RocketJob::Jobs::ActiveJob` wraps an Active Job so it can run on Rocket Job through the Active Job
-  adapter. It is not created directly. Each entry logged while it runs is tagged with the id that
-  Active Job gave the job as `job_id`, as Active Job tags the entries that the job logs itself, and
-  with its own id as `provider_job_id`.
+  adapter. It is not created directly. Each entry logged while it runs is tagged with the class of
+  the Active Job as `job_class` and the id that Active Job gave the job as `job_id`, as Active Job
+  tags the entries that the job logs itself, and with its own id as `provider_job_id`.
 * `RocketJob::Jobs::SimpleJob` and `RocketJob::Jobs::PerformanceJob` are no-op jobs (simple and batch,
   respectively) used to benchmark throughput. They are driven by `bin/rocketjob_perf` and
   `bin/rocketjob_batch_perf`.
@@ -6762,12 +6764,14 @@ Each log entry written while a job runs is tagged with the job's id as `job_id`,
 `job`. Change any search, alert or dashboard that finds the entries of a job by the `job` tag to use
 `job_id`. It is the name that Rails Semantic Logger's Logs dashboard filters by, beside the `jid` of
 Sidekiq and the `provider_job_id` of Active Job, so its "Job id" filter now finds the entries of a
-Rocket Job job too.
+Rocket Job job too. Each entry is also tagged with the job's class as `job_class`, which its "Job"
+filter finds, as Active Job tags its own.
 
-A job that Active Job runs on Rocket Job is tagged with the id that Active Job gave it as `job_id`, as
-Active Job tags the entries that the job logs itself, and with the id of its Rocket Job job as
-`provider_job_id`. The entry with which Dirmon logs each Upload File Job that it creates names the id
-of the job that it will upload the file into as `downstream_job_id`, where v7 named it `job_id`.
+A job that Active Job runs on Rocket Job is tagged with the class of the Active Job as `job_class`, and
+the id that Active Job gave it as `job_id`, as Active Job tags the entries that the job logs itself,
+and with the id of its Rocket Job job as `provider_job_id`. The entry with which Dirmon logs each
+Upload File Job that it creates names the id of the job that it will upload the file into as
+`downstream_job_id`, where v7 named it `job_id`.
 
 ### Removed
 
