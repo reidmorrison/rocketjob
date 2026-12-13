@@ -31,7 +31,7 @@ module RocketJob
   # * `rocket_job.worker.count`: the workers of each server, by whether they are working on a job.
   # * `rocket_job.job.count`, `rocket_job.queue.latency` and `rocket_job.slice.count`: the jobs in each state, how
   #   long the job queued longest has waited, and the slices left to process, read from MongoDB on threads of their
-  #   own, so one interval old, see Gauges.
+  #   own, so at least one interval old, see Gauges.
   module Metrics
     autoload :Gauges, "rocket_job/metrics/gauges"
     autoload :JobCounts, "rocket_job/metrics/job_counts"
