@@ -220,9 +220,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   Each entry is also tagged with the job's class as `job_class`, which the Logs dashboard filters by too.
   A job that Active Job runs on Rocket Job is tagged with the class of the Active Job as `job_class` and the id that
   Active Job gave it as `job_id`, as Active Job tags the entries that the job logs itself, and with its own id as
-  `provider_job_id`. The entry with which Dirmon
-  logs an Upload File Job that it creates names the id of the job that it will upload into as `downstream_job_id`,
-  where it was `job_id`.
+  `provider_job_id`. The entry with which Dirmon logs an Upload File Job that it creates names the id of the job that
+  it will upload into as `downstream_job_id`, where it was `job_id`.
 - Rocket Job's metrics are renamed to follow the OpenTelemetry semantic conventions, such as
   `messaging.process.duration` where it was `MyJob/perform`, with the class of the job as the dimension
   `rocket_job.job.class`, and are recorded through the `RocketJob` logger rather than the logger of each job class,
