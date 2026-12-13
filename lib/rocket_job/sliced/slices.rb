@@ -152,6 +152,13 @@ module RocketJob
         all.sort("_id" => -1).first
       end
 
+      # Returns [Hash<String, Integer>] how many slices are in each state, such as `{"queued" => 12, "running" => 3}`,
+      # with one aggregation over the collection.
+      def state_counts
+        all.collection.aggregate([{"$group" => {"_id" => "$state", "count" => {"$sum" => 1}}}]).
+          to_h { |group| [group["_id"].to_s, group["count"]] }
+      end
+
       # Returns [Array<Struct>] grouped exceptions by class name,
       # and unique exception messages by exception class.
       #

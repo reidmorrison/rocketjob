@@ -1530,6 +1530,19 @@ dimensions `messaging.system.name` (`rocket_job`) and `rocket_job.job.class`, th
 | `rocket_job.batch.callback.duration` | histogram, `s` | How long the `before_batch` or `after_batch` callbacks took, by `rocket_job.batch.callback.name` |
 | `rocket_job.throttles` | counter, `{throttle}` | Each time that a throttle held back a job or a slice, by `rocket_job.throttle.name`, such as `throttle_running_jobs` |
 
+Each server also reports its workers once in each interval, as the up-down counter
+`rocket_job.worker.count`, by `rocket_job.worker.state`: `busy` while a worker works on a job, and
+`idle` while it waits for one.
+
+With `RocketJob::Config.report_job_counts = true` (`config.rocket_job.report_job_counts` in Rails),
+each server also reports, once in each interval, the gauges `rocket_job.job.count`, the jobs of each
+class in each state (`rocket_job.job.state`, where `scheduled` is a job queued to run later),
+`rocket_job.queue.latency`, how long the job of each class that has been ready to run the longest has
+waited, and `rocket_job.slice.count`, the slices that the running batch jobs have left, by
+`rocket_job.slice.state`. It is off by default, since each report reads MongoDB from every server.
+Every server reads the same jobs, so take the highest reading of a gauge across the servers, never
+their sum.
+
 ## Writing Tests
 
 ### In-memory jobs

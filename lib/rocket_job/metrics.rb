@@ -25,7 +25,15 @@ module RocketJob
   # * `rocket_job.batch.callback.duration`: how long the `before_batch` or `after_batch` callbacks of a batch job
   #   took.
   # * `rocket_job.throttles`: each time that a throttle held back a job or a slice of a batch job.
+  #
+  # Reported once in each interval, see .observe_workers and JobCounts:
+  #
+  # * `rocket_job.worker.count`: the workers of each server, by whether they are working on a job.
+  # * `rocket_job.job.count`, `rocket_job.queue.latency` and `rocket_job.slice.count`: the jobs in each state, how
+  #   long the job queued longest has waited, and the slices left to process, read from MongoDB.
   module Metrics
+    autoload :JobCounts, "rocket_job/metrics/job_counts"
+
     # OpenTelemetry has no well-known value for Rocket Job, so it is named as the gem is.
     SYSTEM = "rocket_job".freeze
 
@@ -37,11 +45,15 @@ module RocketJob
     SLICE_RECORDS           = "rocket_job.slice.records".freeze
     BATCH_CALLBACK_DURATION = "rocket_job.batch.callback.duration".freeze
     THROTTLES               = "rocket_job.throttles".freeze
+    WORKER_COUNT            = "rocket_job.worker.count".freeze
+    JOB_COUNT               = "rocket_job.job.count".freeze
+    QUEUE_LATENCY           = "rocket_job.queue.latency".freeze
+    SLICE_COUNT             = "rocket_job.slice.count".freeze
 
     # The dimensions of the metrics, which no sensitive key redacts, see .declare_dimension_keys.
     DIMENSION_KEYS = %w[
-      messaging.system.name messaging.operation.name rocket_job.job.class rocket_job.batch.callback.name
-      rocket_job.throttle.name error.type
+      messaging.system.name messaging.operation.name rocket_job.job.class rocket_job.job.state rocket_job.slice.state
+      rocket_job.batch.callback.name rocket_job.throttle.name rocket_job.worker.state error.type
     ].freeze
 
     # The error.type of a job that was aborted, as Rails Semantic Logger names an Active Job job that a callback
@@ -130,6 +142,30 @@ module RocketJob
 
       dimensions = job_dimensions(job_class).merge("rocket_job.throttle.name" => throttle_name.to_s)
       logger.increment(THROTTLES, unit: "{throttle}", dimensions: dimensions)
+    end
+
+    # Reports the workers of the supplied pool once in each interval, while a metric appender collects the metrics,
+    # as `rocket_job.worker.count`, an up-down counter, by `rocket_job.worker.state`: `busy` for those working on a
+    # job, and `idle` for those waiting for one. Unlike the job counts, the workers of each server are its own, so the
+    # counts of several servers add up.
+    #
+    # Returns [SemanticLogger::Metric::Observer] whose #remove stops the reports.
+    def self.observe_workers(worker_pool)
+      logger.observe_metrics do |metrics|
+        living = worker_pool.living_count
+        busy   = [worker_pool.busy_count, living].min
+        metrics.up_down_counter(WORKER_COUNT, busy, unit: "{worker}", dimensions: {"rocket_job.worker.state" => "busy"})
+        metrics.up_down_counter(WORKER_COUNT, living - busy, unit:       "{worker}",
+                                                             dimensions: {"rocket_job.worker.state" => "idle"})
+      end
+    end
+
+    # Reports the jobs in each state once in each interval, see JobCounts, which reads MongoDB.
+    #
+    # Returns [SemanticLogger::Metric::Observer] whose #remove stops the reports.
+    def self.observe_jobs
+      job_counts = JobCounts.new
+      logger.observe_metrics { |metrics| job_counts.report(metrics) }
     end
 
     # Returns [Hash] the dimensions of every metric about a job of the supplied class.
