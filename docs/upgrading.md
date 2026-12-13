@@ -175,6 +175,7 @@ Bundler only chooses when the Gemfile asks for it:
 ~~~ruby
 # Gemfile
 gem "semantic_logger", "~> 6.0.0.beta1"
+# Only in a Rails application:
 gem "rails_semantic_logger", "~> 6.0.0.beta1"
 gem "rocketjob", "~> 7.3"
 ~~~
@@ -185,6 +186,16 @@ Upgrade `rails_semantic_logger` at the same time: without a version, Bundler can
 and in a Rails application
 [Upgrading Rails Semantic Logger to v6](https://logger.reidmorrison.com/rails-upgrading.html#upgrading-to-v6),
 for their other changes.
+
+To stay on Semantic Logger v5 for now, name it in the Gemfile, such as with
+`gem "semantic_logger", "~> 5.4"`: since v7.3 runs on either, once Semantic Logger 6.0.0 is released
+`bundle update` can otherwise move an application to v6. In a Rails application,
+`gem "rails_semantic_logger", "~> 5.4"` keeps it on v5 too.
+
+v7.3 logs each MongoDB command itself, as a `Mongo` entry at the `debug` level with the whole
+command, also on Rails Semantic Logger v6. So the entries that Rails Semantic Logger v6 logs for
+MongoDB commands instead, one for each command, named after it, such as `find`, do not appear on
+v7.3.
 
 Rocket Job records the same metrics on Semantic Logger v6, with the same names, each starting with
 the name of the job's class, such as `MyJob`:
