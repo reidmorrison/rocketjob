@@ -5620,7 +5620,9 @@ stops working.
 ## Upgrading to v7.3
 
 v7.3 adds two rake tasks: one lists what to change in the database before upgrading to v8, and the
-other makes the changes that need no change of code. Upgrade to v7.2 first, see
+other makes the changes that need no change of code. It also runs on Semantic Logger v6, which v8
+requires, as well as v5, see [Upgrade Semantic Logger to v6](#upgrade-semantic-logger-to-v6).
+Upgrade to v7.2 first, see
 [Upgrading to v7.2](#upgrading-to-v72), and change the code that its deprecation warnings name. v7.3
 deprecates nothing more, and needs no other change.
 
@@ -5739,6 +5741,53 @@ proposal.apply
 
 As with the check, run it again once the servers are stopped for the upgrade to v8, with v7.3 still
 deployed.
+
+### Upgrade Semantic Logger to v6
+
+v8 requires Semantic Logger v6. v7.3 runs on Semantic Logger v5 or v6, so upgrade Semantic Logger,
+and in a Rails application Rails Semantic Logger, to v6 on their own, while still on v7.3. Deploy,
+and only then upgrade to v8. Semantic Logger v6 is a pre-release until 6.0.0 is released, which
+Bundler only chooses when the Gemfile asks for it:
+
+~~~ruby
+# Gemfile
+gem "semantic_logger", "~> 6.0.0.beta1"
+gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "rocketjob", "~> 7.3"
+~~~
+
+Upgrade `rails_semantic_logger` at the same time: without a version, Bundler can choose
+`rails_semantic_logger` 5.3, which is not supported with Semantic Logger v6. See
+[Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6),
+and in a Rails application
+[Upgrading Rails Semantic Logger to v6](https://logger.reidmorrison.com/rails-upgrading.html#upgrading-to-v6),
+for their other changes.
+
+Rocket Job records the same metrics on Semantic Logger v6, with the same names, each starting with
+the name of the job's class, such as `MyJob`:
+
+* `MyJob/perform`, the duration of each run of a job that is not a batch job,
+* `MyJob/slice`, the duration of each slice of a batch job,
+* `MyJob/before_batch` and `MyJob/after_batch`, the duration of its `before_batch` and
+  `after_batch` callbacks, and
+* `MyJob/dependent_jobs_throttle`, a count of each time that `ThrottleDependentJobs` holds a job
+  back.
+
+Without a metric appender, each is only part of its log entry, as on v5. Once one is added, such as
+with `SemanticLogger.add_appender(metric: :statsd)`, Semantic Logger v6:
+
+* records each metric whatever the log level, such as on a server started with `--log_level warn`,
+  where v5 recorded it only when its log entry, such as `Completed #perform`, was logged. The log
+  entries still follow the log level,
+* adds the dimension `error.type`, the class name of the exception, to the metric of a run, a slice
+  or a callback that raises, so that failures are a series of their own, and
+* sends each metric once per interval, 60 seconds by default, rather than once for each run or
+  slice: a duration as a histogram, and a count as a counter.
+
+So expect higher counts on a server that logs above `:info`. On Splunk Observability Cloud
+(SignalFx), a metric with the dimension `error.type` is sent under its own name, such as
+`MyJob.perform`, rather than as `Application.average` with the dimensions `class` and `action`, as
+the metric of a run that does not raise still is.
 
 ## Upgrading to v7.2
 

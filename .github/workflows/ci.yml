@@ -21,7 +21,7 @@ jobs:
         run: bundle exec rubocop
 
   test:
-    name: "Test: Mongoid ${{ matrix.mongoid }} on Ruby ${{ matrix.ruby }}"
+    name: "Test: Mongoid ${{ matrix.mongoid }} on Ruby ${{ matrix.ruby }}${{ matrix.semantic_logger && format(' with Semantic Logger {0}', matrix.semantic_logger) || '' }}"
     runs-on: ubuntu-latest
     permissions:
       # To push the coverage badge to the badges branch.
@@ -48,13 +48,18 @@ jobs:
           - mongoid: "9.1"
             ruby: "4.0"
 
+          # Semantic Logger 6, which an application can upgrade to on its own while still on Rocket Job 7.3.
+          - mongoid: "9.1"
+            ruby: "3.4"
+            semantic_logger: "6"
+
           # Non-blocking: JRuby support is best-effort (see :jruby gems in Appraisals).
           - mongoid: "9.0"
             ruby: "jruby-10.0"
             experimental: true
 
     env:
-      BUNDLE_GEMFILE: gemfiles/mongoid_${{ matrix.mongoid }}.gemfile
+      BUNDLE_GEMFILE: gemfiles/mongoid_${{ matrix.mongoid }}${{ matrix.semantic_logger && format('_semantic_logger_{0}', matrix.semantic_logger) || '' }}.gemfile
       DISPLAY: ":99.0"
 
     steps:

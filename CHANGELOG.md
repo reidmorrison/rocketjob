@@ -6,8 +6,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 ## [7.3.0] Unreleased
 
 7.3 lists what to change in the database before upgrading to Rocket Job 8, and makes the changes that need no change of
-code. It needs no other change from 7.2. See
-[Upgrading to v7.3](https://rocketjob.reidmorrison.com/upgrading.html#upgrading-to-v73).
+code. It also runs on Semantic Logger 6, which Rocket Job 8 requires, as well as 5. It needs no other change from 7.2.
+See [Upgrading to v7.3](https://rocketjob.reidmorrison.com/upgrading.html#upgrading-to-v73).
 
 ### New features
 
@@ -27,6 +27,17 @@ code. It needs no other change from 7.2. See
   `#apply(save: false)` shows its change without saving it.
 - The schema proposals of a Dirmon entry or an `UploadFileJob` name each category in its properties that its job class
   does not define, also when it holds no deprecated option, since the job cannot be built from them.
+- Runs on Semantic Logger 6, a pre-release until 6.0.0 is released, as well as on Semantic Logger 5, so that Semantic
+  Logger, and in a Rails application Rails Semantic Logger, can be upgraded to 6 on their own before upgrading to Rocket
+  Job 8, which requires Semantic Logger 6. While it is a pre-release, Bundler chooses it only when the Gemfile asks for
+  it. On Semantic Logger 6, the metrics that Rocket Job records, such as `MyJob/perform` and `MyJob/slice`, keep their
+  names. Once a metric appender is added, they are recorded whatever the log level, such as on a server started with
+  `--log_level warn`, where Semantic Logger 5 recorded each only when its log entry was logged; the metric of a run, a
+  slice or a batch callback that raises has the dimension `error.type`, the class name of the exception; and each is
+  sent once per interval, rather than once per run or slice. In a Rails application without `rails_semantic_logger`, the
+  `rocketjob` command names its version on Semantic Logger 6, `'~> 6.0.0.beta1'`, since without one Bundler can choose
+  Rails Semantic Logger 5.3, which does not support Semantic Logger 6. See
+  [Upgrade Semantic Logger to v6](https://rocketjob.reidmorrison.com/upgrading.html#upgrade-semantic-logger-to-v6).
 
 ### Fixes
 

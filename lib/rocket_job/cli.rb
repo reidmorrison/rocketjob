@@ -79,7 +79,7 @@ module RocketJob
       begin
         require "rails_semantic_logger"
       rescue LoadError
-        raise "Add the following line to your Gemfile when running rails:\n gem 'rails_semantic_logger'"
+        raise "Add the following line to your Gemfile when running rails:\n #{self.class.rails_semantic_logger_gem}"
       end
 
       # Override Rails log level if command line option was supplied
@@ -165,6 +165,17 @@ module RocketJob
 
         logger.debug "Loading #{path}"
         require path.expand_path.to_s
+      end
+    end
+
+    # Returns [String] the line to add to the Gemfile for Rails Semantic Logger, of the same major version as the
+    # Semantic Logger that is loaded. Without a version, Bundler can choose Rails Semantic Logger 5.3 with Semantic
+    # Logger 6, which it does not support, since Rails Semantic Logger 6 is a pre-release.
+    def self.rails_semantic_logger_gem(semantic_logger_version = SemanticLogger::VERSION)
+      if Gem::Version.new(semantic_logger_version).segments.first >= 6
+        "gem 'rails_semantic_logger', '~> 6.0.0.beta1'"
+      else
+        "gem 'rails_semantic_logger'"
       end
     end
 

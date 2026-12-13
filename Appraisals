@@ -16,3 +16,10 @@ appraise "mongoid_9.1" do
   gem "activerecord", "~> 8.1.0"
   gem "mongoid", "~> 9.1.0"
 end
+
+# Semantic Logger 6, which an application can upgrade to on its own while still on Rocket Job 7.3.
+appraise "mongoid_9.1_semantic_logger_6" do
+  gem "activerecord", "~> 8.1.0"
+  gem "mongoid", "~> 9.1.0"
+  gem "semantic_logger", "~> 6.0.0.beta1"
+end
