@@ -416,11 +416,12 @@ Each log entry written while a job runs is tagged with the job's id as `job_id`,
 `job`. Change any search, alert or dashboard that finds the entries of a job by the `job` tag to use
 `job_id`. It is the name that Rails Semantic Logger's Logs dashboard filters by, beside the `jid` of
 Sidekiq and the `provider_job_id` of Active Job, so its "Job id" filter now finds the entries of a
-Rocket Job job too.
+Rocket Job job too. Each entry is also tagged with the job's class as `job_class`, which its "Job"
+filter finds, as Active Job tags its own.
 
-A job that Active Job runs on Rocket Job is tagged with the id that Active Job gave it as `job_id`, as
-Active Job tags the entries that the job logs itself, and with the id of its Rocket Job job as
-`provider_job_id`. The entry with which Dirmon logs each Upload File Job that it creates names the id
+A job that Active Job runs on Rocket Job is tagged with the class of the Active Job as `job_class`, and
+the id that Active Job gave it as `job_id`, as Active Job tags the entries that the job logs itself,
+and with the id of its Rocket Job job as `provider_job_id`. The entry with which Dirmon logs each Upload File Job that it creates names the id
 of the job that it will upload the file into as `downstream_job_id`, where v7 named it `job_id`.
 
 ### Removed
