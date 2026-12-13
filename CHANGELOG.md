@@ -413,6 +413,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixes
 
+- `RocketJob::Plugins::Retry` keeps the exception of a job that it retries also on its last retry, where it cleared
+  it, since it counts the failure before it retries the job. A retry asked for, such as from Mission Control, clears
+  the exception, also of a job that still had retries left, which kept it.
 - The slices of a `:bz2` or `:encrypted_bz2` output category write their text through IOStreams, in the category's
   format and encoding, as IOStreams writes any other output file, such as ASCII for fixed width, where they encoded
   it themselves from an encoding worked out from the format.

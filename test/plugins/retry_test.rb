@@ -85,6 +85,40 @@ module Plugins
 
           assert_predicate @job, :failed?, -> { @job.attributes.ai }
         end
+
+        it "keeps the exception of each failure that it retries, also on the last retry" do
+          @job = RetryJob.create!(retry_limit: 3)
+
+          3.times do |i|
+            assert_raises RuntimeError do
+              @job.perform_now
+            end
+            assert_predicate @job, :queued?, -> { @job.attributes.ai }
+
+            @job.reload
+
+            assert_equal "RuntimeError", @job.exception&.class_name, "Retry #{i + 1}"
+          end
+        end
+
+        it "clears the exception when a job whose retries have run out is retried" do
+          @job = RetryJob.create!(retry_limit: 1)
+
+          2.times do
+            assert_raises RuntimeError do
+              @job.perform_now
+            end
+          end
+
+          assert_predicate @job, :failed?, -> { @job.attributes.ai }
+          assert_equal "RuntimeError", @job.exception.class_name
+
+          @job.retry!
+          @job.reload
+
+          assert_predicate @job, :queued?, -> { @job.attributes.ai }
+          assert_nil @job.exception
+        end
       end
     end
   end
