@@ -36,19 +36,53 @@ module Extensions
         assert_kind_of ActiveJob::QueueAdapters::RocketJobAdapter, AdapterTestJob.queue_adapter
       end
 
+      # Runs the script in a process of its own, since this one loaded Active Job and the adapter already, and returns
+      # what it printed.
+      def run_script(script)
+        output, errors, status = Open3.capture3(RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", script)
+
+        assert_predicate status, :success?, errors
+        output
+      end
+
       it "is loaded when Active Job loads after Rocket Job, as in a server" do
-        # In a process of its own, since this one loaded Active Job and the adapter already. It sets the queue adapter
-        # as Rails does: in a hook that it registers after it loads Active Job, which runs once `ActiveJob::Base` loads.
-        script = <<~RUBY
+        # Sets the queue adapter as Rails does: in a hook that it registers after it loads Active Job, which runs once
+        # `ActiveJob::Base` loads.
+        output = run_script(<<~RUBY)
           require "rocketjob"
           require "active_job"
           ActiveSupport.on_load(:active_job) { self.queue_adapter = :rocket_job }
           print ActiveJob::Base.queue_adapter.class.name
         RUBY
-        output, errors, status = Open3.capture3(RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", script)
 
-        assert_predicate status, :success?, errors
-        assert_equal ActiveJob::QueueAdapters::RocketJobAdapter.name, output, errors
+        assert_equal ActiveJob::QueueAdapters::RocketJobAdapter.name, output
+      end
+
+      it "is defined before the configuration of a Rails application that loads Active Job after Rocket Job, as a server" do
+        # Runs the hooks that Rails runs once the application's class inherits from Rails::Application, before the
+        # body of that class, where config/application.rb can create the adapter, which Rails assigns to Active Job
+        # once `ActiveJob::Base` loads.
+        output = run_script(<<~RUBY)
+          require "rocketjob"
+          require "active_job"
+          ActiveSupport.run_load_hooks(:before_configuration, Class.new)
+          adapter     = ActiveJob::QueueAdapters::RocketJobAdapter.new
+          base_loaded = ActiveJob.autoload?(:Base).nil?
+          ActiveSupport.on_load(:active_job) { self.queue_adapter = adapter }
+          print [base_loaded, ActiveJob::Base.queue_adapter.equal?(adapter)].inspect
+        RUBY
+
+        assert_equal [false, true].inspect, output
+      end
+
+      it "leaves Active Job undefined before the configuration of a Rails application that does not load it" do
+        output = run_script(<<~RUBY)
+          require "rocketjob"
+          ActiveSupport.run_load_hooks(:before_configuration, Class.new)
+          print defined?(ActiveJob).inspect
+        RUBY
+
+        assert_equal "nil", output
       end
 
       describe "#enqueue" do
