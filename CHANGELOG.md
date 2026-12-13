@@ -417,6 +417,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixes
 
+- A job that ran before, such as one that failed and was retried, and that is then paused while queued, resumes to
+  `queued`. It went straight to `running`, as a job paused while it ran does, with no worker to run it, and stayed
+  there. Pausing a queued job now clears its `started_at`, as `requeue` does.
 - `bundle exec rocketjob` loads every class in the application's eager load paths, such as `app/jobs`, before its
   workers start, as in production, also where Rails' `config.eager_load` is false, such as in development, and again
   after each reload. A worker could read a job whose class another worker was still loading, since Mongoid finds a

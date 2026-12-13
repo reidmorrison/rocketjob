@@ -8,8 +8,18 @@ module Plugins
         end
       end
 
+      class PausableStateMachineJob < RocketJob::Job
+        self.pausable = true
+
+        def perform
+        end
+      end
+
       describe RocketJob::Plugins::Job::StateMachine do
-        before { StateMachineJob.delete_all }
+        before do
+          StateMachineJob.delete_all
+          PausableStateMachineJob.delete_all
+        end
         let(:job) { StateMachineJob.new }
 
         describe "#requeue!" do
@@ -115,6 +125,35 @@ module Plugins
             assert_predicate job, :queued?
             assert_nil job.worker_name
             assert_nil job.exception
+          end
+        end
+
+        describe "#resume!" do
+          it "resumes a job paused while queued to queued, also one that ran before" do
+            job.start!("server:12345")
+            job.fail!("server:12345", "oh no")
+            job.retry!
+
+            assert_predicate job.started_at, :present?
+
+            job.pause!
+
+            assert_nil job.started_at
+
+            job.resume!
+
+            assert_predicate job.reload, :queued?
+          end
+
+          it "resumes a job paused while it ran to running" do
+            pausable_job = PausableStateMachineJob.new
+            pausable_job.start!("server:12345")
+            started_at = pausable_job.started_at
+            pausable_job.pause!
+            pausable_job.resume!
+
+            assert_predicate pausable_job, :running?
+            assert_equal started_at, pausable_job.started_at
           end
         end
 
