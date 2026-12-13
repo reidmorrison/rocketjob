@@ -444,9 +444,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   entry is not valid until both are changed.
 - In a Rails application that reloads its code, such as in development, `bundle exec rocketjob` reloads the code
   that changed, as `rails server` does, so that each worker runs the new code from the next job that it reads,
-  without a restart. Each worker reads a job and works on it in the Rails executor, as the jobs of Sidekiq and
-  Active Job run, and after each reload the server loads the application's classes again before any worker reads a
-  job.
+  without a restart. The server looks for changed files at most once a second, for all of its workers, rather than
+  before every job, so a job that a worker reads less than a second after a change can still run the code from
+  before it. Each worker reads a job and works on it in the Rails executor, as the jobs of Sidekiq and Active Job
+  run, and after each reload the server loads the application's classes again before any worker reads a job.
 
 ### Fixes
 
