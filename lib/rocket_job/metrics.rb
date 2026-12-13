@@ -30,7 +30,8 @@ module RocketJob
   #
   # * `rocket_job.worker.count`: the workers of each server, by whether they are working on a job.
   # * `rocket_job.job.count`, `rocket_job.queue.latency` and `rocket_job.slice.count`: the jobs in each state, how
-  #   long the job queued longest has waited, and the slices left to process, read from MongoDB.
+  #   long the job queued longest has waited, and the slices left to process, read from MongoDB on threads of their
+  #   own, so one interval old, see Gauges.
   module Metrics
     autoload :Gauges, "rocket_job/metrics/gauges"
     autoload :JobCounts, "rocket_job/metrics/job_counts"
@@ -162,8 +163,8 @@ module RocketJob
     end
 
     # Reports the jobs in each state, and the slices that the running batch jobs have left, once in each interval,
-    # see JobCounts and SliceCounts, which read MongoDB. Each is its own observer, so that one that raises does not stop
-    # the other.
+    # see JobCounts and SliceCounts, which read MongoDB on threads of their own, rather than on the collection thread
+    # that calls every observer, see Gauges. Each is its own observer, so that one that raises does not stop the other.
     #
     # Returns [Array<SemanticLogger::Metric::Observer>] the observers, whose #remove stops the reports.
     def self.observe_jobs

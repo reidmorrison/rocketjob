@@ -77,8 +77,9 @@ module RocketJob
     # RocketJob::Metrics::JobCounts and RocketJob::Metrics::SliceCounts. Only while the application has added a metric
     # appender, such as `metric: :otlp`.
     #
-    # Off by default, since each report reads MongoDB: one aggregation over every job, and one over the input slices
-    # of each running batch job, from every server.
+    # Off by default, since they are read from MongoDB once in each interval, from every server: one aggregation over
+    # every job, and one over the input slices of each running batch job. They are read on threads of their own, so
+    # each report gives the counts read at the previous one.
     #
     # Example:
     #   RocketJob::Config.report_job_counts = true
