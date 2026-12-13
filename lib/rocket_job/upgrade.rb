@@ -7,7 +7,8 @@ module RocketJob
   # which reading it back does not warn about. It changes nothing.
   #
   # Run it with `bin/rails rocket_job:upgrade:check`, which loads the job classes first, or from a console of the
-  # application once its job classes are loaded, for example with `Rails.application.eager_load!`:
+  # application once its job classes are loaded, for example in Rails with `Rails.application.eager_load!` and
+  # `Zeitwerk::Loader.eager_load_all`, which also loads those of gems with a Zeitwerk loader of their own:
   #   puts RocketJob::Upgrade.report
   module Upgrade
     autoload :Finding, "rocket_job/upgrade/finding"
@@ -77,28 +78,24 @@ module RocketJob
     end
 
     # Returns [Array<RocketJob::Upgrade::Finding>] each class of Singleton jobs, see RocketJob::Plugins::Singleton,
-    # with more than one job that is running, queued or paused. Rocket Job 8 also counts a paused job as active, so
-    # each of them fails validation when it is saved, such as when a server starts it, while another is active.
+    # that has a job that is running, queued or paused, while another of the jobs that its validation counts, those of
+    # the class and of its subclasses, see RocketJob::Plugins::Singleton.rocket_job_singleton_jobs, is too. Rocket Job 8
+    # also counts a paused job as active, so such a job fails validation when it is saved, such as when a server starts
+    # it. Only the classes that are loaded are checked.
     def self.singleton_jobs
-      jobs   = {"$push" => {"id" => "$_id", "state" => "$state"}}
-      groups = RocketJob::Job.collection.aggregate(
-        [
-          {"$match" => {"state" => {"$in" => SINGLETON_ACTIVE_STATES}}},
-          {"$group" => {"_id" => "$_type", "count" => {"$sum" => 1}, "jobs" => jobs}},
-          {"$match" => {"count" => {"$gt" => 1}}},
-          {"$sort" => {"_id" => 1}}
-        ]
-      )
-      groups.filter_map do |group|
-        klass = group["_id"].to_s.safe_constantize
-        next unless klass.is_a?(Class) && klass.include?(RocketJob::Plugins::Singleton)
+      classes = RocketJob::Job.descendants.select { |klass| klass.name && klass.include?(RocketJob::Plugins::Singleton) }
+      classes.sort_by(&:name).filter_map do |klass|
+        jobs = klass.rocket_job_singleton_jobs(SINGLETON_ACTIVE_STATES).pluck(:_id, :_type, :state)
+        next if jobs.size < 2 || jobs.none? { |_id, type, _state| type == klass.discriminator_value }
 
-        jobs = group["jobs"].map { |job| "#{job['id']} (#{job['state']})" }
+        listed = jobs.map do |id, type, state|
+          type == klass.discriminator_value ? "#{id} (#{state})" : "#{id} (#{state}, #{type})"
+        end
         Finding.new(
-          where: "#{klass.name}: #{jobs.join(', ')}",
+          where: "#{klass.name}: #{listed.join(', ')}",
           notes: ["Rocket Job 8 counts a paused job as active, so while more than one of these is running, queued " \
-                  "or paused, each fails validation when it is saved, such as when a server starts it. Abort or " \
-                  "destroy all but one of them."]
+                  "or paused, each of this class fails validation when it is saved, such as when a server starts it. " \
+                  "Abort or destroy all but one of them."]
         )
       end
     end
