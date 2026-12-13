@@ -83,7 +83,7 @@ module RocketJob
       begin
         require "rails_semantic_logger"
       rescue LoadError
-        raise "Add the following line to your Gemfile when running rails:\n gem 'rails_semantic_logger'"
+        raise "Add the following line to your Gemfile when running rails:\n gem 'rails_semantic_logger', '~> 6.0.0.beta1'"
       end
 
       # Override Rails log level if command line option was supplied

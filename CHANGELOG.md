@@ -134,9 +134,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   uploads each integer once. Previously each of its slices started at its lowest integer, so they overlapped.
 - Require IOStreams 3.0, and so Ruby 3.3 or later, which IOStreams 3.0 requires (was Ruby 3.2).
 - Require Semantic Logger 6.0 (was 5.0), a pre-release until 6.0.0 is released, and so, in a Rails application,
-  Rails Semantic Logger 6.0. Once a metric appender is added, the duration of each job, slice and batch callback is
-  recorded whatever the log level, such as on a server started with `--log_level warn`, where Semantic Logger 5
-  recorded it only when its `Completed` entry was logged.
+  Rails Semantic Logger 6.0. Once a metric appender is added, each metric that Rocket Job records, such as the
+  duration of each job, is recorded whatever the log level, such as on a server started with `--log_level warn`,
+  where Semantic Logger 5 recorded it only when its log entry was logged.
 - Uploaded files are read as UTF-8 text, and a UTF-8 byte order mark at the start of a file is removed.
   Previously the lines were binary strings, so uploading any file with a non-ASCII character, without
   setting `option(:encode, encoding: "UTF-8")` on the path, raised `Encoding::UndefinedConversionError`
