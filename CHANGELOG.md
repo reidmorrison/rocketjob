@@ -146,8 +146,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   every client of the process, which kept Rails Semantic Logger 6 from logging its own structured entry for each
   command. The entry could also hold a command that another thread had started meanwhile. Now, in a Rails
   application, Rails Semantic Logger 6 logs each command. Elsewhere the driver logs its own lines through
-  `Mongo::Logger.logger`, which the `rocketjob` command sets to `SemanticLogger[Mongo]`, at the level that Mongoid
-  gives that logger from its `log_level`, `:info` by default, rather than at the server's `--log_level`, see
+  `Mongo::Logger.logger`, with each command cut to its first 250 characters unless a client sets
+  `truncate_logs: false`. The `rocketjob` command keeps that logger at the server's log level, rather than at the
+  level that Mongoid gives it from its `log_level`, so `--log_level debug` still logs the commands, see
   [MongoDB commands are logged as the driver logs them](https://rocketjob.reidmorrison.com/upgrading.html#mongodb-commands-are-logged-as-the-driver-logs-them).
 - Uploaded files are read as UTF-8 text, and a UTF-8 byte order mark at the start of a file is removed.
   Previously the lines were binary strings, so uploading any file with a non-ASCII character, without
