@@ -33,6 +33,7 @@ module RocketJob
       logger.info "Rocket Job Server started"
 
       event_listener = Thread.new { Event.listener }
+      observers      = observe_metrics
       Subscribers::SecretConfig.subscribe if defined?(SecretConfig)
       Subscribers::Server.subscribe(self) do
         Subscribers::Worker.subscribe(self) do
@@ -47,10 +48,21 @@ module RocketJob
     rescue Exception => e
       logger.error("RocketJob::Server is stopping due to an exception", e)
     ensure
+      observers&.each(&:remove)
       event_listener&.kill
       # Logs the backtrace for each running worker
       worker_pool.log_backtraces
       logger.info("Shutdown Complete")
+    end
+
+    # Reports the workers of this server, and with Config.report_job_counts the jobs in each state, once in each
+    # metrics interval, for as long as it runs, see RocketJob::Metrics.
+    #
+    # Returns [Array<SemanticLogger::Metric::Observer>] the observers, whose #remove stops the reports.
+    def observe_metrics
+      observers = [Metrics.observe_workers(worker_pool)]
+      observers << Metrics.observe_jobs if Config.report_job_counts
+      observers
     end
 
     def stop!

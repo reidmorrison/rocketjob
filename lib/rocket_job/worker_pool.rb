@@ -82,6 +82,11 @@ module RocketJob
       workers.count(&:alive?)
     end
 
+    # Returns [Integer] number of workers (threads) that are alive and working on a job, see Worker#busy?.
+    def busy_count
+      workers.count { |worker| worker.alive? && worker.busy? }
+    end
+
     def log_backtraces
       workers.each { |worker| logger.backtrace(thread: worker.thread) if worker.thread && worker.alive? }
     end

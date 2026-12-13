@@ -162,6 +162,42 @@ module RocketJob
             queued.and(RocketJob::Job.where(run_at: nil).or(:run_at.lte => Time.now))
           end
 
+          # Returns [Array<Hash>] how many jobs of each class are in each state, with one aggregation over the jobs:
+          #   job_class: [String] the name of the class.
+          #   state:     [Symbol] the state, or `:scheduled` for a job queued to run after `now`, see #scheduled?.
+          #   count:     [Integer] how many jobs of the class are in the state.
+          #   ready_at:  [Time|nil] for the jobs queued to run now, when the one that has waited the longest became
+          #              ready to run, see #ready_at.
+          def state_counts(now = Time.now)
+            scheduled = {"$and" => [{"$eq" => ["$state", "queued"]}, {"$gt" => ["$run_at", now]}]}
+            # #ready_at: nil, which $min ignores, for a job that started before without a run_at.
+            ready_at  = {
+              "$cond" => [
+                {"$ifNull" => ["$run_at", false]}, "$run_at",
+                {"$cond" => [{"$ifNull" => ["$started_at", false]}, nil, "$created_at"]}
+              ]
+            }
+            pipeline = [
+              {"$match" => criteria.selector},
+              {
+                "$group" => {
+                  "_id"      => {"job_class" => "$_type", "state" => {"$cond" => [scheduled, "scheduled", "$state"]}},
+                  "count"    => {"$sum" => 1},
+                  "ready_at" => {"$min" => {"$cond" => [{"$eq" => ["$state", "queued"]}, ready_at, nil]}}
+                }
+              }
+            ]
+            collection.aggregate(pipeline).map do |group|
+              state = group["_id"]["state"].to_sym
+              {
+                job_class: group["_id"]["job_class"] || name,
+                state:     state,
+                count:     group["count"],
+                ready_at:  (group["ready_at"] if state == :queued)
+              }
+            end
+          end
+
           # Defines all the fields that are accessible on the Document
           # For each field that is defined, a getter and setter will be
           # added as an instance method to the Document.

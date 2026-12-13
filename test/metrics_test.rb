@@ -97,6 +97,16 @@ class MetricsTest < Minitest::Test
     end
   end
 
+  # A worker pool that answers what RocketJob::Metrics.observe_workers asks it.
+  class CountingPool
+    attr_reader :living_count, :busy_count
+
+    def initialize(living_count, busy_count)
+      @living_count = living_count
+      @busy_count   = busy_count
+    end
+  end
+
   describe RocketJob::Metrics do
     include SemanticLogger::Test::Minitest
 
@@ -407,6 +417,48 @@ class MetricsTest < Minitest::Test
       ensure
         job&.cleanup!
       end
+
+      it "reports the busy and idle workers of a pool" do
+        metrics = semantic_logger_metrics do
+          RocketJob::Metrics.observe_workers(CountingPool.new(5, 2))
+        end
+
+        assert_metric(metrics, name: "rocket_job.worker.count", kind: :up_down_counter, value: 2, unit: "{worker}",
+                               dimensions: {"rocket_job.worker.state" => "busy"})
+        assert_metric(metrics, name: "rocket_job.worker.count", kind: :up_down_counter, value: 3,
+                               dimensions: {"rocket_job.worker.state" => "idle"})
+      end
+
+      it "is busy only while it works on a job" do
+        worker = RocketJob::Worker.new
+        busy   = nil
+        job    = ReportJob.new
+        job.start
+        job.stub(:rocket_job_work, ->(*) { busy = worker.busy? }) { worker.work_on(job) }
+
+        assert busy
+        refute_predicate worker, :busy?
+      end
+    end
+
+    describe "the supervisor" do
+      after do
+        RocketJob::Config.report_job_counts = false
+      end
+
+      it "observes the workers, and the job counts only with report_job_counts" do
+        supervisor = RocketJob::Supervisor.new(RocketJob::Server.new)
+        observers  = supervisor.observe_metrics
+
+        assert_equal 1, observers.size
+        observers.each(&:remove)
+
+        RocketJob::Config.report_job_counts = true
+        observers = supervisor.observe_metrics
+
+        assert_equal 2, observers.size
+        observers.each(&:remove)
+      end
     end
 
     describe "#rocket_job_ready_at" do
@@ -446,6 +498,54 @@ class MetricsTest < Minitest::Test
         assert_equal "throttle_running_jobs", RocketJob::ThrottleDefinition.new(:throttle_running_jobs_exceeded?, :x).name
         assert_equal "dependent_jobs_running", RocketJob::ThrottleDefinition.new(:dependent_jobs_running?, :x).name
         assert_equal "Dependent jobs running", RocketJob::ThrottleDefinition.new(:dependent_jobs_running?, :x).extract_description(nil)
+      end
+    end
+
+    describe RocketJob::Metrics::JobCounts do
+      it "reports the jobs in each state, the queue latency, and the slices left" do
+        ReportJob.create!(created_at: Time.now - 60)
+        ReportJob.create!
+        ReportJob.create!(run_at: Time.now + 3600)
+        ReportJob.create!(state: :failed, started_at: Time.now, completed_at: Time.now)
+        batch = ImportJob.new
+        batch.upload { |records| %w[a b c].each { |record| records << record } }
+        batch.start
+        batch.sub_state = :processing
+        batch.save!
+
+        metrics = semantic_logger_metrics { RocketJob::Metrics.observe_jobs }
+
+        counts = metrics.select { |metric| metric.name == "rocket_job.job.count" }.
+                 to_h { |metric| [[metric.dimensions["rocket_job.job.class"], metric.dimensions["rocket_job.job.state"]], metric.value] }
+
+        assert_equal 2, counts[[ReportJob.name, "queued"]]
+        assert_equal 1, counts[[ReportJob.name, "scheduled"]]
+        assert_equal 1, counts[[ReportJob.name, "failed"]]
+        assert_equal 1, counts[[ImportJob.name, "running"]]
+
+        latency = assert_metric(metrics, name: "rocket_job.queue.latency", kind: :gauge, unit: "s",
+                                         dimensions: {"messaging.system.name" => "rocket_job", "rocket_job.job.class" => ReportJob.name})
+        assert_in_delta 60, latency.value, 2
+
+        assert_metric(metrics, name: "rocket_job.slice.count", kind: :gauge, value: 2, unit: "{slice}",
+                               dimensions: {"messaging.system.name" => "rocket_job", "rocket_job.job.class" => ImportJob.name,
+                                            "rocket_job.slice.state" => "queued"})
+      ensure
+        batch&.cleanup!
+      end
+
+      it "reports 0 once for a series that no longer has any jobs" do
+        job        = ReportJob.create!(state: :failed, started_at: Time.now, completed_at: Time.now)
+        job_counts = RocketJob::Metrics::JobCounts.new
+        observe    = -> { semantic_logger_metrics { RocketJob::Metrics.logger.observe_metrics { |m| job_counts.report(m) } } }
+
+        assert_metric(observe.call, name: "rocket_job.job.count", value: 1)
+
+        job.destroy
+
+        assert_metric(observe.call, name: "rocket_job.job.count", value: 0,
+                                    dimensions: ->(dimensions) { dimensions["rocket_job.job.state"] == "failed" })
+        assert_empty observe.call
       end
     end
   end

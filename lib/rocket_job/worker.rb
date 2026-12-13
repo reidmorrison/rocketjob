@@ -59,10 +59,17 @@ module RocketJob
       @name           = self.class.worker_name(server_name, id)
       @re_check_start = Time.now
       @current_filter = Config.filter || {}
+      @busy           = false
     end
 
     def alive?
       true
+    end
+
+    # Returns [true|false] whether this worker is working on a job, rather than looking or waiting for one, which the
+    # `rocket_job.worker.count` metric reports, see RocketJob::Metrics.observe_workers.
+    def busy?
+      @busy
     end
 
     def backtrace
@@ -122,7 +129,7 @@ module RocketJob
 
       # Returns true when this job has no more work immediately available,
       # for example a batch job that has run out of slices, or was throttled.
-      no_immediate_work = job.rocket_job_work(self, false)
+      no_immediate_work = work_on(job)
 
       # Return the database connections for this thread back to the connection pool.
       release_active_record_connections
@@ -135,6 +142,16 @@ module RocketJob
         # so poll again immediately rather than waiting a full interval.
         0
       end
+    end
+
+    # Works on the supplied job, see Job#rocket_job_work, while #busy?.
+    #
+    # Returns [true|false] whether the job has no more work immediately available.
+    def work_on(job)
+      @busy = true
+      job.rocket_job_work(self, false)
+    ensure
+      @busy = false
     end
 
     # Returns the result of the block, which it runs in the reloader, see .reloader, when there is one.
