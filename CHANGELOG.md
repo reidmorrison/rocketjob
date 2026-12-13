@@ -414,11 +414,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 ### Fixes
 
 - `bundle exec rocketjob` loads every class in the application's eager load paths, such as `app/jobs`, before its
-  workers start, as in production, also where Rails' `config.eager_load` is false, such as in development. A worker
-  could read a job whose class another worker was still loading, since Mongoid finds a subclass of `RocketJob::Job`
-  as soon as its `class` statement starts, and run it without the rest of its body: without its `perform`, which
-  raised `NotImplementedError`, or a batch job as a simple job. A file in the application that fails to load now
-  stops the server from starting, in development too.
+  workers start, as in production, also where Rails' `config.eager_load` is false, such as in development, and keeps
+  them loaded. A worker could read a job whose class another worker was still loading, since Mongoid finds a subclass
+  of `RocketJob::Job` as soon as its `class` statement starts, and run it without the rest of its body: without its
+  `perform`, which raised `NotImplementedError`, or a batch job as a simple job. Nor does Rails' reloader unload every
+  class any more when a server runs an Active Job job after a file has changed, while other workers run. A file that
+  fails to load, in the application, its engines, or a gem with a Zeitwerk loader of its own, now stops the server from
+  starting, in development too.
 - `RocketJob::Plugins::Retry` keeps the exception of a job that it retries also on its last retry, where it cleared
   it, since it counts the failure before it retries the job. A retry asked for, such as from Mission Control, clears
   the exception, also of a job that still had retries left, which kept it.

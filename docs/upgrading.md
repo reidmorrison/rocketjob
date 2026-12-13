@@ -338,9 +338,11 @@ without a field that the contract requires fails its slices with `IOStreams::Err
 
 `bundle exec rocketjob` loads every class in the application's eager load paths, such as
 `app/jobs`, when it starts, as in production, also where `config.eager_load` is false, such as in
-development. Before, a worker could read a job whose class another worker was still loading, and run
-it without its `perform`, which raised `NotImplementedError`. A file in the application that fails to
-load now stops the server from starting, in development too.
+development, and never reloads them. Before, a worker could read a job whose class another worker was
+still loading, and run it without its `perform`, which raised `NotImplementedError`. Nor does a job that
+Active Job runs on a server reload the code that changed any more, as Rails' reloader did: restart the
+servers to load it. A file that fails to load, in the application, its engines, or a gem with a Zeitwerk
+loader of its own, now stops the server from starting, in development too.
 
 ### Removed
 

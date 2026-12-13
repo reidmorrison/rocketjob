@@ -900,7 +900,10 @@ ReportJob.create!
 The next available worker on any server picks up the job, runs `perform`, and records the result.
 
 **Note:** restart the Rocket Job servers any time a job's source code changes, so that the workers
-load the new code.
+load the new code. In a Rails application, a server loads every class in the application's eager load
+paths, such as `app/jobs`, when it starts, in every environment, development included, and never
+reloads them. Keep job classes in those paths, rather than in a directory that is only in
+`config.autoload_paths`.
 
 ### Running a job in a console
 
@@ -6577,6 +6580,16 @@ Deploy the contract once the queued and running jobs of that class have finished
 before the deploy is read through the contract after it: one uploaded without a format holds the text
 of each line, which a contract cannot read, so its slices fail, also when they are retried, and a file
 without a field that the contract requires fails its slices with `IOStreams::Errors::InvalidHeader`.
+
+### A server loads every class in development too
+
+`bundle exec rocketjob` loads every class in the application's eager load paths, such as
+`app/jobs`, when it starts, as in production, also where `config.eager_load` is false, such as in
+development, and never reloads them. Before, a worker could read a job whose class another worker was
+still loading, and run it without its `perform`, which raised `NotImplementedError`. Nor does a job that
+Active Job runs on a server reload the code that changed any more, as Rails' reloader did: restart the
+servers to load it. A file that fails to load, in the application, its engines, or a gem with a Zeitwerk
+loader of its own, now stops the server from starting, in development too.
 
 ### Removed
 
