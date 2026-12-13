@@ -111,6 +111,39 @@ module RocketJob
           end
         end
 
+        # Returns [Hash] the supplied properties of a job of this class, such as those that a Dirmon entry or an
+        # UploadFileJob holds, with the changes of the supplied schema proposal, one of #property_schema_proposals, set
+        # in the properties of the category that it is for. Each deprecated option is set to its default, rather than
+        # removed, so that it no longer takes the value that the job class defines, as the proposal reads the files,
+        # and a Symbol is stored as a String, since BSON Symbols are not supported. The supplied properties are not
+        # changed.
+        #
+        # Raises ArgumentError when the properties do not name the category of the proposal.
+        def properties_with_schema_proposal(properties, proposal)
+          key        = proposal.category.is_a?(RocketJob::Category::Input) ? "input_categories" : "output_categories"
+          properties = properties.to_h.stringify_keys
+          categories = Array(properties[key]).map { |category| category.to_h.stringify_keys }
+          index      = categories.index { |category| (category["name"] || :main).to_sym == proposal.category.name }
+          raise(ArgumentError, "#{proposal.where}: The properties no longer name this category") unless index
+
+          categories[index] = categories[index].merge(rocketjob_storable(proposal.changes))
+          properties.merge(key => categories)
+        end
+
+        # Returns [Object] the supplied value with each Symbol in it, as a value or a key, as a String.
+        def rocketjob_storable(value)
+          case value
+          when Hash
+            value.to_h { |key, item| [key.is_a?(Symbol) ? key.to_s : key, rocketjob_storable(item)] }
+          when Array
+            value.map { |item| rocketjob_storable(item) }
+          when Symbol
+            value.to_s
+          else
+            value
+          end
+        end
+
         # Returns [String] how a category is named in a proposal, such as "input category main".
         def rocketjob_category_label(category)
           "#{category.class.name.demodulize.downcase} category #{category.name}"
@@ -239,7 +272,7 @@ module RocketJob
           defined = self.class.rocketjob_defined_category(category) || RocketJob::Category::Input.new(name: category.name)
           category.schema_proposal(label, defined: defined, uploaded: record_count.to_i.positive?)
         end
-        return proposals if queued? || proposals.empty?
+        return proposals.each { |proposal| proposal.owner = self } if queued? || proposals.empty?
 
         [
           RocketJob::SchemaProposal.new(
@@ -250,6 +283,25 @@ module RocketJob
         ]
       rescue StandardError => e
         [RocketJob::SchemaProposal.unreadable(where, e)]
+      end
+
+      # Sets the supplied schema proposal, one of #schema_proposals, in the category of this job that it is for, see
+      # RocketJob::SchemaProposal#apply_to, and saves its categories unless `save` is false, while the job is still
+      # queued, since a worker that started it reads its categories. See RocketJob::SchemaProposal#apply.
+      #
+      # Returns [Array<Hash>] the attributes of the category before and after.
+      #
+      # Raises RuntimeError when it is no longer queued, and the category was not saved.
+      def apply_schema_proposal(proposal, save: true)
+        input    = proposal.category.is_a?(RocketJob::Category::Input)
+        category = input ? input_category(proposal.category.name) : output_category(proposal.category.name)
+        before   = category.attributes.except("_id").deep_dup
+        proposal.apply_to(category)
+        if save && !rocket_job_save_in_state(input ? :input_categories : :output_categories)
+          raise("#{proposal.where}: It is no longer #{state}, so it was not changed. Check it again.")
+        end
+
+        [before, category.attributes.except("_id")]
       end
 
       # Sets the supplied properties of each input category on it, such as those that a Dirmon entry or an

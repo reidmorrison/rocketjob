@@ -33,7 +33,7 @@ module RocketJob
     #   end
     config.rocket_job = Config
 
-    # `bin/rails rocket_job:upgrade:check`, see RocketJob::Upgrade.
+    # `bin/rails rocket_job:upgrade:check` and `rocket_job:upgrade:apply`, see RocketJob::Upgrade.
     rake_tasks do
       load "rocket_job/tasks/upgrade.rake"
     end

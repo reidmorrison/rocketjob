@@ -5,7 +5,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [7.3.0] Unreleased
 
-7.3 lists what to change in the database before upgrading to Rocket Job 8. See
+7.3 lists what to change in the database before upgrading to Rocket Job 8, and makes the changes that need no change of
+code. It needs no other change from 7.2. See
 [Upgrading to v7.3](https://rocketjob.reidmorrison.com/upgrading.html#upgrading-to-v73).
 
 ### New features
@@ -16,6 +17,14 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   paused job that would resume to `running` with no worker to run it, and each class of Singleton jobs with a job
   running, queued or paused while another of the class or of its subclasses is too, since Rocket Job 8 counts a paused
   job as active.
+- `bin/rails rocket_job:upgrade:apply`, or `RocketJob::Upgrade.apply` from a console, makes the changes that the check
+  lists which need no change of code: it sets the schema proposal of each Dirmon entry, `UploadFileJob` and queued job
+  in its properties or category, saves each batch job whose categories Rocket Job 5 saved, and unsets the `started_at`
+  of each paused job that would resume to `running`. It shows each change, before and after, and makes them only with
+  `CONFIRM=true` (`confirm: true`), or only those of one document with `ONLY=<id>` (`only:`). A queued job or paused
+  job is changed only while it is still in the state that it was read in.
+- `RocketJob::SchemaProposal#apply` applies one proposal of a saved job, Dirmon entry or `UploadFileJob`, and
+  `#apply(save: false)` shows its change without saving it.
 - The schema proposals of a Dirmon entry or an `UploadFileJob` name each category in its properties that its job class
   does not define, also when it holds no deprecated option, since the job cannot be built from them.
 

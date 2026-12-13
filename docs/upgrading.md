@@ -30,7 +30,9 @@ before you upgrade to the next version:
    [Propose the schema of each category](#propose-the-schema-of-each-category). From v7.3,
    `bin/rails rocket_job:upgrade:check` lists them, with everything else in the database to change
    before upgrading to v8, see
-   [Check the database before upgrading to v8](#check-the-database-before-upgrading-to-v8).
+   [Check the database before upgrading to v8](#check-the-database-before-upgrading-to-v8), and
+   `bin/rails rocket_job:upgrade:apply` makes the changes that need no change of code, see
+   [Change the database before upgrading to v8](#change-the-database-before-upgrading-to-v8).
 4. Deploy, and only then upgrade to the next version.
 
 A minor release, such as v7.1, adds what replaces the options that the next major release removes,
@@ -40,9 +42,10 @@ stops working.
 
 ## Upgrading to v7.3
 
-v7.3 adds a rake task that lists what to change in the database before upgrading to v8. Upgrade to
-v7.2 first, see [Upgrading to v7.2](#upgrading-to-v72), and change the code that its deprecation
-warnings name. v7.3 deprecates nothing more.
+v7.3 adds two rake tasks: one lists what to change in the database before upgrading to v8, and the
+other makes the changes that need no change of code. Upgrade to v7.2 first, see
+[Upgrading to v7.2](#upgrading-to-v72), and change the code that its deprecation warnings name. v7.3
+deprecates nothing more, and needs no other change.
 
 ### Check the database before upgrading to v8
 
@@ -68,7 +71,7 @@ classes with Zeitwerk, changes nothing, and lists:
 * each paused job that was paused while queued, after an earlier run, such as a job that failed and
   was retried, and still holds the `started_at` of that run, so that it resumes to `running`, where no
   worker runs it: unset its `started_at`. A job whose class sets `self.pausable = true` can be paused
-  while it runs, so it is not listed: check those of its paused jobs that failed before by hand, and
+  while it runs, so it is not listed: check those of its paused jobs that failed before yourself, and
 * each class of jobs that includes `RocketJob::Plugins::Singleton` with a job that is running, queued
   or paused while another job of the class, or of one of its subclasses, is too. v8 counts a paused
   job as active, so the job of the class fails validation when it is saved, such as when a server
@@ -82,8 +85,79 @@ a Rails console, load them first with `Rails.application.eager_load!` and
 puts RocketJob::Upgrade.report
 ~~~
 
-Run it again just before stopping the servers to upgrade, since the jobs that run until then can add
-to what it lists, such as a scheduled job whose next run is created from it.
+Run it again once the servers are stopped for the upgrade to v8, with v7.3 still deployed, since the
+jobs that run until then can add to what it lists, such as a scheduled job whose next run is created
+from it.
+
+### Change the database before upgrading to v8
+
+`rocket_job:upgrade:apply` makes the changes from the check that need no change of code:
+
+* the schema proposal of each Dirmon entry, `UploadFileJob` and queued job, which it sets in the
+  entry's or the job's properties, or in the job's category. It sets each removed option to its
+  default, rather than remove it, so that the option does not take the value that the job class
+  defines instead,
+* each batch job whose categories Rocket Job 5 saved, which it saves with v7, and
+* each paused job that would resume to `running`, whose `started_at` it unsets.
+
+What it cannot change stays for the check to list: the code of a job class, a proposal with notes
+that say it cannot be translated, such as for a job that should finish first, and the Singleton jobs
+to abort or destroy.
+
+It loads the application's classes, and first only shows each change, what the document holds
+before and after:
+
+~~~bash
+bin/rails rocket_job:upgrade:apply
+~~~
+
+~~~
+Dirmon entry "Imports" 6759c1a2e4b0f81d2c3a4b5c, input category main, in its properties
+  Before: {"input_categories" => [{"name" => "main", "format" => "csv", "allowed_columns" => ["first_name", "zip_code"]}]}
+  After:  {"input_categories" => [{"name" => "main", "format" => "csv", "allowed_columns" => nil, "schema" => {...}}]}
+
+Would change 1. Review each change, then run again with confirm: true, or CONFIRM=true with the rake task, to make them.
+2 more to change by hand, such as in the code of a job class: see rocket_job:upgrade:check, or RocketJob::Upgrade.report.
+~~~
+
+Before making them, read what the check says to check for each proposal, and read a recent file of
+each Dirmon entry with its proposal, see `#dry_run` in
+[Propose the schema of each category](#propose-the-schema-of-each-category). Then make every change,
+or only those of one Dirmon entry or job, by its id:
+
+~~~bash
+bin/rails rocket_job:upgrade:apply CONFIRM=true
+bin/rails rocket_job:upgrade:apply CONFIRM=true ONLY=6759c1a2e4b0f81d2c3a4b5c
+~~~
+
+Keep what it prints: to undo a change, set the document back to its `Before` value. A change that
+fails is shown, and the others are made. A queued job, `UploadFileJob` or paused job is changed only
+while it is still in the state that it was read in, so one that a server started since is shown as
+not changed: run the check again.
+
+Outside Rails, run the same from a console of the application, once its job classes are loaded:
+
+~~~ruby
+puts RocketJob::Upgrade.apply
+puts RocketJob::Upgrade.apply(confirm: true)
+puts RocketJob::Upgrade.apply(confirm: true, only: "6759c1a2e4b0f81d2c3a4b5c")
+~~~
+
+Or apply one proposal, which returns what the document held before and after:
+
+~~~ruby
+entry    = RocketJob::DirmonEntry.find_by(name: "Imports")
+proposal = entry.schema_proposals.first
+
+# Show the change without saving it
+proposal.apply(save: false)
+
+# Make the change, and save it
+proposal.apply
+~~~
+
+As with the check, run it again once the servers are stopped for the upgrade to v8, with v7.3 still
+deployed.
 
 ## Upgrading to v7.2
 
@@ -516,8 +590,10 @@ proposal.dry_run("/data/in/orders_20261020.csv")
 # => ["Record 1: keys no longer read: [\"prnom\"]"]
 ~~~
 
-Then apply it by hand: in the job class, replace the deprecated options with the schema, and for a
-saved job, Dirmon entry or `UploadFileJob`, set the same in its category, or its properties. Mission
+Then apply it: in the job class, replace the deprecated options with the schema, and for a saved
+job, Dirmon entry or `UploadFileJob`, set the same in its category, or its properties. From v7.3,
+`bin/rails rocket_job:upgrade:apply` sets them in each saved job, Dirmon entry and `UploadFileJob`,
+see [Change the database before upgrading to v8](#change-the-database-before-upgrading-to-v8). Mission
 Control 7.1 shows and sets the schema of a category, in the job and Dirmon entry forms. Its forms
 cannot clear `format_options` or `columns`, nor edit `allowed_columns`, `required_columns` or
 `header_cleanser`, so a proposal that changes one of those cannot be applied there: apply it in the

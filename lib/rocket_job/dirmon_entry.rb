@@ -225,9 +225,21 @@ module RocketJob
       klass = rocket_job_class
       return [] unless klass && properties.is_a?(Hash)
 
-      klass.property_schema_proposals(properties, where)
+      klass.property_schema_proposals(properties, where).each { |proposal| proposal.owner = self }
     rescue StandardError => e
       [RocketJob::SchemaProposal.unreadable(where, e)]
+    end
+
+    # Sets the supplied schema proposal, one of #schema_proposals, in this entry's properties, as its job class holds
+    # them, see RocketJob::Batch::Categories::ClassMethods#properties_with_schema_proposal, and saves it unless `save`
+    # is false. See RocketJob::SchemaProposal#apply.
+    #
+    # Returns [Array<Hash>] the properties before and after.
+    def apply_schema_proposal(proposal, save: true)
+      before          = properties.deep_dup
+      self.properties = rocket_job_class.properties_with_schema_proposal(properties, proposal)
+      save! if save
+      [before, properties]
     end
 
     # Returns [String] the pattern to show, for example in a web interface, which leaves out any credentials,

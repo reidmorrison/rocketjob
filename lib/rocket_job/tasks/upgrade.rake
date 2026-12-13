@@ -13,5 +13,11 @@ namespace :rocket_job do
     task check: :load_classes do
       puts RocketJob::Upgrade.report
     end
+
+    desc "Show the changes that rocket_job:upgrade:check lists which need no change of code, and make them with " \
+         "CONFIRM=true, or only those of one Dirmon entry or job with ONLY=<id>"
+    task apply: :load_classes do
+      puts RocketJob::Upgrade.apply(confirm: ENV["CONFIRM"] == "true", only: ENV["ONLY"].presence)
+    end
   end
 end

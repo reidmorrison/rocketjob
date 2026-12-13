@@ -4,8 +4,10 @@ module RocketJob
   # 8 removes those options. A category proposes its own, see RocketJob::Category::Input#schema_proposal, from what
   # its options did in Rocket Job 7.0, which is not always what they say.
   #
-  # A proposal changes nothing: review it, read a recent file with it, see #dry_run, and apply it by hand, since a
-  # schema reads some files differently from the options that it replaces.
+  # A proposal changes nothing: review it, read a recent file with it, see #dry_run, and apply it, since a schema reads
+  # some files differently from the options that it replaces. Apply one for a saved job, Dirmon entry or
+  # UploadFileJob with #apply, or `bin/rails rocket_job:upgrade:apply`, see RocketJob::Upgrade.apply, and one for a job
+  # class by changing its code.
   #
   # Example, from a console of the application, once its job classes are loaded:
   #   puts RocketJob::SchemaProposal.report
@@ -43,12 +45,56 @@ module RocketJob
     # written by hand, or nil when they could.
     attr_reader :error
 
+    # Returns [RocketJob::DirmonEntry|RocketJob::Job|nil] the saved Dirmon entry, UploadFileJob or job whose category
+    # it is for, which applies it, see #apply, or nil for a job class, whose code is changed by hand. Set by the owner
+    # that proposes it, such as RocketJob::DirmonEntry#schema_proposals.
+    attr_accessor :owner
+
     def initialize(where:, category: nil, changes: {}, notes: [], error: nil)
       @where    = where
       @category = category
       @changes  = changes
       @notes    = notes
       @error    = error
+    end
+
+    # Returns [BSON::ObjectId|nil] the id of the owner, see #owner, such as to apply only the proposals of one Dirmon
+    # entry, see RocketJob::Upgrade.apply.
+    def owner_id
+      owner&.id
+    end
+
+    # Returns [true|false] whether #apply can apply it: it has changes, and no error, and is for a saved owner, see
+    # #owner, rather than a job class.
+    def applicable?
+      error.nil? && changes.any? && owner.respond_to?(:apply_schema_proposal)
+    end
+
+    # Sets the changes, see #changes, in the category of the owner that it is for, see #owner, which saves it unless
+    # `save` is false, so that the changes can be shown without making them.
+    #
+    # Returns [Array<Hash>] what the owner held for the category before and after, such as the properties of a Dirmon
+    # entry, see RocketJob::DirmonEntry#apply_schema_proposal.
+    #
+    # Raises ArgumentError when it cannot be applied, see #applicable?, or when the category that it proposes is not
+    # valid, see #proposed_category. The owner raises when it cannot save the changes, such as a job that a worker
+    # started meanwhile.
+    def apply(save: true)
+      raise(ArgumentError, "#{where}: #{error || 'Nothing to apply'}") if error || changes.empty?
+      raise(ArgumentError, "#{where}: Change the code of the job class") unless applicable?
+
+      proposed = proposed_category
+      raise(ArgumentError, "#{where}: #{proposed.errors.full_messages.join(', ')}") unless proposed.valid?
+
+      owner.apply_schema_proposal(self, save: save)
+    end
+
+    # Sets the changes, see #changes, in the supplied category, such as a saved job's own, see
+    # RocketJob::Batch::Categories#apply_schema_proposal, and returns it.
+    def apply_to(category)
+      changes.except("schema").each_pair { |name, value| category.public_send(:"#{name}=", value) }
+      category.schema = schema if schema
+      category
     end
 
     # Returns [Array<RocketJob::SchemaProposal>] the proposals for every batch job class that is loaded, see
@@ -159,10 +205,7 @@ module RocketJob
     # Returns [RocketJob::Category::Input|RocketJob::Category::Output] a copy of the category with the proposed
     # changes, see #changes.
     def proposed_category
-      copy = category.deep_dup
-      changes.except("schema").each_pair { |name, value| copy.public_send(:"#{name}=", value) }
-      copy.schema = schema if schema
-      copy
+      apply_to(category.deep_dup)
     end
 
     private
