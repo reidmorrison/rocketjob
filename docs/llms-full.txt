@@ -905,12 +905,13 @@ In a Rails application that reloads its code when it changes, as it does in deve
 (`config.enable_reloading`, with the default `config.reload_classes_only_on_change`), a Rocket Job
 server reloads it too, as `rails server` does, so it does not need a restart after each change: each
 worker runs the new code from the next job that it reads. The server looks for changed files at most
-once a second, for all of its workers, rather than before every job, so a job that a worker reads
-less than a second after a change can still run the code from before it. A reload waits for the work
-that the workers are doing to finish, and they start no other work meanwhile. A simple job runs to
-its end, and a worker works on the slices of a batch job until it next checks for other jobs, every
-`re_check_seconds` (60 seconds by default). To see changes to a batch job sooner, lower it in
-`config/environments/development.rb`:
+once a second, for all of its workers, rather than before every job, so a job that a worker reads up
+to a second after the server last finished looking, and reloading what changed, can still run the
+code from before a change. Rails still looks before each job that Active Job runs. A reload waits
+for the work that the workers are doing to finish, and they start no other work meanwhile. A simple
+job runs to its end, and a worker works on the slices of a batch job until it next checks for other
+jobs, every `re_check_seconds` (60 seconds by default). To see changes to a batch job sooner, lower
+it in `config/environments/development.rb`:
 
 ~~~ruby
 config.rocket_job.re_check_seconds = 5
