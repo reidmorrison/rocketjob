@@ -6649,6 +6649,26 @@ if active.size > 1
 end
 ~~~
 
+### A job paused while queued resumes to queued
+
+A job that ran before, such as one that failed and was retried, and that is then paused while queued,
+now resumes to `queued`, since pausing a queued job clears its `started_at`. v7 kept it, so such a job
+resumed to `running`, where no worker runs it, and stayed there. A job that v7 paused this way still
+holds its `started_at`, and would resume to `running` on v8 too. Before resuming paused jobs on v8,
+clear it on each paused simple job whose class cannot be paused while it runs:
+
+~~~ruby
+RocketJob::Job.where(state: "paused", :started_at.ne => nil).each do |job|
+  next if job.is_a?(RocketJob::Batch) || job.class.pausable
+
+  job.unset(:started_at)
+end
+~~~
+
+A batch job holds a `started_at` only when it was paused while it ran, so it needs nothing. A simple job
+whose class sets `self.pausable = true` can be paused while it runs too, and then keeps its
+`started_at` to resume to `running`: check by hand those of its paused jobs that v7 paused while queued.
+
 ### Declare what perform receives with an input contract
 
 A batch job can now declare the fields that `perform` needs, and their types, with `input_contract`,
