@@ -1472,8 +1472,9 @@ hand-rolling a singleton validation.
 
 ## Logging
 
-Every job has a `logger`, provided by [Semantic Logger](https://logger.reidmorrison.com), with the job's
-class name and id already tagged onto each entry:
+Every job has a `logger`, provided by [Semantic Logger](https://logger.reidmorrison.com), which names
+each entry after the job's class. Each entry written while the job runs, by any logger, is tagged with
+the job's id as `job_id`, so that every entry of one run of a job can be found by its id:
 
 ~~~ruby
 class ReportJob < RocketJob::Job

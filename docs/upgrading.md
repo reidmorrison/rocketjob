@@ -350,6 +350,14 @@ and run it without its `perform`, which raised `NotImplementedError`. A file tha
 the application, its engines, or a gem with a Zeitwerk loader of its own, now stops the server from
 starting, in development too.
 
+### The job's id is tagged as job_id
+
+Each log entry written while a job runs is tagged with the job's id as `job_id`, where v7 tagged it as
+`job`. Change any search, alert or dashboard that finds the entries of a job by the `job` tag to use
+`job_id`. It is the name that Rails Semantic Logger's Logs dashboard filters by, beside the `jid` of
+Sidekiq and the `provider_job_id` of Active Job, so its "Job id" filter now finds the entries of a
+Rocket Job job too.
+
 ### Removed
 
 These were deprecated or unused, and are removed in v8:
