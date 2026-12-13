@@ -132,7 +132,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   uploaded, as if the range were `200..421`. A range without an end or a beginning, such as `200..`, raises
   `ArgumentError`, where it raised `RangeError`, and a descending range of negative integers, such as `-1..-25`,
   uploads each integer once. Previously each of its slices started at its lowest integer, so they overlapped.
-- Require IOStreams 3.0, and so Ruby 3.3 or later, which IOStreams 3.0 requires (was Ruby 3.2).
+- Require IOStreams 3.0, and so Ruby 3.3 or later, which IOStreams 3.0 requires (was Ruby 3.2). Rocket Job requires
+  Ruby 3.3.1 or later, since Ruby 3.3.0 raises a `SyntaxError` for an anonymous block or keyword arguments passed on
+  from inside a block, as Rocket Job does, which Ruby 3.2 and 3.3.1 allow.
 - Require Semantic Logger 6.0 (was 5.0), a pre-release until 6.0.0 is released, and so, in a Rails application,
   Rails Semantic Logger 6.0. Once a metric appender is added, each metric that Rocket Job records, such as the
   duration of each job, is recorded whatever the log level, such as on a server started with `--log_level warn`,
