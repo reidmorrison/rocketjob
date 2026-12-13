@@ -104,13 +104,15 @@ module RocketJob
           raise(ArgumentError, "Job must be started before calling #rocket_job_work") unless running?
 
           fail_on_exception!(re_raise_exceptions) do
-            if _perform_callbacks.empty?
-              @rocket_job_output = perform
-            else
-              # Allows @rocket_job_output to be modified by after/around callbacks
-              run_callbacks(:perform) do
-                # Allow callbacks to fail, complete or abort the job
-                @rocket_job_output = perform if running?
+            RocketJob::Metrics.process(self.class) do
+              if _perform_callbacks.empty?
+                @rocket_job_output = perform
+              else
+                # Allows @rocket_job_output to be modified by after/around callbacks
+                run_callbacks(:perform) do
+                  # Allow callbacks to fail, complete or abort the job
+                  @rocket_job_output = perform if running?
+                end
               end
             end
 

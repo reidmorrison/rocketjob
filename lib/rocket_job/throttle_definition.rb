@@ -23,6 +23,13 @@ module RocketJob
       true
     end
 
+    # Returns [String] the name of this throttle, its method name without a trailing `_exceeded?` or `?`, such as
+    # `throttle_running_jobs` for `throttle_running_jobs_exceeded?`, which names it in the `rocket_job.throttles`
+    # metric, see RocketJob::Metrics.throttled.
+    def name
+      method_name.to_s.sub(/_exceeded\?\z/, "").sub(/\?\z/, "")
+    end
+
     # Returns the filter to apply to the job when the above throttle returns true.
     def extract_filter(job, *args)
       return filter.call(job, *args) if filter.is_a?(Proc)
@@ -35,8 +42,8 @@ module RocketJob
       return description.call(job, *) if description.is_a?(Proc)
       return description if description
 
-      # Default: humanize the method name, dropping a trailing `?` or `_exceeded`.
-      method_name.to_s.sub(/_exceeded\?\z/, "").sub(/\?\z/, "").tr("_", " ").capitalize
+      # Default: humanize the name, which drops a trailing `?` or `_exceeded`.
+      name.tr("_", " ").capitalize
     end
 
     private

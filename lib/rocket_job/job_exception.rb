@@ -44,6 +44,12 @@ module RocketJob
       new(args.merge(class_name: class_name, message: exception_or_message, backtrace: []))
     end
 
+    # Returns [String|nil] the class name that .from_failure records the supplied failure under: the class of an
+    # Exception, nil for an anonymous one, or the supplied class name for a message.
+    def self.failure_class_name(exception_or_message, class_name: name)
+      exception_or_message.is_a?(Exception) ? exception_or_message.class.name : class_name
+    end
+
     # Sets the message as valid UTF-8, see RocketJob.valid_utf8, so that the exception can always be saved, whatever
     # text the failure held, such as a response body that is not UTF-8, or a file name in Latin-1.
     def message=(message)

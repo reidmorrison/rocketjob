@@ -36,10 +36,8 @@ module RocketJob
         jobs_count = RocketJob::Job.running.where(:_type.in => dependent_jobs).count
         return false if jobs_count.zero?
 
-        logger.info(
-          message: "#{jobs_count} Dependent Jobs are running from #{dependent_jobs.join(', ')}",
-          metric:  "#{self.class.name}/dependent_jobs_throttle"
-        )
+        # The worker counts each time that the throttle holds back the job, see RocketJob::Metrics.throttled.
+        logger.info("#{jobs_count} Dependent Jobs are running from #{dependent_jobs.join(', ')}")
         true
       end
     end

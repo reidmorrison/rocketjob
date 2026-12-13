@@ -86,6 +86,7 @@ module RocketJob
           return false
         end
 
+        RocketJob::Metrics.throttled(self.class, throttle.name)
         # Restore retrieved slice so that other workers can process it later.
         slice.set(worker_name: nil, state: :queued, started_at: nil)
         worker.add_to_current_filter(throttle.extract_filter(self, slice))
@@ -129,17 +130,22 @@ module RocketJob
       # Process a single slice from Mongo
       # Once the slice has been successfully processed it will be removed from the input collection
       # Returns [Integer] the number of records successfully processed
+      #
+      # Records how long the slice took, and the records it processed, see RocketJob::Metrics.slice.
       def rocket_job_process_slice(slice, &block)
         @rocket_job_slice = slice
         count             = 0
 
-        run_callbacks(:slice) do
-          # Allow before_slice callbacks to fail, complete or abort this slice.
-          return 0 unless running?
+        RocketJob::Metrics.slice(self.class) do
+          run_callbacks(:slice) do
+            # Allow before_slice callbacks to fail, complete or abort this slice.
+            return 0 unless running?
 
-          count = rocket_job_perform_slice(slice, &block)
+            count = rocket_job_perform_slice(slice, &block)
+          end
         end
         @rocket_job_slice = nil
+        RocketJob::Metrics.slice_records(self.class, count)
 
         # On successful completion remove the slice from the input queue
         # TODO: Add option to complete slice instead of destroying it to retain input data.
@@ -302,17 +308,18 @@ module RocketJob
         end
       end
 
-      # Logs how long the supplied block of the named callbacks takes, and the exception that it raises, and
-      # forwards the duration as the metric of the callbacks.
+      # Logs how long the supplied block of the named callbacks takes, and the exception that it raises, and records
+      # the duration as a metric, see RocketJob::Metrics.batch_callback.
       def rocket_job_batch_measure(name, &)
-        logger.measure_info(
-          name.to_s,
-          metric:             "#{self.class.name}/#{name}",
-          log_exception:      :full,
-          on_exception_level: :error,
-          silence:            log_level,
-          &
-        )
+        RocketJob::Metrics.batch_callback(self.class, name) do
+          logger.measure_info(
+            name.to_s,
+            log_exception:      :full,
+            on_exception_level: :error,
+            silence:            log_level,
+            &
+          )
+        end
       end
 
       # Run Batch before and after callbacks

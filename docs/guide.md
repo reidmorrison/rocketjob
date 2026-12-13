@@ -1487,8 +1487,8 @@ class ReportJob < RocketJob::Job
 end
 ~~~
 
-Rocket Job automatically logs the start and completion of every `perform`, including its duration,
-which is also emitted as a metric for systems such as statsd.
+Rocket Job automatically logs the start and completion of every `perform`, including its duration.
+How long each job takes is recorded as a metric too, whatever is logged, see [Metrics](#metrics).
 
 The `log_level` field overrides the log level for a single job, which is useful for quietening a
 noisy job or, conversely, turning up logging to `:trace` to debug one job:
@@ -1499,6 +1499,36 @@ ReportJob.create!(log_level: :warn)
 ~~~
 
 For full logging configuration, see the [Semantic Logger documentation](https://logger.reidmorrison.com).
+
+## Metrics
+
+Rocket Job records metrics about the jobs it runs through
+[Semantic Logger](https://logger.reidmorrison.com/metrics.html), named as the
+[OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/messaging/) name
+them, and otherwise under `rocket_job`, as Rails Semantic Logger names those of Sidekiq and Solid
+Queue. They cost almost nothing until the application adds a metric appender, such as one that sends
+them to an OpenTelemetry collector:
+
+~~~ruby
+SemanticLogger.add_appender(metric: :otlp)
+~~~
+
+In a Rails application, declare it with the other appenders of
+[Rails Semantic Logger](https://logger.reidmorrison.com/rails.html).
+
+Every metric is recorded through the logger named `RocketJob`, its instrumentation scope, with the
+dimensions `messaging.system.name` (`rocket_job`) and `rocket_job.job.class`, the class of the job:
+
+| Metric | Kind | What it records |
+| --- | --- | --- |
+| `messaging.process.duration` | histogram, `s` | How long the run of a simple job took, its `perform` and the callbacks around it, with `error.type` when it raised |
+| `messaging.client.sent.messages` | counter, `{message}` | The jobs created |
+| `rocket_job.queue.duration` | histogram, `s` | How long a job waited for a worker, from when it became ready to run until a worker started it |
+| `rocket_job.job.duration` | histogram, `s` | How long a job ran, from when it started until it completed, failed or was aborted: for a batch job, across every worker that worked on it. A failed job adds the class name that its exception records as `error.type` (`RocketJob::JobException` for a batch job whose slices failed), and an aborted job adds `aborted` |
+| `rocket_job.slice.duration` | histogram, `s` | How long a worker took to process one slice of a batch job, with `error.type` when it failed |
+| `rocket_job.slice.records` | counter, `{record}` | The records of the slices that were processed |
+| `rocket_job.batch.callback.duration` | histogram, `s` | How long the `before_batch` or `after_batch` callbacks took, by `rocket_job.batch.callback.name` |
+| `rocket_job.throttles` | counter, `{throttle}` | Each time that a throttle held back a job or a slice, by `rocket_job.throttle.name`, such as `throttle_running_jobs` |
 
 ## Writing Tests
 
