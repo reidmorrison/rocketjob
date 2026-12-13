@@ -96,11 +96,18 @@ end
 # Before the application adds its metric appenders, which keep the redaction of what they already hold.
 RocketJob::Metrics.declare_dimension_keys
 
-# Adds the Active Job adapter, also once Active Job loads after Rocket Job, as it does in a server, whose CLI requires
-# Rocket Job before it boots Rails. The hook runs before the one with which Rails sets the queue adapter, since
-# Rails registers that one as it initializes the application.
+# Adds the Active Job adapter, also where Active Job loads after Rocket Job, as it does in a server, whose CLI requires
+# Rocket Job before it boots Rails. Where Rails loaded Active Job by the time the application's class inherits from
+# Rails::Application, the adapter is added then, before the body of that class, so that its configuration can name
+# the adapter's class, as in `config.active_job.queue_adapter = ActiveJob::QueueAdapters::RocketJobAdapter.new`,
+# without loading `ActiveJob::Base`; not where the application does not load Active Job, since the adapter's file
+# would define `ActiveJob` itself. Otherwise it is added once `ActiveJob::Base` loads, before the hook with which
+# Rails sets the queue adapter, since Rails registers that one as it initializes the application.
 if defined?(ActiveJob)
   require "rocket_job/extensions/rocket_job_adapter"
 else
+  ActiveSupport.on_load(:before_configuration) do
+    require "rocket_job/extensions/rocket_job_adapter" if defined?(ActiveJob)
+  end
   ActiveSupport.on_load(:active_job) { require "rocket_job/extensions/rocket_job_adapter" }
 end
