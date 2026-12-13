@@ -5681,8 +5681,8 @@ What it cannot change stays for the check to list: the code of a job class, a pr
 that say it cannot be translated, such as for a job that should finish first, and the Singleton jobs
 to abort or destroy.
 
-It loads the application's classes, and first only shows each change, what the document holds
-before and after:
+It loads the job classes, as the check does, and first only shows each change, what the document
+holds before and after, and what to check:
 
 ~~~bash
 bin/rails rocket_job:upgrade:apply
@@ -5692,23 +5692,27 @@ bin/rails rocket_job:upgrade:apply
 Dirmon entry "Imports" 6759c1a2e4b0f81d2c3a4b5c, input category main, in its properties
   Before: {"input_categories" => [{"name" => "main", "format" => "csv", "allowed_columns" => ["first_name", "zip_code"]}]}
   After:  {"input_categories" => [{"name" => "main", "format" => "csv", "allowed_columns" => nil, "schema" => {...}}]}
+  Check: A name that 7.0 cleansed from a column with letters that are not ASCII lost them, ...
 
-Would change 1. Review each change, then run again with confirm: true, or CONFIRM=true with the rake task, to make them.
+Would change 1 of 1. Review each change, then run again with confirm: true, or CONFIRM=true with the rake task, to make them.
 2 more to change by hand, such as in the code of a job class: see rocket_job:upgrade:check, or RocketJob::Upgrade.report.
 ~~~
 
-Before making them, read what the check says to check for each proposal, and read a recent file of
-each Dirmon entry with its proposal, see `#dry_run` in
+Before making them, read what each says to check, and read a recent file of each Dirmon entry with
+its proposal, see `#dry_run` in
 [Propose the schema of each category](#propose-the-schema-of-each-category). Then make every change,
-or only those of one Dirmon entry or job, by its id:
+or only those of the Dirmon entries and jobs whose ids `ONLY` names, separated by commas, such as to
+leave out a proposal to change by hand:
 
 ~~~bash
 bin/rails rocket_job:upgrade:apply CONFIRM=true
-bin/rails rocket_job:upgrade:apply CONFIRM=true ONLY=6759c1a2e4b0f81d2c3a4b5c
+bin/rails rocket_job:upgrade:apply CONFIRM=true ONLY=6759c1a2e4b0f81d2c3a4b5c,6759c1a2e4b0f81d2c3a4b5d
 ~~~
 
-Keep what it prints: to undo a change, set the document back to its `Before` value. A change that
-fails is shown, and the others are made. A queued job, `UploadFileJob` or paused job is changed only
+Keep what it prints: to undo a change, set each value that it changed back to the one shown in
+`Before`. It shows a path or url without its user name and password, as Mission Control does, so
+leave a path or url as it is stored, rather than copy it from `Before`. A change that fails is shown,
+and the others are made. A queued job, `UploadFileJob` or paused job is changed only
 while it is still in the state that it was read in, so one that a server started since is shown as
 not changed: run the check again.
 
@@ -5717,7 +5721,7 @@ Outside Rails, run the same from a console of the application, once its job clas
 ~~~ruby
 puts RocketJob::Upgrade.apply
 puts RocketJob::Upgrade.apply(confirm: true)
-puts RocketJob::Upgrade.apply(confirm: true, only: "6759c1a2e4b0f81d2c3a4b5c")
+puts RocketJob::Upgrade.apply(confirm: true, only: ["6759c1a2e4b0f81d2c3a4b5c"])
 ~~~
 
 Or apply one proposal, which returns what the document held before and after:
@@ -5726,7 +5730,7 @@ Or apply one proposal, which returns what the document held before and after:
 entry    = RocketJob::DirmonEntry.find_by(name: "Imports")
 proposal = entry.schema_proposals.first
 
-# Show the change without saving it
+# Show the change without making it
 proposal.apply(save: false)
 
 # Make the change, and save it

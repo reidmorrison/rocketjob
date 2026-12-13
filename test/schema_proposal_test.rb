@@ -704,14 +704,38 @@ class SchemaProposalTest < Minitest::Test
         assert_equal saved["schema"], ProposalJob.from_properties(entry.properties).input_category.schema
       end
 
-      it "shows the changes to a Dirmon entry without saving them" do
+      it "shows the changes to a Dirmon entry without making them" do
         proposal = entry.schema_proposals.first
 
         before, after = proposal.apply(save: false)
 
         assert_equal properties, before
         assert_nil after["input_categories"].first["allowed_columns"]
+        assert_equal properties, entry.properties
+        assert_equal [before, after], proposal.apply(save: false)
+        entry.update!(name: "Renamed")
+
         assert_equal properties, RocketJob::DirmonEntry.find(entry.id).properties
+      end
+
+      it "shows the paths in the properties of a Dirmon entry without their credentials" do
+        entry.properties["input_categories"].first["file_name"] = "sftp://user:secret@example.org/in/people.csv"
+        entry.save!
+
+        before, after = RocketJob::DirmonEntry.find(entry.id).schema_proposals.first.apply(save: false)
+
+        assert_equal "sftp://example.org/in/people.csv", before["input_categories"].first["file_name"]
+        refute_includes after.inspect, "secret"
+      end
+
+      it "leaves the properties of a Dirmon entry as they were when it cannot be saved" do
+        proposal = entry.schema_proposals.first
+
+        RocketJob::DirmonEntry.stub_any_instance(:save!, ->(*) { raise(ArgumentError, "Not saved") }) do
+          assert_raises(ArgumentError) { proposal.apply }
+        end
+
+        assert_equal properties, entry.properties
       end
 
       it "sets a deprecated option that the job class defines to its default, rather than removing it" do
@@ -742,6 +766,21 @@ class SchemaProposalTest < Minitest::Test
         proposal.apply
 
         assert_nil RocketJob::Job.find(upload.id).properties["input_categories"].first["allowed_columns"]
+        assert_nil proposal.owner.properties["input_categories"].first["allowed_columns"]
+        refute_predicate proposal.owner, :changed?
+      end
+
+      it "is not applied to an UploadFileJob that is running, which has created its job already" do
+        upload = RocketJob::Jobs::UploadFileJob.new(job_class_name: ProposalJob.name, properties: properties,
+                                                    upload_file_name: __FILE__, state: :running)
+
+        proposals = upload.schema_proposals
+
+        assert_equal 1, proposals.size
+        refute_predicate proposals.first, :applicable?
+        assert_empty proposals.first.changes
+        assert_equal ["It is creating its job from these properties as they are, so they are not changed. Let it " \
+                      "finish, then check the job that it created."], proposals.first.notes
       end
 
       it "does not save the properties of an UploadFileJob that started meanwhile" do
@@ -754,6 +793,7 @@ class SchemaProposalTest < Minitest::Test
 
         assert_equal "#{proposal.where}: It is no longer queued, so it was not changed. Check it again.", error.message
         assert_equal properties, RocketJob::Job.find(upload.id).properties
+        assert_equal properties, proposal.owner.properties
       end
 
       it "sets the changes in a category of a queued job, and saves it" do
@@ -768,6 +808,8 @@ class SchemaProposalTest < Minitest::Test
         assert_nil category.allowed_columns
         assert_equal(%w[a b], category.schema["fields"].map { |field| field["name"] })
         assert_equal :csv, category.format
+        assert_nil queued_job.input_category.allowed_columns
+        refute_predicate queued_job, :changed?
       end
 
       it "shows the changes to a queued job without saving them" do
@@ -776,6 +818,7 @@ class SchemaProposalTest < Minitest::Test
         proposal.apply(save: false)
 
         assert_equal %w[a b], RocketJob::Job.find(queued_job.id).input_category.allowed_columns
+        assert_equal %w[a b], queued_job.input_category.allowed_columns
       end
 
       it "does not save a queued job that a worker started meanwhile" do
@@ -786,6 +829,7 @@ class SchemaProposalTest < Minitest::Test
 
         assert_equal "#{proposal.where}: It is no longer queued, so it was not changed. Check it again.", error.message
         assert_equal %w[a b], RocketJob::Job.find(queued_job.id).input_category.allowed_columns
+        assert_equal %w[a b], queued_job.input_category.allowed_columns
       end
 
       it "is identified by its owner" do

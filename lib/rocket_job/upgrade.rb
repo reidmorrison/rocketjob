@@ -47,15 +47,19 @@ module RocketJob
     # Makes each change among the supplied findings, see .findings, that needs no change of code, see #applicable? of
     # RocketJob::SchemaProposal and RocketJob::Upgrade::Finding: the schema proposals of saved Dirmon entries,
     # UploadFileJobs and queued jobs, and the jobs that Rocket Job 5 saved, which are saved again, and the paused jobs
-    # whose `started_at` is unset. Shows each change, what the document held before and after, without making it,
-    # unless `confirm` is true. With `only`, the id of a Dirmon entry or a job, only that document is changed.
+    # whose `started_at` is unset. Shows each change, what the document held before and after, and what to check, see
+    # #checks, without making it, unless `confirm` is true. With `only`, the id of a Dirmon entry or a job, or several
+    # in an Array or separated by commas, only those documents are changed.
     #
     # A change that fails, such as a document that no longer passes validation, is shown, and the others are made.
     #
     # Returns [String] each change, and how many were made, or would be made, to print.
     def self.apply(findings = self.findings, confirm: false, only: nil)
       applicable, by_hand = findings.partition(&:applicable?)
-      applicable          = applicable.select { |finding| finding.owner_id.to_s == only.to_s } if only
+      if only
+        ids        = Array(only).flat_map { |id| id.to_s.split(",") }.map(&:strip)
+        applicable = applicable.select { |finding| ids.include?(finding.owner_id.to_s) }
+      end
       return NOTHING_TO_APPLY if applicable.empty?
 
       results  = applicable.map { |finding| apply_one(finding, confirm) }
@@ -69,6 +73,7 @@ module RocketJob
     def self.apply_one(finding, confirm)
       before, after = finding.apply(save: confirm)
       lines = [finding.where, "  Before: #{before.inspect}", "  After:  #{after.inspect}"]
+      finding.checks.each { |check| lines << "  Check: #{check}" }
       lines << "  Changed." if confirm
       [lines.join("\n"), false]
     rescue StandardError => e
@@ -82,8 +87,8 @@ module RocketJob
         if confirm
           ["Changed #{count - failed} of #{count}."]
         else
-          ["Would change #{count}. Review each change, then run again with confirm: true, or CONFIRM=true with the " \
-           "rake task, to make them."]
+          ["Would change #{count - failed} of #{count}. Review each change, then run again with confirm: true, or " \
+           "CONFIRM=true with the rake task, to make them."]
         end
       if by_hand.positive?
         lines << "#{by_hand} more to change by hand, such as in the code of a job class: see rocket_job:upgrade:check, " \
@@ -110,17 +115,21 @@ module RocketJob
       end
     end
 
-    # Saves the supplied batch job that Rocket Job 5 saved, see .v5_jobs, unless `save` is false, which saves its
-    # categories as Rocket Job 7 reads them, see RocketJob::Batch::Categories#rocketjob_categories_migrate, without
-    # validating it, since a job that ran long ago may no longer pass validation.
+    # Saves the categories that reading the supplied batch job converted from those that Rocket Job 5 saved, see
+    # .v5_jobs and RocketJob::Batch::Categories#save_converted_categories!, unless `save` is false.
     #
-    # Returns [Array<Hash>] its categories before and after.
+    # Returns [Array<Hash>] its categories before and after, see RocketJob::Batch::Categories#converted_categories.
+    # Raises RuntimeError when its class is no longer a batch job, and so it was not changed.
     def self.save_v5_job(document, save)
       job = RocketJob::Job.find(document["_id"])
-      job.save!(validate: false) if save
-      names = %w[input_categories output_categories]
-      after = names.to_h { |name| [name, job.public_send(name).map { |category| category.attributes.except("_id") }] }
-      [document.to_h.slice(*names), after]
+      unless job.respond_to?(:converted_categories)
+        raise("#{job.class.name} #{job.id}: Its class is no longer a batch job, so Rocket Job 7 does not convert the " \
+              "categories that Rocket Job 5 saved, and it was not changed. Destroy it.")
+      end
+
+      changes = job.converted_categories
+      job.save_converted_categories! if save
+      changes
     end
     private_class_method :save_v5_job
 
@@ -139,7 +148,7 @@ module RocketJob
                      "still holds the start of that run, so it resumes to running, where no worker runs it. Unset its " \
                      "started_at, such as with rocket_job:upgrade:apply, so that it resumes to queued."],
           owner_id: job.id
-        ) { |save| clear_started_at(job, save) }
+        ) { |save| job.clear_started_at_while_paused(save: save) }
       rescue Mongoid::Errors::UnknownModel
         nil
       rescue StandardError => e
@@ -149,22 +158,6 @@ module RocketJob
         )
       end
     end
-
-    # Clears the start of the last run of the supplied paused job, see .paused_jobs, unless `save` is false, see
-    # RocketJob::Plugins::Job::StateMachine#clear_started_at_while_paused!.
-    #
-    # Returns [Array<Hash>] what it held before and after.
-    #
-    # Raises RuntimeError when it is no longer paused.
-    def self.clear_started_at(job, save)
-      before = {"started_at" => job.started_at, "worker_name" => job.worker_name}
-      if save && !job.clear_started_at_while_paused!
-        raise("#{job.class.name} #{job.id}: It is no longer paused, so it was not changed. Check it again.")
-      end
-
-      [before, {"started_at" => nil, "worker_name" => nil}]
-    end
-    private_class_method :clear_started_at
 
     # Returns [Array<RocketJob::Upgrade::Finding>] each class of Singleton jobs, see RocketJob::Plugins::Singleton,
     # that has a job that is running, queued or paused, while another of the jobs that its validation counts, those of

@@ -58,6 +58,11 @@ module RocketJob
       @error    = error
     end
 
+    # Returns [Array<String>] what to check before applying it, see #notes, as RocketJob::Upgrade.apply shows it.
+    def checks
+      notes
+    end
+
     # Returns [BSON::ObjectId|nil] the id of the owner, see #owner, such as to apply only the proposals of one Dirmon
     # entry, see RocketJob::Upgrade.apply.
     def owner_id

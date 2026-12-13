@@ -123,17 +123,23 @@ module RocketJob
           pausable
         end
 
-        # Clears the start of the last run of this paused job, as a job that is queued again forgets it, and saves it
-        # while it is still paused, so that it resumes to queued. For a job that was paused while queued after it ran
-        # before, such as one that failed and was retried, which resumes to running otherwise, where no worker runs it,
-        # see #pausable_while_running?.
+        # Clears the start of the last run of this paused job, as a job that is queued again forgets it, see
+        # #rocket_job_clear_started_at, and saves it while it is still paused, so that it resumes to queued. For a job
+        # that was paused while queued after it ran before, such as one that failed and was retried, which resumes to
+        # running otherwise, where no worker runs it, see #pausable_while_running?. With `save` false, only answers what
+        # it would save, and changes nothing.
         #
-        # Returns [true|false] whether it was saved: false once it is no longer paused.
-        def clear_started_at_while_paused!
-          return false unless paused?
+        # Returns [Array<Hash>] the fields that it clears, before and after.
+        #
+        # Raises RuntimeError once it is no longer paused, when it is not changed.
+        def clear_started_at_while_paused(save: true)
+          after  = rocket_job_cleared_start
+          before = after.keys.to_h { |name| [name, public_send(name)] }
+          if save && !(paused? && rocket_job_save_in_state(after))
+            raise("#{self.class.name} #{id}: It is no longer paused, so it was not changed. Check it again.")
+          end
 
-          rocket_job_clear_started_at
-          rocket_job_save_in_state(:started_at, :worker_name)
+          [before, after]
         end
 
         private
@@ -183,8 +189,12 @@ module RocketJob
         end
 
         def rocket_job_clear_started_at
-          self.started_at  = nil
-          self.worker_name = nil
+          assign_attributes(rocket_job_cleared_start)
+        end
+
+        # Returns [Hash] the fields that a job that is queued again forgets, by name, with the values they are set to.
+        def rocket_job_cleared_start
+          {"started_at" => nil, "worker_name" => nil}
         end
 
         def rocket_job_destroy_on_complete

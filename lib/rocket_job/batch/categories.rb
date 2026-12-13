@@ -274,34 +274,55 @@ module RocketJob
         end
         return proposals.each { |proposal| proposal.owner = self } if queued? || proposals.empty?
 
-        [
-          RocketJob::SchemaProposal.new(
-            where: where,
-            notes: ["It holds deprecated category options, with which it has already uploaded its input. Let it " \
-                    "finish, or abort it, before upgrading to Rocket Job 8, rather than change it."]
-          )
-        ]
+        note = "It holds deprecated category options, with which it has already uploaded its input. Let it finish, " \
+               "or abort it, before upgrading to Rocket Job 8, rather than change it."
+        [RocketJob::SchemaProposal.new(where: where, notes: [note])]
       rescue StandardError => e
         [RocketJob::SchemaProposal.unreadable(where, e)]
       end
 
       # Sets the supplied schema proposal, one of #schema_proposals, in the category of this job that it is for, see
-      # RocketJob::SchemaProposal#apply_to, and saves its categories unless `save` is false, while the job is still
-      # queued, since a worker that started it reads its categories. See RocketJob::SchemaProposal#apply.
+      # RocketJob::SchemaProposal#apply_to, and saves its categories, while the job is still queued, since a worker that
+      # started it reads its categories. With `save` false, only answers the category that it would save, and changes
+      # nothing. See RocketJob::SchemaProposal#apply.
       #
-      # Returns [Array<Hash>] the attributes of the category before and after.
+      # A job whose categories Rocket Job 5 saved, while it is still queued, first saves the categories that reading it
+      # converted, see #save_converted_categories!, since saving only those of one kind would leave the others as
+      # Rocket Job 5 saved them.
+      #
+      # Returns [Array<Hash>] the attributes of the category before and after, to show, with its paths shown without
+      # any credentials, see Category::Base.display_properties.
       #
       # Raises RuntimeError when it is no longer queued, and the category was not saved.
       def apply_schema_proposal(proposal, save: true)
         input    = proposal.category.is_a?(RocketJob::Category::Input)
         category = input ? input_category(proposal.category.name) : output_category(proposal.category.name)
         before   = category.attributes.except("_id").deep_dup
-        proposal.apply_to(category)
-        if save && !rocket_job_save_in_state(input ? :input_categories : :output_categories)
-          raise("#{proposal.where}: It is no longer #{state}, so it was not changed. Check it again.")
-        end
+        after    = proposal.apply_to(category.deep_dup).attributes.except("_id")
+        rocketjob_save_category(proposal.where, input ? "input_categories" : "output_categories", category, after) if save
+        [category.class.display_properties(before), category.class.display_properties(after)]
+      end
 
-        [before, category.attributes.except("_id")]
+      # Returns [Array<Hash>] the categories of this job as Rocket Job 5 saved them, and as reading it converted them,
+      # see #rocketjob_categories_migrate, which #save_converted_categories! saves, with their paths shown without any
+      # credentials, see RocketJob::Category::Base#display_attributes. When reading it converted none, such as once
+      # they are saved, both are its categories as they are.
+      def converted_categories
+        after = %w[input_categories output_categories].to_h { |key| [key, public_send(key).map(&:display_attributes)] }
+        [@rocketjob_categories_saved_by_v5 || after, after]
+      end
+
+      # Saves this job, without validating it, when reading it converted the categories that Rocket Job 5 saved, see
+      # #rocketjob_categories_migrate, so that Rocket Job 8 can read them. Rocket Job 7 saves them with the next save
+      # of the job anyway.
+      #
+      # Returns [true|false] whether it saved them.
+      def save_converted_categories!
+        return false unless @rocketjob_categories_saved_by_v5
+
+        save!(validate: false)
+        @rocketjob_categories_saved_by_v5 = nil
+        true
       end
 
       # Sets the supplied properties of each input category on it, such as those that a Dirmon entry or an
@@ -394,9 +415,23 @@ module RocketJob
         category.tabular.render(row)
       end
 
+      # Saves the supplied attributes in place of those of the supplied category of this job, among its categories of
+      # the supplied kind, while the job is still in its state, see #apply_schema_proposal.
+      def rocketjob_save_category(where, key, category, attributes)
+        converted = @rocketjob_categories_saved_by_v5 && rocket_job_saved_in_state? && save_converted_categories!
+        documents = public_send(key).map { |item| item.equal?(category) ? item.as_document.merge(attributes) : item.as_document }
+        return if rocket_job_save_in_state(key => documents)
+
+        saved = converted ? ", though its categories that Rocket Job 5 saved were saved as Rocket Job 7 converted them" : ""
+        raise("#{where}: It is no longer #{state}, so it was not changed#{saved}. Check it again.")
+      end
+
       # Migrate existing v5 batch jobs to v6
       def rocketjob_categories_migrate
         return unless attributes["input_categories"]&.first.is_a?(Symbol)
+
+        # What Rocket Job 5 saved, see #converted_categories.
+        @rocketjob_categories_saved_by_v5 = attributes.slice("input_categories", "output_categories").deep_dup
 
         serializer = :none
         if attribute_present?(:compress)
