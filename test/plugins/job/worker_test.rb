@@ -74,6 +74,15 @@ module Plugins
             assert_equal 15, @job.result
           end
 
+          it "tags the log entries of the job with its id, as job_id" do
+            @job = SumJob.new(first: 1, second: 2)
+            tags = @job.stub(:perform, -> { SemanticLogger.named_tags.slice(:job, :job_id) }) do
+              @job.perform_now
+            end
+
+            assert_equal({job_id: @job.id.to_s}, tags)
+          end
+
           it "converts type" do
             @job = SumJob.new(first: "10", second: 5)
 

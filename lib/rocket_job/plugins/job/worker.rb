@@ -67,9 +67,9 @@ module RocketJob
         #   Re-raise the exception after updating the job
         #   Default: false
         def fail_on_exception!(re_raise_exceptions = false, &)
-          SemanticLogger.named_tagged(job: id.to_s, &)
+          SemanticLogger.named_tagged(job_id: id.to_s, &)
         rescue Exception => e
-          SemanticLogger.named_tagged(job: id.to_s) do
+          SemanticLogger.named_tagged(job_id: id.to_s) do
             # Not a guard clause: the `fail` event clears `worker_name`, so the
             # branches are not equivalent and must not be collapsed.
             # rubocop:disable-next Style/GuardClause

@@ -2324,8 +2324,9 @@ hand-rolling a singleton validation.
 
 ## Logging
 
-Every job has a `logger`, provided by [Semantic Logger](https://logger.reidmorrison.com), with the job's
-class name and id already tagged onto each entry:
+Every job has a `logger`, provided by [Semantic Logger](https://logger.reidmorrison.com), which names
+each entry after the job's class. Each entry written while the job runs, by any logger, is tagged with
+the job's id as `job_id`, so that every entry of one run of a job can be found by its id:
 
 ~~~ruby
 class ReportJob < RocketJob::Job
@@ -3840,8 +3841,8 @@ A blank row of a file is `nil`, as `return if row.nil?` checks. A job with a con
 one: the row is skipped, and still counts, so the numbers of the records after it are unchanged, see
 [Declaring what perform receives](#declaring-what-perform-receives).
 
-Each log entry written while a record is processed is tagged with its `record`, and its `line` when it
-has one, so that support staff can find the row in its file.
+Each log entry written while a record is processed is tagged with the job's id as `job_id`, its
+`record`, and its `line` when it has one, so that support staff can find the row in its file.
 
 A slice answers the same numbers for each of its records, counting from 0, such as to find the row of a
 failed record:
@@ -6625,6 +6626,14 @@ after each reload. Before, a worker could read a job whose class another worker 
 and run it without its `perform`, which raised `NotImplementedError`. A file that fails to load, in
 the application, its engines, or a gem with a Zeitwerk loader of its own, now stops the server from
 starting, in development too.
+
+### The job's id is tagged as job_id
+
+Each log entry written while a job runs is tagged with the job's id as `job_id`, where v7 tagged it as
+`job`. Change any search, alert or dashboard that finds the entries of a job by the `job` tag to use
+`job_id`. It is the name that Rails Semantic Logger's Logs dashboard filters by, beside the `jid` of
+Sidekiq and the `provider_job_id` of Active Job, so its "Job id" filter now finds the entries of a
+Rocket Job job too.
 
 ### Removed
 

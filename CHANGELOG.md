@@ -209,6 +209,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `RocketJob::Batch::RangeContract`, rather than the Array `[first_id, last_id]`. A subclass that overrides `perform`
   reads `range.first_id` and `range.last_id`, or `range.to_range`: `start_id, end_id = range` now sets `start_id` to
   the record and `end_id` to `nil`, without raising.
+- Each log entry written while a job runs is tagged with the job's id as `job_id`, rather than `job`, which is the
+  name that Rails Semantic Logger's Logs dashboard filters by. Searches and alerts on the `job` tag must use `job_id`.
 
 ### Security
 
