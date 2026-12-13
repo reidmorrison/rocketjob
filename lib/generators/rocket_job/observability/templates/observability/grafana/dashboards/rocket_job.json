@@ -172,7 +172,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Jobs that failed, by the class of the exception that failed them, or that were aborted, per second, from rocket_job.job.duration. A batch job fails once all of its remaining slices failed, with _OTHER. A job that the Retry plugin retries counts each time that it fails.",
+      "description": "Jobs that failed, by the class of the exception that failed them, or that were aborted, per second, from rocket_job.job.duration. A batch job fails once all of its remaining slices failed, with RocketJob::JobException. A job that the Retry plugin retries counts each time that it fails.",
       "gridPos": {
         "x": 12,
         "y": 1,
@@ -410,7 +410,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Records of batch jobs processed per second, from rocket_job.slice.records: those of the slices that were processed without an error.",
+      "description": "Records of batch jobs processed per second, from rocket_job.slice.records: also those that a slice processed before one of its records failed.",
       "gridPos": {
         "x": 0,
         "y": 26,

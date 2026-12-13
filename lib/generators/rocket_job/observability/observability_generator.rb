@@ -19,7 +19,7 @@ module RocketJob
       desc "Add the Rocket Job dashboard to the observability stack of `rails generate rails_semantic_logger:observability`."
 
       def create_dashboard
-        unless File.directory?(File.join(destination_root, File.dirname(DASHBOARD)))
+        unless behavior == :revoke || File.directory?(File.join(destination_root, File.dirname(DASHBOARD)))
           say_status :warn, "#{File.dirname(DASHBOARD)} is missing: run `bin/rails generate " \
                             "rails_semantic_logger:observability` first, which writes the stack", :yellow
         end

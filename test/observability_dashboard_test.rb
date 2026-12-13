@@ -9,6 +9,8 @@ class ObservabilityDashboardTest < Minitest::Test
     "../lib/generators/rocket_job/observability/templates/observability/grafana/dashboards/rocket_job.json",
     __dir__
   )
+  # The keys that hold SQL: the query of each panel, and the query and its definition of each variable.
+  SQL_KEYS = %w[rawSql query definition].freeze
 
   describe "the Rocket Job dashboard" do
     let(:dashboard) { JSON.parse(File.read(DASHBOARD)) }
@@ -17,7 +19,7 @@ class ObservabilityDashboardTest < Minitest::Test
       collect = lambda do |value|
         case value
         when Hash
-          value.flat_map { |key, item| key == "rawSql" ? [item] : collect.call(item) }
+          value.flat_map { |key, item| SQL_KEYS.include?(key) ? [item] : collect.call(item) }
         when Array
           value.flat_map { |item| collect.call(item) }
         else
@@ -44,6 +46,14 @@ class ObservabilityDashboardTest < Minitest::Test
       dimensions = queries.flat_map { |sql| sql.scan(/(?<!Resource)Attributes\['([^']+)'\]/).flatten }.uniq
 
       assert_empty dimensions - RocketJob::Metrics::DIMENSION_KEYS
+    end
+
+    it "reads only the metrics that Rocket Job records through its logger" do
+      scopes  = queries.flat_map { |sql| sql.scan(/ScopeName = '([^']+)'/).flatten }.uniq
+      systems = queries.flat_map { |sql| sql.scan(/Attributes\['messaging\.system\.name'\] = '([^']+)'/).flatten }.uniq
+
+      assert_equal [RocketJob::Metrics.logger.name], scopes
+      assert_equal [RocketJob::Metrics::SYSTEM], systems
     end
 
     it "is listed with the dashboards of Semantic Logger, and lists them" do
