@@ -23,7 +23,7 @@ Gem::Specification.new do |s|
   s.add_dependency "fugit", ">= 1.4"
   s.add_dependency "iostreams", "~> 3.0"
   s.add_dependency "mongoid", ">= 8.1"
-  s.add_dependency "semantic_logger", "~> 5.0"
+  s.add_dependency "semantic_logger", "~> 6.0.beta1"
   s.add_dependency "symmetric-encryption", "~> 4.6"
   s.metadata = {
     "bug_tracker_uri"       => "https://github.com/reidmorrison/rocketjob/issues",
