@@ -27,7 +27,7 @@ module RocketJob
         private
 
         def rocket_job_instrument_created
-          RocketJob::Metrics.created(self.class)
+          RocketJob::Metrics.created(rocket_job_class_name)
         end
 
         # Reads when this job became ready to run, see Plugins::Job::Model#rocket_job_ready_at, before it starts: by
@@ -42,7 +42,7 @@ module RocketJob
         def rocket_job_instrument_started(worker_name = nil)
           return unless worker_name && running?
 
-          RocketJob::Metrics.queue_wait(self.class, @rocket_job_instrument_ready_at, started_at)
+          RocketJob::Metrics.queue_wait(rocket_job_class_name, @rocket_job_instrument_ready_at, started_at)
         ensure
           @rocket_job_instrument_ready_at = nil
         end
@@ -58,7 +58,7 @@ module RocketJob
 
         def rocket_job_instrument_completed(*)
           run_started_at = rocket_job_instrument_run_started_at
-          RocketJob::Metrics.job_ended(self.class, run_started_at, completed_at || Time.now) if run_started_at
+          RocketJob::Metrics.job_ended(rocket_job_class_name, run_started_at, completed_at || Time.now) if run_started_at
         end
 
         # Takes the failure that the `fail` event was given, rather than reading the job's `exception`, which belongs
@@ -69,14 +69,14 @@ module RocketJob
           return unless run_started_at
 
           error_type = RocketJob::JobException.failure_class_name(exception_or_message) || RocketJob::Metrics::OTHER
-          RocketJob::Metrics.job_ended(self.class, run_started_at, completed_at || Time.now, error_type)
+          RocketJob::Metrics.job_ended(rocket_job_class_name, run_started_at, completed_at || Time.now, error_type)
         end
 
         def rocket_job_instrument_aborted(*)
           run_started_at = rocket_job_instrument_run_started_at
           return unless run_started_at
 
-          RocketJob::Metrics.job_ended(self.class, run_started_at, completed_at || Time.now, RocketJob::Metrics::ABORTED)
+          RocketJob::Metrics.job_ended(rocket_job_class_name, run_started_at, completed_at || Time.now, RocketJob::Metrics::ABORTED)
         end
 
         # Returns [Time|nil] when the run that the event just ended started, see #rocket_job_instrument_run, once only.
