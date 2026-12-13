@@ -253,7 +253,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   durations of each simple job, slice and batch callback that it already recorded, see
   [Metrics](https://rocketjob.reidmorrison.com/guide.html#metrics). An Active Job that Rocket Job runs is recorded,
   and counted in `rocket_job.job.count`, under the class of the Active Job as `rocket_job.job.class`, rather than as
-  `RocketJob::Jobs::ActiveJob`, see `#rocket_job_class_name`.
+  `RocketJob::Jobs::ActiveJob`.
 - Each server reports its busy and idle workers as the `rocket_job.worker.count` metric, and with
   `RocketJob::Config.report_job_counts = true` the jobs of each class in each state, how long the job queued the
   longest has waited, and the slices that the running batch jobs have left, as the gauges `rocket_job.job.count`,

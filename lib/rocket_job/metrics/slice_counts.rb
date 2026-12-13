@@ -18,7 +18,7 @@ module RocketJob
           job = running_job(id)
           next unless job
 
-          dimensions = Metrics.job_dimensions(job.class)
+          dimensions = Metrics.job_dimensions(job.rocket_job_class_name)
           job.slices_left.each do |state, count|
             readings[[SLICE_COUNT, "{slice}", dimensions.merge("rocket_job.slice.state" => state)]] += count
           end
