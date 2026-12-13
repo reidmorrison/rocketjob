@@ -1517,7 +1517,8 @@ In a Rails application, declare it with the other appenders of
 [Rails Semantic Logger](https://logger.reidmorrison.com/rails.html).
 
 Every metric is recorded through the logger named `RocketJob`, its instrumentation scope, with the
-dimensions `messaging.system.name` (`rocket_job`) and `rocket_job.job.class`, the class of the job:
+dimension `messaging.system.name` (`rocket_job`), and each metric about a job with
+`rocket_job.job.class`, the class of the job:
 
 | Metric | Kind | What it records |
 | --- | --- | --- |

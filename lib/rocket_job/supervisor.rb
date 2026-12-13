@@ -61,7 +61,7 @@ module RocketJob
     # Returns [Array<SemanticLogger::Metric::Observer>] the observers, whose #remove stops the reports.
     def observe_metrics
       observers = [Metrics.observe_workers(worker_pool)]
-      observers << Metrics.observe_jobs if Config.report_job_counts
+      observers.concat(Metrics.observe_jobs) if Config.report_job_counts
       observers
     end
 

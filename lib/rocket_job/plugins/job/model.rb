@@ -167,14 +167,15 @@ module RocketJob
           #   state:     [Symbol] the state, or `:scheduled` for a job queued to run after `now`, see #scheduled?.
           #   count:     [Integer] how many jobs of the class are in the state.
           #   ready_at:  [Time|nil] for the jobs queued to run now, when the one that has waited the longest became
-          #              ready to run, see #ready_at.
+          #              ready to run, see #rocket_job_ready_at.
           def state_counts(now = Time.now)
             scheduled = {"$and" => [{"$eq" => ["$state", "queued"]}, {"$gt" => ["$run_at", now]}]}
-            # #ready_at: nil, which $min ignores, for a job that started before without a run_at.
+            # #ready_at: nil, which $min ignores, for a job that started before, unless its run_at is after its start.
             ready_at  = {
               "$cond" => [
-                {"$ifNull" => ["$run_at", false]}, "$run_at",
-                {"$cond" => [{"$ifNull" => ["$started_at", false]}, nil, "$created_at"]}
+                {"$ifNull" => ["$started_at", false]},
+                {"$cond" => [{"$gt" => ["$run_at", "$started_at"]}, "$run_at", nil]},
+                {"$max" => ["$run_at", "$created_at"]}
               ]
             }
             pipeline = [
