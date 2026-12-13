@@ -213,12 +213,15 @@ module RocketJob
           # Returns [String|Hash] the expression of an aggregation over the jobs of this class and its subclasses that
           # gives the name of the class that each one reports: its `_type`, or what the class of each loaded subclass
           # whose jobs report another class answers, see .rocket_job_class_name_expression.
+          #
+          # Nested `$cond`, rather than `$switch`, which AWS DocumentDB 3.6 and its elastic clusters do not support.
           def rocket_job_class_names_expression
-            branches = [self, *descendants].filter_map do |klass|
+            [self, *descendants].inject("$_type") do |otherwise, klass|
               expression = klass.rocket_job_class_name_expression
-              {"case" => {"$eq" => ["$_type", klass.name]}, "then" => expression} if expression && klass.name
+              next otherwise unless expression && klass.name
+
+              {"$cond" => [{"$eq" => ["$_type", klass.name]}, expression, otherwise]}
             end
-            branches.empty? ? "$_type" : {"$switch" => {"branches" => branches, "default" => "$_type"}}
           end
 
           # Defines all the fields that are accessible on the Document

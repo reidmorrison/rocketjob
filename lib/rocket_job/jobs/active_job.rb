@@ -20,7 +20,7 @@ module RocketJob
       # Returns [String] the class of the Active Job job that this job runs, which its metrics name, rather than this
       # class, which runs every Active Job job, see #rocket_job_class_name of a job.
       def rocket_job_class_name
-        active_job_class.presence || super
+        active_job_class || super
       end
 
       # Returns [Hash] the named tags of every entry logged while this job runs: the id that Active Job gave the job
