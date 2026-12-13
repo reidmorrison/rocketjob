@@ -6401,7 +6401,8 @@ IOStreams and how files are read.
 
 Rocket Job v8 requires Ruby 3.3.1 or later: it requires IOStreams 3.0, which requires Ruby 3.3, and
 Ruby 3.3.0 rejects some of Rocket Job's code. On JRuby that is JRuby 10.0 or later. Upgrade Ruby
-before upgrading Rocket Job. It also requires Semantic Logger 6.0, see
+before upgrading Rocket Job. It also requires Semantic Logger 6.0, which v7.3 runs on too, so
+upgrade Semantic Logger first, on v7.3, see
 [Semantic Logger v6 is required](#semantic-logger-v6-is-required).
 
 Upgrade every server that runs workers at the same time, rather than running v7 and v8 workers
@@ -6731,9 +6732,25 @@ the server from starting, in development too, as does a `before_eager_load` hook
 
 ### Semantic Logger v6 is required
 
-Rocket Job v8 requires Semantic Logger v6, a pre-release until 6.0.0 is released. In a Rails
-application, upgrade `rails_semantic_logger` to v6 at the same time: without a version, Bundler
-can choose `rails_semantic_logger` 5.3, which is not supported with Semantic Logger v6.
+Rocket Job v8 requires Semantic Logger v6, a pre-release until 6.0.0 is released. Rocket Job v7.3
+runs on Semantic Logger v5 or v6, so upgrade Semantic Logger, and in a Rails application Rails
+Semantic Logger, to v6 on their own first, while still on v7.3, and deploy that before upgrading to
+v8. Then a problem with the new Semantic Logger shows up on its own, before v8 also renames Rocket
+Job's metrics, see
+[Metrics follow the OpenTelemetry names](#metrics-follow-the-opentelemetry-names).
+
+In a Rails application, upgrade `rails_semantic_logger` to v6, which requires Semantic Logger v6:
+without a version, Bundler can choose `rails_semantic_logger` 5.3, which is not supported with
+Semantic Logger v6. While Semantic Logger v6 is a pre-release, Bundler chooses it only when the
+Gemfile asks for it:
+
+~~~ruby
+# Gemfile, while still on v7.3
+gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "rocketjob", "~> 7.3"
+~~~
+
+Outside Rails, ask for `gem "semantic_logger", "~> 6.0.0.beta1"` instead. Then upgrade Rocket Job:
 
 ~~~ruby
 # Gemfile
@@ -6741,9 +6758,9 @@ gem "rails_semantic_logger", "~> 6.0.0.beta1"
 gem "rocketjob"
 ~~~
 
-Once a metric appender is added, Semantic Logger v6 records metrics whatever the log level, so each
-metric that Rocket Job records, such as the duration of each job, is recorded also on a server started
-with `--log_level warn`, where Rocket Job v7, on Semantic Logger v5, recorded it only when its log
+Once a metric appender is added, Semantic Logger v6 records metrics whatever the log level, also
+under v7.3, so each metric that Rocket Job records, such as the duration of each job, is recorded also
+on a server started with `--log_level warn`, where Semantic Logger v5 recorded it only when its log
 entry was logged. See
 [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6)
 for its other changes.
