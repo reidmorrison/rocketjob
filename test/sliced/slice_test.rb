@@ -87,6 +87,42 @@ module Sliced
         end
       end
 
+      describe "#unprocessed_records" do
+        it "answers the records from the one that was being processed on" do
+          slice.records                  = %w[a b c d]
+          slice.processing_record_number = 3
+
+          assert_equal %w[c d], slice.unprocessed_records
+        end
+
+        it "answers none past the last record, and none for a slice without records" do
+          slice.records                  = %w[a b]
+          slice.processing_record_number = 3
+
+          assert_empty slice.unprocessed_records
+          slice.records = []
+
+          assert_empty slice.unprocessed_records
+        end
+
+        it "answers every record before a worker processed one" do
+          slice.records = %w[a b]
+
+          assert_equal %w[a b], slice.unprocessed_records
+          slice.processing_record_number = 0
+
+          assert_equal %w[a b], slice.unprocessed_records
+        end
+
+        it "raises for fewer records than come before the one that was being processed" do
+          slice.records                  = %w[c]
+          slice.processing_record_number = 3
+
+          error = assert_raises(ArgumentError) { slice.unprocessed_records }
+          assert_match(/\ASlice holds 1 record, fewer than come before record 3 that was being processed/, error.message)
+        end
+      end
+
       describe "#find" do
         it "returned document has the same collection" do
           slice << "1"

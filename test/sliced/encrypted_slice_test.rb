@@ -71,6 +71,15 @@ module Sliced
           assert_empty slices.find(slice_with_records.id).to_a
         end
 
+        it "keeps the records of a slice read without them, when it is saved" do
+          assert slice_with_records.save!
+          found_slice = slices.only(:state, :failure_count).find(slice_with_records.id)
+          found_slice.failure_count = 1
+          found_slice.save!
+
+          assert_equal dataset, slices.find(slice_with_records.id).to_a
+        end
+
         it "persists" do
           assert slice_with_records.save!
           assert found_slice = slices.find(slice_with_records.id)

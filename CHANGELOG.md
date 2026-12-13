@@ -33,6 +33,10 @@ code. It needs no other change from 7.2. See
 - A compressed or encrypted slice whose records were all removed, such as by deleting the last record of a failed slice
   in Mission Control, is read again as a slice without records. It raised `NoMethodError`, so the job's failed slices
   could no longer be listed, and a worker or a retry that read the slice failed.
+- A failed slice whose records were all removed is completed when it is retried, rather than failing again with
+  `NoMethodError`. One that holds records, but fewer than come before the record that failed, such as after records
+  before it were removed in Mission Control, fails again with a message that says so, since which of its records were
+  processed cannot be told.
 
 ## [7.2.0] 2026-11-17
 

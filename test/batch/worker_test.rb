@@ -342,6 +342,49 @@ module Batch
           assert_nil slice.worker_name
         end
 
+        it "completes a failed slice whose records were all removed when it is retried" do
+          job = ExceptionJob.new
+          job.upload do |records|
+            (40..44).each { |i| records << i }
+          end
+          job.start!
+          job.rocket_job_work(RocketJob::Worker.new, false)
+          failed_slice = job.input.failed.first
+
+          assert_equal 3, failed_slice.processing_record_number
+          # As deleting each of its records, such as in Mission Control, does.
+          failed_slice.records = []
+          failed_slice.save!
+
+          job.retry!
+          job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate job, :completed?, -> { job.input.to_a.inspect }
+        end
+
+        it "fails a retried slice that holds fewer records than come before the one that failed, rather than skip them" do
+          job = ExceptionJob.new
+          job.upload do |records|
+            (40..44).each { |i| records << i }
+          end
+          job.start!
+          job.rocket_job_work(RocketJob::Worker.new, false)
+          failed_slice = job.input.failed.first
+          # As deleting records before the one that failed, such as in Mission Control, does.
+          failed_slice.records = [43]
+          failed_slice.save!
+
+          job.retry!
+          job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate job, :failed?
+          failed_slice = job.input.failed.first
+
+          assert_equal [43], failed_slice.to_a
+          assert_match(/\ASlice holds 1 record, fewer than come before record 3 that was being processed/,
+                       failed_slice.exception.message)
+        end
+
         it "fails persisted job on exception" do
           # Allow slices to fail so that the job as a whole is marked
           # as failed when no more queued slices are available
