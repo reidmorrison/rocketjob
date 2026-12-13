@@ -70,13 +70,17 @@ Job job keeps its old code until then, or until the server restarts.
 Elsewhere, such as in production, restart the Rocket Job servers any time a job's source code
 changes, so that the workers load the new code.
 
-In a Rails application, a server loads every class in the application's eager load paths, such as
-`app/jobs`, when it starts, in every environment, and again after each reload, before any worker
-reads a job. Keep job classes there: one in a directory that is only in `config.autoload_paths` keeps
-the code that it was first loaded with until the server restarts, as does a job class that was
-deleted or renamed, for the jobs that are still queued. Until a file that fails to load after a
-change is fixed, each worker that tries to load it logs the error and stops, and the server starts
-others in their place, so that no job runs while its class is not loaded.
+In a Rails application, a server loads the application as Rails does in production when it starts,
+in every environment, before any worker reads a job: it runs the `before_eager_load` hooks, such as
+those of `config.before_eager_load`, loads every class in the eager load paths of the application
+and its engines, such as `app/jobs`, and those of gems with a Zeitwerk loader of their own, and has
+each framework and engine in `config.eager_load_namespaces` load itself. After each reload it loads
+the application's classes again, as Rails does where `config.eager_load` is true, without running
+the hooks again. Keep job classes in an eager load path: one in a directory that is only in
+`config.autoload_paths` keeps the code that it was first loaded with until the server restarts, as
+does a job class that was deleted or renamed, for the jobs that are still queued. Until a file that
+fails to load after a change is fixed, each worker that tries to load it logs the error and stops,
+and the server starts others in their place, so that no job runs while its class is not loaded.
 
 In development, a job should not wait for other jobs to finish, or for threads that it starts in
 the Rails executor (`Rails.application.executor.wrap`), as with Sidekiq: a reload would wait for the

@@ -90,28 +90,39 @@ module RocketJob
       SemanticLogger.default_level = log_level.to_sym if log_level
     end
 
-    # Loads every class that Zeitwerk would otherwise autoload before the server starts its workers, as Rails does in
-    # production, also in an environment that does not, such as development, since the workers read jobs on many
-    # threads at once: the classes in the eager load paths of the application and its engines, such as app/jobs, and
-    # those of gems with a Zeitwerk loader of their own. As in production, a directory that is only in
-    # `config.autoload_paths` is left to load on first use. Only the server needs it, not the commands that manage
-    # servers, such as --stop, which run no jobs. Where Rails reloads code, RailsReloader loads the application's
-    # classes again after each reload.
+    # Loads the application as Rails does in production before the server starts its workers, also in an environment
+    # that does not, such as development, since the workers read jobs on many threads at once. It takes the steps of
+    # Rails' own eager load (the `eager_load!` initializer of `Rails::Application::Finisher`, the same in Rails 7.2 to
+    # 8.1): it runs the `before_eager_load` hooks, such as those of `config.before_eager_load`, loads every class that
+    # Zeitwerk would otherwise autoload, which are those in the eager load paths of the application and its engines,
+    # such as app/jobs, and those of gems with a Zeitwerk loader of their own, and then asks Rails, and each framework
+    # and engine in `config.eager_load_namespaces`, to load itself. As in production, a directory that is only in
+    # `config.autoload_paths` is left to load on first use. Where `config.eager_load` is true, Rails took these steps
+    # while the application initialized, so they are not taken again. Either way it loads Rocket Job's own jobs, which
+    # no Zeitwerk loader holds.
+    #
+    # Only the server needs it, not the commands that manage servers, such as --stop, which run no jobs. Where Rails
+    # reloads code, RailsReloader loads the application's classes again after each reload.
     #
     # Ruby makes a thread wait for a class that another thread is autoloading, but Mongoid does not: it finds a
     # subclass of RocketJob::Job by its `_type` as soon as its `class` statement starts, so a worker could read a job
     # whose class has none of its body yet, such as its `perform`.
-    def eager_load_rails(zeitwerk_loader = Zeitwerk::Loader)
+    def eager_load_rails(application = Rails.application, zeitwerk_loader = Zeitwerk::Loader, rails = Rails)
       logger.measure_info("Eager loaded Rails and all Engines") do
-        zeitwerk_loader.eager_load_all
+        unless application.config.eager_load
+          ActiveSupport.run_load_hooks(:before_eager_load, application)
+          zeitwerk_loader.eager_load_all
+          rails.eager_load!
+          application.config.eager_load_namespaces.each(&:eager_load!)
+        end
         self.class.eager_load_jobs(File.expand_path("jobs", File.dirname(__FILE__)))
       end
     end
 
     # Where Rails reloads code, such as in development, reloads the code that changed between the jobs of each worker,
     # see RailsReloader. A job that Active Job runs goes through Rails' reloader too, which, once a file has changed,
-    # unloads every class: RailsReloader also makes that reload wait for the other workers, and loads every class
-    # again before they go on.
+    # unloads every class: RailsReloader also makes that reload wait for the other workers, and loads the
+    # application's classes again before they go on.
     def setup_reloader(application = Rails.application)
       Worker.reloader = RailsReloader.new(application) if application.config.reloading_enabled?
     end

@@ -55,6 +55,27 @@ class CLITest < Minitest::Test
   RailsConfig      = Struct.new(:reloading_enabled?, :reload_classes_only_on_change)
   RailsAutoloaders = Struct.new(:main)
 
+  # The parts of a Rails application that RocketJob::CLI#eager_load_rails asks for, which keep the steps that it takes.
+  EagerLoadApplication = Struct.new(:config, :steps)
+  EagerLoadConfig      = Struct.new(:eager_load, :eager_load_namespaces)
+
+  # Loads itself, as Rails, a framework or engine in `config.eager_load_namespaces`, or every Zeitwerk loader does, by
+  # adding its name to the steps.
+  EagerLoadable = Struct.new(:name, :steps) do
+    def eager_load!
+      steps << name
+    end
+
+    def eager_load_all
+      steps << name
+    end
+  end
+
+  # As `config.before_eager_load` in a Rails application, which Rails runs with the application before it eager loads.
+  ActiveSupport.on_load(:before_eager_load, yield: true) do |application|
+    application.steps << :before_eager_load
+  end
+
   describe RocketJob::CLI do
     describe "#run" do
       it "loads every class of a Rails application, and reloads the code that changed, before it starts the server" do
@@ -71,12 +92,26 @@ class CLITest < Minitest::Test
     end
 
     describe "#eager_load_rails" do
-      it "loads the classes of every Zeitwerk loader" do
-        zeitwerk_loader = Minitest::Mock.new
-        zeitwerk_loader.expect(:eager_load_all, nil)
-        RocketJob::CLI.new([]).eager_load_rails(zeitwerk_loader)
+      let(:steps) { [] }
+      let(:zeitwerk_loader) { EagerLoadable.new(:zeitwerk_loaders, steps) }
+      let(:rails) { EagerLoadable.new(:rails, steps) }
+      let(:namespaces) { [EagerLoadable.new(:active_record, steps), EagerLoadable.new(:engine, steps)] }
 
-        zeitwerk_loader.verify
+      def eager_load_rails(eager_load:)
+        application = EagerLoadApplication.new(EagerLoadConfig.new(eager_load, namespaces), steps)
+        RocketJob::CLI.stub(:eager_load_jobs, ->(_path) { steps << :rocket_job_jobs }) do
+          RocketJob::CLI.new([]).eager_load_rails(application, zeitwerk_loader, rails)
+        end
+        steps
+      end
+
+      it "loads the application as Rails does in production where Rails does not eager load" do
+        assert_equal %i[before_eager_load zeitwerk_loaders rails active_record engine rocket_job_jobs],
+                     eager_load_rails(eager_load: false)
+      end
+
+      it "loads only Rocket Job's own jobs where Rails eager loaded the application" do
+        assert_equal %i[rocket_job_jobs], eager_load_rails(eager_load: true)
       end
     end
 
