@@ -188,7 +188,7 @@ module RocketJob
           if slice.processing_record_number.to_i > 1
             append = true
             logger.info("Resuming previously incomplete slice from record number #{slice.processing_record_number}")
-            slice.records[(slice.processing_record_number - 1)..]
+            slice.unprocessed_records
           else
             # Reprocess all records in this slice.
             slice.processing_record_number = 0

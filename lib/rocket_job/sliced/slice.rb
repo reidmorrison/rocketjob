@@ -124,6 +124,25 @@ module RocketJob
       def_instance_delegators :records, :each, :<<, :size, :concat, :at
       def_instance_delegators :records, *(Enumerable.instance_methods - Module.methods)
 
+      # Returns [Array] the records that a worker that resumes this slice processes: those from the one that it was
+      # processing, see `processing_record_number`, which is a place in the slice, on, or all of them before it processed
+      # one. None once it holds no records, such as after they were all removed from a failed slice.
+      #
+      # Raises ArgumentError when it holds records, but fewer than come before that place, since which of them were
+      # processed cannot be told: removing records before that place, such as in a web interface, moves the others back
+      # under it.
+      def unprocessed_records
+        return [] if records.empty?
+
+        index = [processing_record_number.to_i, 1].max - 1
+        records[index..] || raise(
+          ArgumentError,
+          "Slice holds #{records.size} #{'record'.pluralize(records.size)}, fewer than come before record " \
+          "#{processing_record_number} that was being processed, so which of them were processed cannot be told, and " \
+          "it cannot be resumed. Process those that were not processed in another job."
+        )
+      end
+
       # Returns [Integer] the record number of the record currently being processed relative to the entire file.
       def current_record_number
         first_record_number + (processing_record_number || 1) - 1

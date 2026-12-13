@@ -6,9 +6,10 @@ module RocketJob
       private
 
       def parse_records
-        # A slice without records is saved as an empty array, see #serialize_records
+        # A slice without records is saved as an empty array, see #serialize_records. One read without its records, such
+        # as with `only`, has none, which leaves them as saved when it is saved, unless they are read or changed first.
         binary = attributes.delete("records")
-        return @records = [] unless binary.is_a?(BSON::Binary)
+        return @records = binary unless binary.is_a?(BSON::Binary)
 
         # Convert BSON::Binary to a string
         compressed_str   = binary.data
