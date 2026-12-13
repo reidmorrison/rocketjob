@@ -29,6 +29,26 @@ module Batch
       end
     end
 
+    class FlakyJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+
+      input_category slice_size: 10
+      output_category
+
+      # Times that the record 42 fails before it succeeds.
+      class_attribute :failures, default: 0
+
+      def perform(count)
+        if count == 42 && self.class.failures.positive?
+          self.class.failures -= 1
+          raise ArgumentError, "Record 42 failed"
+        end
+        count
+      end
+    end
+
     class CategoryJob < RocketJob::Job
       include RocketJob::Batch
 
@@ -340,6 +360,30 @@ module Batch
           assert_predicate slice, :queued?
           assert_nil slice.started_at
           assert_nil slice.worker_name
+        end
+
+        it "resumes a slice at the record that failed each time it is retried" do
+          FlakyJob.failures = 2
+          job = FlakyJob.new
+          job.upload do |records|
+            (40..44).each { |i| records << i }
+          end
+          job.start!
+          job.rocket_job_work(RocketJob::Worker.new, false)
+          2.times do
+            failed_slice = job.input.failed.first
+
+            assert_equal 3, failed_slice.processing_record_number
+            assert_equal 42, failed_slice.failed_record
+
+            job.retry!
+            job.rocket_job_work(RocketJob::Worker.new, false)
+          end
+
+          assert_predicate job, :completed?, -> { job.input.to_a.inspect }
+          assert_equal [40, 41, 42, 43, 44], job.output.collect(&:to_a).flatten
+        ensure
+          FlakyJob.failures = 0
         end
 
         it "completes a failed slice whose records were all removed when it is retried" do
