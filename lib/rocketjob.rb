@@ -90,5 +90,11 @@ module RocketJob
   end
 end
 
-# Add Active Job adapter for Rails
-require "rocket_job/extensions/rocket_job_adapter" if defined?(ActiveJob)
+# Adds the Active Job adapter, also once Active Job loads after Rocket Job, as it does in a server, whose CLI requires
+# Rocket Job before it boots Rails. The hook runs before the one with which Rails sets the queue adapter, since
+# Rails registers that one as it initializes the application.
+if defined?(ActiveJob)
+  require "rocket_job/extensions/rocket_job_adapter"
+else
+  ActiveSupport.on_load(:active_job) { require "rocket_job/extensions/rocket_job_adapter" }
+end

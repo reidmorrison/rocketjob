@@ -421,6 +421,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   class any more when a server runs an Active Job job after a file has changed, while other workers run. A file that
   fails to load, in the application, its engines, or a gem with a Zeitwerk loader of its own, now stops the server from
   starting, in development too.
+- A server, `bundle exec rocketjob`, loads the Active Job adapter. Its CLI requires Rocket Job before it boots Rails,
+  which loads Active Job, and Rocket Job added the adapter only when Active Job was already loaded, so with
+  `config.active_job.queue_adapter = :rocket_job` loading `ActiveJob::Base` raised `NameError` in a server: it did not
+  start where Rails eager loads, such as in production, and elsewhere each Active Job job that it ran failed.
 - `RocketJob::Plugins::Retry` keeps the exception of a job that it retries also on its last retry, where it cleared
   it, since it counts the failure before it retries the job. A retry asked for, such as from Mission Control, clears
   the exception, also of a job that still had retries left, which kept it.
