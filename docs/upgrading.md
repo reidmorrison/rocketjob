@@ -39,12 +39,12 @@ stops working.
 
 ## Upgrading to v8
 
-Upgrade to v7.1, then to v7.2, and then to v7.3, first, and fix every deprecation warning that each
-reports, see [Upgrading to v7.1](#upgrading-to-v71) and [Upgrading to v7.2](#upgrading-to-v72). v7.1
-deprecates the category options that a schema replaces, and v7.2 the other options that v8 removes.
-v7.3 deprecates nothing more, and adds two rake tasks: `rocket_job:upgrade:check` lists what to
-change in the database before upgrading to v8, and `rocket_job:upgrade:apply` makes the changes that
-need no change of code. Each runs on IOStreams 2.2 and Ruby 3.2, so those changes can be made, and tested, before v8
+Upgrade to v7.1, then to v7.2, and then to v7.3, first, see [Upgrading to v7.1](#upgrading-to-v71),
+[Upgrading to v7.2](#upgrading-to-v72) and [Upgrading to v7.3](#upgrading-to-v73). Fix every
+deprecation warning that v7.1 and v7.2 report: v7.1 deprecates the category options that a schema
+replaces, and v7.2 the other options that v8 removes. Then, on v7.3, change what its check lists in
+the database, see [Check the database before upgrading to v8](#check-the-database-before-upgrading-to-v8).
+v7.1 to v7.3 run on IOStreams 2.2 and Ruby 3.2, so those changes can be made, and tested, before v8
 changes Ruby, IOStreams and how files are read.
 
 Rocket Job v8 requires Ruby 3.3.1 or later: it requires IOStreams 3.0, which requires Ruby 3.3, and
@@ -383,23 +383,13 @@ the server from starting, in development too, as does a `before_eager_load` hook
 Rocket Job v8 requires Semantic Logger v6, a pre-release until 6.0.0 is released. Rocket Job v7.3
 runs on Semantic Logger v5 or v6, so upgrade Semantic Logger, and in a Rails application Rails
 Semantic Logger, to v6 on their own first, while still on v7.3, and deploy that before upgrading to
-v8. Then a problem with the new Semantic Logger shows up on its own, before v8 also renames Rocket
-Job's metrics, see
+v8, see [Upgrade Semantic Logger to v6](#upgrade-semantic-logger-to-v6). Then a problem with the new
+Semantic Logger shows up on its own, before v8 also renames Rocket Job's metrics, see
 [Metrics follow the OpenTelemetry names](#metrics-follow-the-opentelemetry-names).
 
-In a Rails application, upgrade `rails_semantic_logger` to v6, which requires Semantic Logger v6:
-without a version, Bundler can choose `rails_semantic_logger` 5.3, which is not supported with
-Semantic Logger v6. While Semantic Logger v6 is a pre-release, Bundler chooses it only when the
-Gemfile asks for it:
-
-~~~ruby
-# Gemfile, while still on v7.3
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
-gem "rocketjob", "~> 7.3"
-~~~
-
-Outside Rails, ask for `gem "semantic_logger", "~> 6.0.0.beta1"` instead. Then upgrade Rocket Job,
-in a Rails application:
+Then upgrade Rocket Job. In a Rails application, keep `rails_semantic_logger` at v6: without a
+version, Bundler can choose `rails_semantic_logger` 5.3, which is not supported with Semantic Logger
+v6.
 
 ~~~ruby
 # Gemfile
@@ -407,7 +397,8 @@ gem "rails_semantic_logger", "~> 6.0.0.beta1"
 gem "rocketjob"
 ~~~
 
-Outside Rails, v8 requires Semantic Logger v6 itself, so the `semantic_logger` line can be dropped.
+Outside Rails, v8 requires Semantic Logger v6 itself, so the Gemfile no longer needs to name
+`semantic_logger`.
 
 Once a metric appender is added, Semantic Logger v6 records metrics whatever the log level, also
 under v7.3, so each metric that Rocket Job records, such as the duration of each job, is recorded also
@@ -519,6 +510,189 @@ These were deprecated or unused, and are removed in v8:
 * The `delimiter:`, `buffer_size:` and `embedded_within:` options of `upload`, deprecated in v7.2,
   which raise `ArgumentError`, as does any other option that `upload` does not take. See
   [Line options of upload](#line-options-of-upload).
+
+## Upgrading to v7.3
+
+v7.3 adds two rake tasks: one lists what to change in the database before upgrading to v8, and the
+other makes the changes that need no change of code. It also runs on Semantic Logger v6, which v8
+requires, as well as v5, see [Upgrade Semantic Logger to v6](#upgrade-semantic-logger-to-v6).
+Upgrade to v7.2 first, see
+[Upgrading to v7.2](#upgrading-to-v72), and change the code that its deprecation warnings name. v7.3
+deprecates nothing more, and needs no other change.
+
+### Check the database before upgrading to v8
+
+The deprecation warnings name the code to change, but not what the database holds, which v8 cannot
+use, or uses differently, since reading a saved document back reports no warning. In a Rails
+application, list it with:
+
+~~~bash
+bin/rails rocket_job:upgrade:check
+~~~
+
+It loads the job classes, those of the application, its engines and the gems that load their
+classes with Zeitwerk, changes nothing, and lists:
+
+* each category option that v8 removes, in a job class, a saved job that can still run, a Dirmon
+  entry or an `UploadFileJob`, with the schema that replaces it, see
+  [Propose the schema of each category](#propose-the-schema-of-each-category),
+* each Dirmon entry and `UploadFileJob` whose properties name a category that its job class does not
+  define, which v8 does not save, see
+  [A category that only a subclass defines](#a-category-that-only-a-subclass-defines),
+* each batch job whose categories Rocket Job 5 saved, which v8 cannot read: destroy it, or save it
+  with v7, which saves its categories as v8 reads them,
+* each paused job that was paused while queued, after an earlier run, such as a job that failed and
+  was retried, and still holds the `started_at` of that run, so that it resumes to `running`, where no
+  worker runs it: unset its `started_at`. A job whose class sets `self.pausable = true` can be paused
+  while it runs, so it is not listed: check those of its paused jobs that failed before yourself, and
+* each class of jobs that includes `RocketJob::Plugins::Singleton` with a job that is running, queued
+  or paused while another job of the class, or of one of its subclasses, is too. v8 counts a paused
+  job as active, so the job of the class fails validation when it is saved, such as when a server
+  starts it: abort or destroy all but one of them.
+
+Outside Rails, run the same from a console of the application, once its job classes are loaded. In
+a Rails console, load them first with `Rails.application.eager_load!` and
+`Zeitwerk::Loader.eager_load_all`:
+
+~~~ruby
+puts RocketJob::Upgrade.report
+~~~
+
+Run it again once the servers are stopped for the upgrade to v8, with v7.3 still deployed, since the
+jobs that run until then can add to what it lists, such as a scheduled job whose next run is created
+from it.
+
+### Change the database before upgrading to v8
+
+`rocket_job:upgrade:apply` makes the changes from the check that need no change of code:
+
+* the schema proposal of each Dirmon entry, `UploadFileJob` and queued job, which it sets in the
+  entry's or the job's properties, or in the job's category. It sets each removed option to its
+  default, rather than remove it, so that the option does not take the value that the job class
+  defines instead,
+* each batch job whose categories Rocket Job 5 saved, which it saves with v7, and
+* each paused job that would resume to `running`, whose `started_at` it unsets.
+
+What it cannot change stays for the check to list: the code of a job class, a proposal with notes
+that say it cannot be translated, such as for a job that should finish first, and the Singleton jobs
+to abort or destroy.
+
+It loads the job classes, as the check does, and first only shows each change, what the document
+holds before and after, and what to check:
+
+~~~bash
+bin/rails rocket_job:upgrade:apply
+~~~
+
+~~~
+Dirmon entry "Imports" 6759c1a2e4b0f81d2c3a4b5c, input category main, in its properties
+  Before: {"input_categories" => [{"name" => "main", "format" => "csv", "allowed_columns" => ["first_name", "zip_code"]}]}
+  After:  {"input_categories" => [{"name" => "main", "format" => "csv", "allowed_columns" => nil, "schema" => {...}}]}
+  Check: A name that 7.0 cleansed from a column with letters that are not ASCII lost them, ...
+
+Would change 1 of 1. Review each change, then run again with confirm: true, or CONFIRM=true with the rake task, to make them.
+2 more to change by hand, such as in the code of a job class: see rocket_job:upgrade:check, or RocketJob::Upgrade.report.
+~~~
+
+Before making them, read what each says to check, and read a recent file of each Dirmon entry with
+its proposal, see `#dry_run` in
+[Propose the schema of each category](#propose-the-schema-of-each-category). Then make every change,
+or only those of the Dirmon entries and jobs whose ids `ONLY` names, separated by commas, such as to
+leave out a proposal to change by hand:
+
+~~~bash
+bin/rails rocket_job:upgrade:apply CONFIRM=true
+bin/rails rocket_job:upgrade:apply CONFIRM=true ONLY=6759c1a2e4b0f81d2c3a4b5c,6759c1a2e4b0f81d2c3a4b5d
+~~~
+
+Keep what it prints: to undo a change, set each value that it changed back to the one shown in
+`Before`. It shows a path or url without its user name and password, as Mission Control does, so
+leave a path or url as it is stored, rather than copy it from `Before`. A change that fails is shown,
+and the others are made. A queued job, `UploadFileJob` or paused job is changed only
+while it is still in the state that it was read in, so one that a server started since is shown as
+not changed: run the check again.
+
+Outside Rails, run the same from a console of the application, once its job classes are loaded:
+
+~~~ruby
+puts RocketJob::Upgrade.apply
+puts RocketJob::Upgrade.apply(confirm: true)
+puts RocketJob::Upgrade.apply(confirm: true, only: ["6759c1a2e4b0f81d2c3a4b5c"])
+~~~
+
+Or apply one proposal, which returns what the document held before and after:
+
+~~~ruby
+entry    = RocketJob::DirmonEntry.find_by(name: "Imports")
+proposal = entry.schema_proposals.first
+
+# Show the change without making it
+proposal.apply(save: false)
+
+# Make the change, and save it
+proposal.apply
+~~~
+
+As with the check, run it again once the servers are stopped for the upgrade to v8, with v7.3 still
+deployed.
+
+### Upgrade Semantic Logger to v6
+
+v8 requires Semantic Logger v6. v7.3 runs on Semantic Logger v5 or v6, so upgrade Semantic Logger,
+and in a Rails application Rails Semantic Logger, to v6 on their own, while still on v7.3. Deploy,
+and only then upgrade to v8. Semantic Logger v6 is a pre-release until 6.0.0 is released, which
+Bundler only chooses when the Gemfile asks for it:
+
+~~~ruby
+# Gemfile
+gem "semantic_logger", "~> 6.0.0.beta1"
+# Only in a Rails application:
+gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "rocketjob", "~> 7.3"
+~~~
+
+Upgrade `rails_semantic_logger` at the same time: without a version, Bundler can choose
+`rails_semantic_logger` 5.3, which is not supported with Semantic Logger v6. See
+[Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6),
+and in a Rails application
+[Upgrading Rails Semantic Logger to v6](https://logger.reidmorrison.com/rails-upgrading.html#upgrading-to-v6),
+for their other changes.
+
+To stay on Semantic Logger v5 for now, name it in the Gemfile, such as with
+`gem "semantic_logger", "~> 5.4"`: since v7.3 runs on either, once Semantic Logger 6.0.0 is released
+`bundle update` can otherwise move an application to v6. In a Rails application,
+`gem "rails_semantic_logger", "~> 5.4"` keeps it on v5 too.
+
+v7.3 logs each MongoDB command itself, as a `Mongo` entry at the `debug` level with the whole
+command, also on Rails Semantic Logger v6. So the entries that Rails Semantic Logger v6 logs for
+MongoDB commands instead, one for each command, named after it, such as `find`, do not appear on
+v7.3.
+
+Rocket Job records the same metrics on Semantic Logger v6, with the same names, each starting with
+the name of the job's class, such as `MyJob`:
+
+* `MyJob/perform`, the duration of each run of a job that is not a batch job,
+* `MyJob/slice`, the duration of each slice of a batch job,
+* `MyJob/before_batch` and `MyJob/after_batch`, the duration of its `before_batch` and
+  `after_batch` callbacks, and
+* `MyJob/dependent_jobs_throttle`, a count of each time that `ThrottleDependentJobs` holds a job
+  back.
+
+Without a metric appender, each is only part of its log entry, as on v5. Once one is added, such as
+with `SemanticLogger.add_appender(metric: :statsd)`, Semantic Logger v6:
+
+* records each metric whatever the log level, such as on a server started with `--log_level warn`,
+  where v5 recorded it only when its log entry, such as `Completed #perform`, was logged. The log
+  entries still follow the log level,
+* adds the dimension `error.type`, the class name of the exception, to the metric of a run, a slice
+  or a callback that raises, so that failures are a series of their own, and
+* sends each metric once per interval, 60 seconds by default, rather than once for each run or
+  slice: a duration as a histogram, and a count as a counter.
+
+So expect higher counts on a server that logs above `:info`. On Splunk Observability Cloud
+(SignalFx), a metric with the dimension `error.type` is sent under its own name, such as
+`MyJob.perform`, rather than as `Application.average` with the dimensions `class` and `action`, as
+the metric of a run that does not raise still is.
 
 ## Upgrading to v7.2
 
