@@ -3,7 +3,7 @@ layout: default
 title: Upgrading Rocket Job
 description: >-
   The upgrade steps that need code or data changes when moving between
-  versions, for v8, v7.2, v7.1, v6 and v3, and why to upgrade one version at a time.
+  versions, for v8, v7.3, v7.2, v7.1, v6 and v3, and why to upgrade one version at a time.
 ---
 
 **Contents**
@@ -27,7 +27,12 @@ before you upgrade to the next version:
    change what each warning reports, until none are left.
 3. Change the saved documents that still hold a deprecated option, such as Dirmon entries, scheduled
    jobs and `UploadFileJob`s, since reading one back reports no warning, see
-   [Propose the schema of each category](#propose-the-schema-of-each-category).
+   [Propose the schema of each category](#propose-the-schema-of-each-category). From v7.3,
+   `bin/rails rocket_job:upgrade:check` lists them, with everything else in the database to change
+   before upgrading to v8, see
+   [Check the database before upgrading to v8](#check-the-database-before-upgrading-to-v8), and
+   `bin/rails rocket_job:upgrade:apply` makes the changes that need no change of code, see
+   [Change the database before upgrading to v8](#change-the-database-before-upgrading-to-v8).
 4. Deploy, stopping every server on the old version before any server starts on the new one, see
    [Deploying a new version](deployment.html#deploying-a-new-version), and only then upgrade to the
    next version.
@@ -397,8 +402,8 @@ gem "rails_semantic_logger", "~> 6.0.0.beta1"
 gem "rocketjob"
 ~~~
 
-Outside Rails, v8 requires Semantic Logger v6 itself, so the Gemfile no longer needs to name
-`semantic_logger`.
+v8 requires Semantic Logger v6 itself, so the Gemfile no longer needs to name `semantic_logger`, in
+a Rails application or not.
 
 Once a metric appender is added, Semantic Logger v6 records metrics whatever the log level, also
 under v7.3, so each metric that Rocket Job records, such as the duration of each job, is recorded also
@@ -665,8 +670,8 @@ To stay on Semantic Logger v5 for now, name it in the Gemfile, such as with
 
 v7.3 logs each MongoDB command itself, as a `Mongo` entry at the `debug` level with the whole
 command, also on Rails Semantic Logger v6. So the entries that Rails Semantic Logger v6 logs for
-MongoDB commands instead, one for each command, named after it, such as `find`, do not appear on
-v7.3.
+MongoDB commands instead, one for each command, whose message is the command, such as `find`, do
+not appear on v7.3.
 
 Rocket Job records the same metrics on Semantic Logger v6, with the same names, each starting with
 the name of the job's class, such as `MyJob`:
@@ -1057,7 +1062,9 @@ archives each file that it picks up for the entry, and the `UploadFileJob` that 
 file fails. Name the subclass as its job class, or define the category in the parent class. Each
 failed `UploadFileJob` holds its own copy of the job class and properties, so it succeeds when it is
 retried once its `job_class_name` is changed to the subclass, which can be edited on the failed
-job, or once the parent class defines the category.
+job, or once the parent class defines the category. From v7.3, `bin/rails rocket_job:upgrade:check`
+lists each Dirmon entry and `UploadFileJob` whose properties name a category that its job class does
+not define, see [Check the database before upgrading to v8](#check-the-database-before-upgrading-to-v8).
 
 Fix such an entry before upgrading to v8. v8 does not save a Dirmon entry or an `UploadFileJob`
 whose properties name a category that its job class does not define, so an entry saved before v8
@@ -1127,8 +1134,10 @@ proposal.dry_run("/data/in/orders_20261020.csv")
 # => ["Record 1: keys no longer read: [\"prnom\"]"]
 ~~~
 
-Then apply it by hand: in the job class, replace the deprecated options with the schema, and for a
-saved job, Dirmon entry or `UploadFileJob`, set the same in its category, or its properties. Mission
+Then apply it: in the job class, replace the deprecated options with the schema, and for a saved
+job, Dirmon entry or `UploadFileJob`, set the same in its category, or its properties. From v7.3,
+`bin/rails rocket_job:upgrade:apply` sets them in each saved job, Dirmon entry and `UploadFileJob`,
+see [Change the database before upgrading to v8](#change-the-database-before-upgrading-to-v8). Mission
 Control 7.1 shows and sets the schema of a category, in the job and Dirmon entry forms. Its forms
 cannot clear `format_options` or `columns`, nor edit `allowed_columns`, `required_columns` or
 `header_cleanser`, so a proposal that changes one of those cannot be applied there: apply it in the
