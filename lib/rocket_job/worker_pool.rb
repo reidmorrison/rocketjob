@@ -64,12 +64,15 @@ module RocketJob
       workers.clear
     end
 
-    # Wait for all workers to stop.
+    # Wait for all workers to stop, for at most the timeout in all, rather than for each worker, so that the supervisor
+    # refreshes the heartbeat of its server while it waits for them, see Supervisor#stop!.
     # Return [true] if all workers stopped
     # Return [false] on timeout
     def join(timeout = 5)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
       while (worker = workers.first)
-        return false unless worker.join(timeout)
+        remaining = [deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max
+        return false unless worker.join(remaining)
 
         # Worker thread is dead
         workers.shift

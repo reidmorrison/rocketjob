@@ -47,6 +47,27 @@ class WorkerPoolTest < Minitest::Test
     end
   end
 
+  # A stand-in for ThreadWorker whose thread stops at the supplied time, as Process.clock_gettime(CLOCK_MONOTONIC) reads
+  # it, such as when it finishes its job.
+  class StoppingWorker < FakeWorker
+    def initialize(stops_at:, **args)
+      super(**args)
+      @stops_at = stops_at
+    end
+
+    def alive?
+      Process.clock_gettime(Process::CLOCK_MONOTONIC) < @stops_at
+    end
+
+    # Mirrors Thread#join, which waits for at most the timeout for the thread to stop, and returns truthy once it has.
+    def join(timeout = nil)
+      wait = @stops_at - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      wait = [wait, timeout].min if timeout
+      sleep(wait) if wait.positive?
+      !alive?
+    end
+  end
+
   describe RocketJob::WorkerPool do
     let(:server_name) { "test_server:1234" }
     let(:pool) { RocketJob::WorkerPool.new(server_name) }
@@ -203,6 +224,26 @@ class WorkerPoolTest < Minitest::Test
         refute pool.join(0.01)
         # The still-running worker remains in the pool.
         assert_equal 1, pool.workers.count
+      end
+
+      it "waits for at most the timeout in all, not for each worker" do
+        # Workers that stop one after the other, each a tenth of a second after the one before it.
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        5.times do |i|
+          pool.workers << StoppingWorker.new(id: i, server_name: server_name, stops_at: started + (0.1 * (i + 1)))
+        end
+
+        refute pool.join(0.25)
+        assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 0.4
+        # The workers that stopped are removed from the pool.
+        assert_equal [2, 3, 4], pool.workers.collect(&:id)
+      end
+
+      it "removes the workers that stopped, also once the timeout has passed" do
+        pool.workers << FakeWorker.new(id: 1, server_name: server_name, alive: false)
+
+        assert pool.join(0)
+        assert_empty pool.workers
       end
     end
 
