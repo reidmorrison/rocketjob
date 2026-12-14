@@ -166,7 +166,9 @@ The fields of `DirmonEntry`:
     * `input_files/process2/**/*` (all files, recursively)
     * `input_files/process2/*.{csv,txt}` (multiple extensions)
   If the pattern contains no `*`, it is treated as an exact file name. Patterns are unique across all
-  entries, which helps prevent two entries from claiming the same files.
+  entries, which helps prevent two entries from claiming the same files. A pattern with a `.` or `..`
+  path segment, such as `/data/in/../secret/*.csv`, is not valid. A matching file that is itself a
+  symbolic link is skipped, with a warning.
 
 * **`job_class_name`** (required, String)
   Name of the job class to start for each matching file. The class must be defined, inherit from
@@ -181,7 +183,8 @@ The fields of `DirmonEntry`:
   [Why per-entry job fields matter](#why-per-entry-job-fields-matter).
 
 * **`name`** (String, optional but recommended)
-  A human-readable label used to identify the entry in Mission Control. Names must be unique.
+  A human-readable label used to identify the entry in Mission Control. A name, when given, must be
+  unique; any number of entries can leave it out.
 
 ## Watching an SFTP directory
 
@@ -328,26 +331,33 @@ RocketJob::Jobs::DirmonJob.create!(
 )
 ~~~
 
-The schedule and priority can be changed at any time afterwards, either from Mission Control or in
-code:
+The schedule and priority of the queued `DirmonJob` can be changed afterwards, either from Mission
+Control or in code. A change to a `DirmonJob` that is running a scan is lost, since the scan schedules
+its next run with the schedule and priority that it started with:
 
 ~~~ruby
-RocketJob::Jobs::DirmonJob.first.update_attributes(
+RocketJob::Jobs::DirmonJob.queued.first.update_attributes(
   cron_schedule: "*/5 * * * * UTC",
   priority:      20
 )
 ~~~
 
-Starting a second `DirmonJob` while one is already queued or running is rejected with a validation
-error, so it is safe to call `create!` from deploy automation guarded by a rescue, or use the
-non-raising `create`.
+Starting a second `DirmonJob` with the same `cron_schedule` while one is queued, running, failed, or
+paused is rejected with a validation error, so it is safe to call `create!` from deploy automation
+guarded by a rescue, or use the non-raising `create`. The check compares schedules only: a `DirmonJob`
+with a different schedule is created beside the first, and both then scan every entry. So once its
+schedule has been changed, deploy automation must create the `DirmonJob` with that schedule, and to
+give Dirmon another schedule, change the schedule of the queued `DirmonJob` as above, or destroy it
+before creating one with the new schedule.
 
 ## High availability
 
 `DirmonJob` has no dedicated process and no single point of failure. After each scan completes it
 schedules the next instance of itself and then destroys the current one. Because Rocket Job picks any
 available worker for the next run, scanning continues even as individual workers and containers come
-and go. There is only ever one `DirmonJob` queued or running at a time.
+and go. Since each run schedules the next only once it finishes, one `DirmonJob` is queued or running
+at a time, unless another was created with a different schedule, see
+[Starting the directory monitor](#starting-the-directory-monitor).
 
 If a scan raises an exception, the responsible `DirmonEntry` is moved to the `failed` state with the
 exception recorded, so the rest of the entries keep working and the failure can be investigated and
