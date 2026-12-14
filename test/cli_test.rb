@@ -169,6 +169,38 @@ class CLITest < Minitest::Test
       end
     end
 
+    describe "with a blank filter, as from an unset variable in the command of a container" do
+      before do
+        @filters = [RocketJob::Config.include_filter, RocketJob::Config.exclude_filter, RocketJob::Config.where_filter]
+      end
+
+      after do
+        RocketJob::Config.include_filter, RocketJob::Config.exclude_filter, RocketJob::Config.where_filter = @filters
+      end
+
+      it "leaves --include unset" do
+        assert_nil RocketJob::CLI.new(["--include", ""]).include_filter
+      end
+
+      it "leaves --exclude unset" do
+        assert_nil RocketJob::CLI.new(["--exclude", ""]).exclude_filter
+      end
+
+      it "leaves --where unset" do
+        assert_nil RocketJob::CLI.new(["--where", " "]).where_filter
+      end
+
+      it "applies no filter" do
+        RocketJob::Config.include_filter = nil
+        RocketJob::Config.exclude_filter = nil
+        RocketJob::Config.where_filter   = nil
+
+        RocketJob::CLI.new(["--exclude", "", "--where", ""]).override_config
+
+        assert_nil RocketJob::Config.filter
+      end
+    end
+
     describe "--version" do
       it "prints the version of Rocket Job, and exits with a success status" do
         error = nil
