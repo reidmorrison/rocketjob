@@ -8,13 +8,13 @@ module RocketJob
 
     attr_reader :server, :worker_pool
 
-    # Start the Supervisor, using the supplied attributes to create a new Server instance.
+    # Start the Supervisor, with a new Server, see Server.create_replacing_zombie!.
     def self.run
       Thread.current.name = "rocketjob main"
       RocketJob.create_indexes
       register_signal_handlers
 
-      server = Server.create!
+      server = Server.create_replacing_zombie!
       new(server).run
     ensure
       server&.destroy
