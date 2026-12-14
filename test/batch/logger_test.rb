@@ -11,6 +11,8 @@ module Batch
     end
 
     describe RocketJob::Batch::Logger do
+      include SemanticLogger::Test::Minitest
+
       let :job do
         LoggerJob.new
       end
@@ -30,7 +32,17 @@ module Batch
         end
 
         it "allows perform to log its own data" do
-          job.perform_now
+          job.upload do |stream|
+            stream << "first"
+          end
+          events = semantic_logger_events { job.perform_now }
+
+          assert_semantic_logger_event(
+            events.find { |event| event.message == "DONE" },
+            level:   :debug,
+            name:    LoggerJob.name,
+            payload: {value: 123, record: "first"}
+          )
         end
 
         it "adds start logging" do
