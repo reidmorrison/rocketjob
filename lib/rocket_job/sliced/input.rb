@@ -125,7 +125,15 @@ module RocketJob
       end
 
       # Yields the writer of the ranges of ids, each `[first_id, last_id]`, one per slice, see #write_ranges.
+      #
+      # Raises ArgumentError, before any range is written, when `slice_size`, the number of ids of each range, is not at
+      # least 1, for which the ranges would have no end.
       def upload_ranges(slice_batch_size, upload_id, &)
+        unless slice_size.is_a?(Integer) && slice_size >= 1
+          raise(ArgumentError, "Invalid slice_size #{slice_size.inspect} of #{collection_name}: the number of ids of " \
+                               "each range must be at least 1")
+        end
+
         upload(slice_size: 1, slice_batch_size: slice_batch_size, upload_id: upload_id) do |writer|
           write_ranges(writer, &)
         end
