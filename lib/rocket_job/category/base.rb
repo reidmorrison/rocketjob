@@ -60,7 +60,14 @@ module RocketJob
         field :schema
         validate :schema_valid
 
-        # When `:format` is not supplied the file name can be used to infer the required format.
+        # The file that an upload into an input category reads, or that a download from an output category writes, when
+        # the upload or download is not given one. An upload of a file sets it to the name of the file that it reads, and
+        # a download into a file name or path sets it to that file.
+        #
+        # Its name gives the format of a category whose format is `:auto`, see #format, and the streams of the file, such
+        # as `.gz`. A category without a format does not infer one from it: a `.csv` file is uploaded as the text of
+        # each of its lines, see RocketJob::Category::Input#copy_slices.
+        #
         # Optional.
         # Default: nil
         field :file_name, type: IOStreams::Path

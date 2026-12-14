@@ -48,9 +48,10 @@ module RocketJob
       # Use it when the entire file must be validated before processing is started, and upload time is not important,
       # since the rows are parsed one after another while the file is uploaded.
       #
-      # Needs a format: a category without one uploads each record as it is, see #each_record. Only a file, and the lines
-      # that the block of an upload writes, are validated: a query or a range uploads values, rather than the rows of a
-      # file, see RocketJob::Batch::IO#upload.
+      # Needs a format: a category without one uploads the text of each row of a file as it is, see #copy_slices, and
+      # each record that the block of an upload writes as it is, see #write_slices, which are not parsed. Only a file,
+      # and the lines that the block of an upload writes, are validated: a query or a range uploads values, rather than
+      # the rows of a file, see RocketJob::Batch::IO#upload.
       #
       # Replaces the `mode` of Rocket Job 7, which v8 removed, see .removed_option_names: a category that Rocket Job 7
       # saved with `mode: :hash` and a format is read with `validate_rows: true`, see #convert_saved_mode, as are the
