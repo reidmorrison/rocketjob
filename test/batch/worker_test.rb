@@ -234,6 +234,63 @@ module Batch
       end
     end
 
+    # Its slice callbacks halt once, before the records of the slice are processed, as `halt_with` names: "abort"
+    # throws :abort in a before_slice callback, "skip" is an around_slice callback that does not yield, and "pause"
+    # pauses the job in a before_slice callback, and then throws :abort.
+    class HaltInSliceJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+
+      input_category slice_size: 2
+      output_category
+
+      # Not fields, which a worker reloads, such as once only failed slices are left.
+      attr_accessor :halt_with
+      attr_writer :after_slice_calls
+
+      before_slice :halt_before_slice
+      around_slice :skip_slice
+      after_slice :count_after_slice
+
+      # Returns [Array] the records that #perform processed, in the order that it processed them.
+      def processed
+        @processed ||= []
+      end
+
+      def after_slice_calls
+        @after_slice_calls ||= 0
+      end
+
+      def perform(record)
+        processed << record
+        record
+      end
+
+      private
+
+      def halt_before_slice
+        return unless %w[abort pause].include?(halt_with)
+
+        pause! if halt_with == "pause"
+        self.halt_with = nil
+        throw(:abort)
+      end
+
+      def skip_slice
+        if halt_with == "skip"
+          self.halt_with = nil
+          return
+        end
+
+        yield
+      end
+
+      def count_after_slice
+        self.after_slice_calls += 1
+      end
+    end
+
     class AfterBatchJob < RocketJob::Job
       include RocketJob::Batch
 
@@ -879,12 +936,14 @@ module Batch
 
           let(:worker) { RocketJob::Worker.new }
 
-          # Asserts that every slice of the job is queued, without a worker, as before a worker claimed it.
+          # Asserts that every slice of the job is queued, without a worker, as before a worker claimed it, and unchanged.
           def assert_slices_queued(job)
             assert_equal({"queued" => 3}, job.slices_left)
             job.input.each do |slice|
               assert_nil slice.worker_name
               assert_nil slice.started_at
+              assert_nil slice.exception
+              assert_nil slice.failure_count
             end
           end
 
@@ -1005,6 +1064,97 @@ module Batch
                 assert_each_record_once(job, remove_by, failures)
               end
             end
+          end
+        end
+
+        describe "slice callbacks that halt before the records of the slice are processed" do
+          # Two slices: a and b, then c.
+          let(:job) do
+            job = HaltInSliceJob.new
+            job.upload { |records| %w[a b c].each { |record| records << record } }
+            job.start!
+            job
+          end
+
+          let(:worker) { RocketJob::Worker.new }
+
+          # Asserts that the first slice of the job, whose callbacks halt, fails, with its records, and writes no output,
+          # that the job fails, as it does once only failed slices are left, and that its retry processes each record
+          # once.
+          def assert_halted_slice_fails(job, worker)
+            refute job.rocket_job_work(worker, false), "Looks for other work at once"
+
+            assert_predicate job, :failed?, -> { job.as_document.ai }
+            assert_equal "1 slices failed to process", job.exception.message
+            assert_equal({"failed" => 1}, job.slices_left)
+
+            slice = job.input.first
+
+            assert_equal %w[a b], slice.to_a
+            assert_equal 1, slice.failure_count
+            assert_equal "RocketJob::Batch::Worker::SliceHalted", slice.exception.class_name
+            assert_equal "A slice callback halted the slice before its records were processed, such as with " \
+                         "throw(:abort) in a before_slice callback, or an around_slice callback that did not yield",
+                         slice.exception.message
+            assert_equal %w[c], job.output.flat_map(&:to_a), "Writes no output for the slice that halted"
+            assert_equal %w[c], job.processed
+
+            job.retry!
+            job.rocket_job_work(worker, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal %w[c a b], job.processed, "Processes each record once"
+            assert_equal %w[a b c], job.output.flat_map(&:to_a)
+          end
+
+          it "fails the slice whose before_slice callback threw :abort, and processes it once the job is retried" do
+            job.halt_with = "abort"
+
+            assert_halted_slice_fails(job, worker)
+          end
+
+          it "fails the slice whose around_slice callback did not yield, and processes it once the job is retried" do
+            job.halt_with = "skip"
+
+            assert_halted_slice_fails(job, worker)
+          end
+
+          it "runs the after_slice callbacks of a slice whose before_slice callback halted once its records are processed" do
+            job.halt_with = "abort"
+            job.rocket_job_work(worker, false)
+
+            assert_equal 1, job.after_slice_calls, "Runs them only for the slice that was processed"
+
+            job.retry!
+            job.rocket_job_work(worker, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal 2, job.after_slice_calls
+          end
+
+          it "gives back the slice, unchanged, whose before_slice callback paused the job before it halted" do
+            job.halt_with = "pause"
+
+            refute job.rocket_job_work(worker, false), "Looks for other work at once"
+            assert_predicate job, :paused?
+            assert_equal({"queued" => 2}, job.slices_left)
+
+            slice = job.input.first
+
+            assert_equal %w[a b], slice.to_a
+            assert_nil slice.worker_name
+            assert_nil slice.started_at
+            assert_nil slice.exception
+            assert_nil slice.failure_count
+            assert_equal 0, job.output.count
+            assert_empty job.processed
+
+            job.resume!
+            job.rocket_job_work(worker, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal %w[a b c], job.processed
+            assert_equal %w[a b c], job.output.flat_map(&:to_a)
           end
         end
       end

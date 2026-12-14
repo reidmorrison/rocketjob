@@ -7,6 +7,14 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Breaking changes
 
+- A slice whose callbacks halt before its records are processed, such as a `before_slice` callback that calls
+  `throw(:abort)`, or an `around_slice` callback that does not yield, fails with
+  `RocketJob::Batch::Worker::SliceHalted`, as it does when a `before_slice` callback raises, so that the job fails once
+  only failed slices are left, and its retry processes the records. Rocket Job 7 destroyed such a slice as though its
+  records had been processed, so they were lost without a word, and the job could complete without them. The
+  `after_slice` callbacks no longer run once a `before_slice` callback halted, until a retry processes the slice, and
+  a slice whose callback also paused, failed or aborted the job goes back to the queue, as when a `before_slice`
+  callback only stops the job. To skip the records of a slice on purpose, skip them in `#perform` instead.
 - `upload` of a Range, such as `upload(200..421, columns: [:id])`, raises `ArgumentError` for `columns:` before it
   uploads anything, where Rocket Job 7 ignored it, since a range has no columns: it uploads one `[first_id, last_id]`
   record per slice. Remove `columns:` from the upload of a range.
