@@ -353,8 +353,8 @@ module RocketJob
           # Category::Output#text_settings, so the header line is written in them too.
           binary_header_line = output_collection.binary_header(header_line) if header_line
 
-          # Don't overwrite supplied stream options if any
-          stream = stream.is_a?(IOStreams::Stream) ? stream.dup : IOStreams.new(category.file_name)
+          # A copy of the supplied stream, path or IO, so that the options of one supplied are not changed.
+          stream = IOStreams.new(stream || category.file_name)
           if stream.setting(:encode)
             raise(ArgumentError,
                   "Set the encoding of output written by the #{category.serializer.inspect} serializer as the output " \
