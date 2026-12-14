@@ -67,13 +67,13 @@ module RocketJob
       private
 
       # Reads back the records as the BZip2 compressed data, which is downloaded as it is.
+      #
+      # A slice without records is saved as an empty array, see #serialize_records. Records that were not read, such as
+      # with `only(...)`, are left as nil, as Slice leaves them, so that a save leaves the saved records as they are.
       def parse_records
-        # A slice without records is saved as an empty array, see #serialize_records
-        binary = attributes.delete("records")
-        return @records = [] unless binary.is_a?(BSON::Binary)
-
-        @compressed = true
-        @records    = [read_binary(binary.data)]
+        binary      = attributes.delete("records")
+        @compressed = binary.is_a?(BSON::Binary)
+        @records    = @compressed ? [read_binary(binary.data)] : binary
       end
 
       # Returns [BSON::Binary] the records compressed using BZip2 into a string.

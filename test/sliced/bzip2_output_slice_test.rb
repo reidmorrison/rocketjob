@@ -36,7 +36,7 @@ module Sliced
       end
 
       describe "#parse_records" do
-        it "Decompresses binary" do
+        it "reads back the compressed records as they are, without decompressing them" do
           slice_with_records.attributes["records"] = BSON::Binary.new(compressed_dataset)
 
           result = slice_with_records.send(:parse_records)
@@ -76,6 +76,14 @@ module Sliced
           assert slice_with_records.complete!
           assert found_slice = slices.find(slice_with_records.id)
           assert_equal [compressed_dataset], found_slice.to_a
+        end
+
+        it "keeps the records of a slice that was read without them" do
+          slice_with_records.save!
+          found_slice = slices.only(:state).find(slice_with_records.id)
+
+          assert found_slice.save!
+          assert_equal [compressed_dataset], slices.find(slice_with_records.id).to_a
         end
       end
 
