@@ -134,6 +134,24 @@ module Jobs
           end
         end
       end
+
+      describe "queued_retention" do
+        it "destroys only the queued jobs that have been due for longer than the retention" do
+          created_before = HousekeepingJobTest::TestJob.create!(created_at: 15.days.ago)
+          due_before     = HousekeepingJobTest::TestJob.create!(created_at: 15.days.ago, run_at: 8.days.ago)
+          recent         = HousekeepingJobTest::TestJob.create!
+          # Such as the next run of a monthly cron job, or a retry that waits.
+          scheduled      = HousekeepingJobTest::TestJob.create!(created_at: 15.days.ago, run_at: 1.day.from_now)
+          due_since      = HousekeepingJobTest::TestJob.create!(created_at: 15.days.ago, run_at: 1.day.ago)
+
+          RocketJob::Jobs::HousekeepingJob.new(queued_retention: 7.days).perform_now
+          kept = HousekeepingJobTest::TestJob.queued.pluck(:id)
+
+          assert_equal [recent, scheduled, due_since].map(&:id).sort, kept.sort
+          refute_includes kept, created_before.id
+          refute_includes kept, due_before.id
+        end
+      end
     end
   end
 end

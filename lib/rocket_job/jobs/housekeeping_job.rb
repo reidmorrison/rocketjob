@@ -59,10 +59,17 @@ module RocketJob
         end
         destroy_jobs(RocketJob::Job.failed.where(completed_at: {"$lte" => failed_retention.seconds.ago})) if failed_retention
         destroy_jobs(RocketJob::Job.paused.where(completed_at: {"$lte" => paused_retention.seconds.ago})) if paused_retention
-        destroy_jobs(RocketJob::Job.queued.where(created_at: {"$lte" => queued_retention.seconds.ago})) if queued_retention
+        destroy_jobs(overdue_queued_jobs(queued_retention.seconds.ago)) if queued_retention
       end
 
       private
+
+      # Returns [Mongoid::Criteria] the queued jobs that have been due to run since before the supplied time: created
+      # then, without a time to run, or with a time to run before then. Not a scheduled job that is not due yet, such as
+      # the next run of a monthly cron job, or a job that waits to be retried, however long ago it was created.
+      def overdue_queued_jobs(time)
+        RocketJob::Job.queued.any_of({run_at: nil, created_at: {"$lte" => time}}, {run_at: {"$lte" => time}})
+      end
 
       # Destroys each job that the supplied query finds, with its slices, see RocketJob::Batch::StateMachine#cleanup!.
       #
