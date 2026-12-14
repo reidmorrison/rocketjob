@@ -232,7 +232,7 @@ module RocketJob
           #   field :score, :type => Integer, :default => 0
           #
           # @param [ Symbol ] name The name of the field.
-          # @param [ Hash ] options The options to pass to the field.
+          # @param [ Hash ] options The options to pass to the field, which are left unchanged.
           #
           # @option options [ Class ] :type The type of the field.
           # @option options [ String ] :label The label for the field.
@@ -243,7 +243,8 @@ module RocketJob
           #   see #display_attributes. Always true for a field of type IOStreams::Path.
           #
           # @return [ Field ] The generated field
-          def field(name, options)
+          def field(name, options = {})
+            options = options.dup
             if (options.delete(:user_editable) == true) && !user_editable_fields.include?(name.to_sym)
               self.user_editable_fields += [name.to_sym]
             end
@@ -261,6 +262,7 @@ module RocketJob
               self.rocket_job_restart_attributes += [name.to_sym]
             end
 
+            # Passes on the copy of the options, without those handled above.
             super
           end
 
