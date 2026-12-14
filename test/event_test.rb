@@ -269,6 +269,35 @@ class EventTest < Minitest::Test
 
           assert_predicate RocketJob::Event, :collection_exists?
         end
+
+        it "changes the retention of an existing TTL index to event_retention_seconds" do
+          RocketJob::Event.create_polling_collection
+          RocketJob::Event.stub(:event_retention_seconds, 120) do
+            RocketJob::Event.create_polling_collection
+          end
+
+          assert_equal 120, created_at_index["expireAfterSeconds"]
+        end
+
+        it "makes a TTL index of an index on created_at without one, as Rocket Job's index declaration created" do
+          RocketJob::Event.collection.indexes.create_one({created_at: 1}, background: true)
+
+          RocketJob::Event.create_polling_collection
+
+          assert_equal RocketJob::Event.event_retention_seconds, created_at_index["expireAfterSeconds"]
+        end
+
+        it "keeps the TTL index when the indexes of the models are created, before or after it" do
+          RocketJob::Event.create_indexes
+          RocketJob::Event.create_polling_collection
+          RocketJob::Event.create_indexes
+
+          assert_equal RocketJob::Event.event_retention_seconds, created_at_index["expireAfterSeconds"]
+        end
+
+        def created_at_index
+          RocketJob::Event.collection.indexes.find { |index| index["key"] == {"created_at" => 1} }
+        end
       end
 
       describe ".poll_once" do

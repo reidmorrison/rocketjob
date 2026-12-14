@@ -12,13 +12,15 @@ module RocketJob
 
     ALL_EVENTS = "*".freeze
 
-    # MongoDB OperationFailure code when the collection to create exists already, see .create_new_collection.
-    NAMESPACE_EXISTS = 48
-
-    # MongoDB OperationFailure codes that are safe to ignore when concurrently
-    # creating the polling collection and its TTL index:
-    #   48 NamespaceExists, 85 IndexOptionsConflict, 86 IndexKeySpecsConflict.
-    IGNORABLE_CREATE_CODES = [48, 85, 86].freeze
+    # MongoDB OperationFailure codes when creating the collection and its TTL index:
+    #   The collection exists already, see .create_new_collection.
+    NAMESPACE_EXISTS         = 48
+    #   An index on the same keys exists with other options, such as another expiry, see .create_ttl_index.
+    INDEX_OPTIONS_CONFLICT   = 85
+    #   An index of the same name exists on other keys, which is left as it is.
+    INDEX_KEY_SPECS_CONFLICT = 86
+    #   The index to drop no longer exists, see .drop_index.
+    INDEX_NOT_FOUND          = 27
 
     # Capped collection long polling interval.
     class_attribute :long_poll_seconds, instance_accessor: false
@@ -75,7 +77,9 @@ module RocketJob
     validates_presence_of :name
 
     store_in collection: "rocket_job.events"
-    index({created_at: 1}, background: true)
+    # Declares no index on created_at, since the polling strategy creates a TTL index on it, see
+    # .create_polling_collection, which an index declared here would conflict with when the indexes of the models are
+    # created, such as by `rake db:mongoid:create_indexes`, and the tailable cursor of the capped strategy uses none.
 
     # Add a subscriber for its events.
     # Returns a handle to the subscription that can be used to unsubscribe
@@ -189,17 +193,53 @@ module RocketJob
     end
 
     # Create the regular (non-capped) collection used by the polling strategy,
-    # along with a TTL index that expires old events.
+    # along with a TTL index that expires old events, see .create_ttl_index.
     #
     # Safe to call repeatedly: it never drops data, and tolerates the collection
     # and index already existing.
     def self.create_polling_collection
-      collection.client[collection_name].create unless collection_exists?
+      create_new_collection unless collection_exists?
+      create_ttl_index
+    end
+
+    # Creates the TTL index on created_at, which removes each event event_retention_seconds after it was created, and
+    # serves the polls, or gives the index on created_at that expiry when it has another, see .update_ttl_index.
+    def self.create_ttl_index
       collection.indexes.create_one({created_at: 1}, expire_after: event_retention_seconds)
     rescue Mongo::Error::OperationFailure => e
-      # Ignore "collection already exists" and "index already exists" races between
-      # multiple servers starting at once. Anything else is a real error.
-      raise(e) unless IGNORABLE_CREATE_CODES.include?(e.code)
+      case e.code
+      when INDEX_OPTIONS_CONFLICT
+        update_ttl_index
+      when INDEX_KEY_SPECS_CONFLICT
+        nil
+      else
+        raise(e)
+      end
+    end
+
+    # Gives the index on created_at, whose options differ, the expiry of event_retention_seconds: with collMod when it
+    # is a TTL index, such as one created with another retention, or else by creating it again as one, since collMod
+    # makes a TTL index of another index only from MongoDB 5.1. An index on created_at that is not a TTL index is the
+    # one that this model declared before v8, which creating the indexes of the models created, such as
+    # `rake db:mongoid:create_indexes`.
+    def self.update_ttl_index
+      index = collection.indexes.find { |spec| spec["key"] == {"created_at" => 1} }
+      if index&.key?("expireAfterSeconds")
+        collection.database.command(
+          collMod: collection_name.to_s,
+          index:   {keyPattern: {created_at: 1}, expireAfterSeconds: event_retention_seconds}
+        )
+      else
+        drop_index(index["name"]) if index
+        collection.indexes.create_one({created_at: 1}, expire_after: event_retention_seconds)
+      end
+    end
+
+    # Drops the named index, unless another server dropped it since.
+    def self.drop_index(name)
+      collection.indexes.drop_one(name)
+    rescue Mongo::Error::OperationFailure => e
+      raise(e) unless e.code == INDEX_NOT_FOUND
     end
 
     # Indefinitely poll a regular collection for new events.
