@@ -28,7 +28,8 @@ module RocketJob
         #
 
         # Breaks the :running state up into multiple sub-states:
-        #   :running -> :before -> :processing -> :after -> :complete
+        #   :running -> :before -> :processing -> :after
+        # It is cleared when the job completes, while a job that fails keeps it, which its retry resumes from.
         field :sub_state, type: Mongoid::StringifiedSymbol
 
         # While the before_batch callbacks run: the `record_count` and the upload state of each input category when

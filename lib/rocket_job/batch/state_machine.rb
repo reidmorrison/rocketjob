@@ -48,8 +48,8 @@ module RocketJob
         output_categories.each { |category| output(category).drop }
       end
 
-      # A batch job can only be processed:
-      # - Whilst Queued (before processing).
+      # A batch job can only be paused:
+      # - Whilst Queued (before processing), or already paused.
       # - During processing.
       #
       # I.e. Not during before_batch and after_batch.
