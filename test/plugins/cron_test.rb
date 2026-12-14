@@ -135,6 +135,25 @@ module Plugins
           assert_predicate scheduled_job, :queued?
           assert_equal "0 1 * * *", scheduled_job.cron_schedule
         end
+
+        it "keeps its cron schedule when the next instance cannot be created, so that a retry schedules it" do
+          job = CronJob.create!(cron_schedule: "0 1 * * *")
+
+          job.stub(:create_restart!, ->(**) { raise(ArgumentError, "The next instance is not valid") }) do
+            assert_raises(ArgumentError) { job.start! }
+          end
+
+          assert_equal "0 1 * * *", CronJob.find(job.id).cron_schedule
+          assert_equal 1, CronJob.count
+
+          job.fail!
+          job.retry!
+          job.start!
+
+          assert_nil CronJob.find(job.id).cron_schedule
+          assert_equal 2, CronJob.count
+          assert_equal "0 1 * * *", CronJob.where(:id.ne => job.id).first.cron_schedule
+        end
       end
 
       describe "#perform_now" do
