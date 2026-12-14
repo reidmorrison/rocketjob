@@ -49,7 +49,7 @@ module RocketJob
               return true if slice.fail_on_exception!(re_raise_exceptions) { rocket_job_batch_throttled?(slice, worker) }
               next if slice.failed?
 
-              slice.fail_on_exception!(re_raise_exceptions) { rocket_job_process_slice(slice, worker.name) }
+              slice.fail_on_exception!(re_raise_exceptions) { rocket_job_process_slice(slice) }
               # A slice callback, or `#perform`, can fail, pause or abort the job.
               break unless running?
             elsif record_count && fail_on_exception!(re_raise_exceptions) { rocket_job_batch_complete?(worker.name) }
@@ -94,7 +94,7 @@ module RocketJob
 
         RocketJob::Metrics.throttled(rocket_job_class_name, throttle.name)
         # Restore retrieved slice so that other workers can process it later.
-        slice.set(worker_name: nil, state: :queued, started_at: nil)
+        input.give_back(slice)
         worker.add_to_current_filter(throttle.extract_filter(self, slice))
         rocket_job_set_throttled(throttle.extract_description(self, slice))
         true
@@ -137,12 +137,12 @@ module RocketJob
       # Once the slice has been successfully processed it will be removed from the input collection
       # Returns [Integer] the number of records successfully processed
       #
-      # A before_slice callback can fail, pause or abort the job, which leaves the slice unprocessed: the input requeues
-      # it, as the slice of the named worker, which claimed it, to be processed once the job runs again, such as after
-      # it is retried or resumed.
+      # A before_slice callback can fail, pause or abort the job, which leaves the slice unprocessed: it is queued
+      # again, as it was before its worker claimed it, to be processed once the job runs again, such as after it is
+      # retried or resumed.
       #
       # Records how long the slice took, see RocketJob::Metrics.slice, unless it was given back.
-      def rocket_job_process_slice(slice, worker_name, &block)
+      def rocket_job_process_slice(slice, &block)
         @rocket_job_slice = slice
         count             = 0
 
@@ -162,8 +162,9 @@ module RocketJob
           # TODO: Add option to complete slice instead of destroying it to retain input data.
           slice.destroy
         else
-          # As it was before this worker claimed it, see Sliced::Input#next_slice.
-          input.requeue_running(worker_name)
+          # As a throttled slice is given back: only this slice, rather than the running slices of every worker whose
+          # name starts with this one's.
+          input.give_back(slice)
         end
         count
       ensure

@@ -7,6 +7,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Breaking changes
 
+- `upload` of a Range, such as `upload(200..421, columns: [:id])`, raises `ArgumentError` for `columns:` before it
+  uploads anything, where Rocket Job 7 ignored it, since a range has no columns: it uploads one `[first_id, last_id]`
+  record per slice. Remove `columns:` from the upload of a range.
 - The cells of a spreadsheet, such as `.xlsx`, are uploaded into an input category without the cleaning of the text
   of a file, since IOStreams makes their CSV text itself: a tab in a cell is kept, where Rocket Job 7 removed it, as
   a category in a format such as CSV removes each non-printable character of the text of a file.
@@ -489,7 +492,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   its worker, which went on to claim each other queued slice of the job the same way, running their `before_slice`
   callbacks, and since neither `resume!` nor `retry!` requeues a running slice, the job then stayed `running` until
   the server whose worker claimed them went away. The worker now stops working on the job once it is no longer
-  running, and such a slice is not recorded in the `rocket_job.slice.duration` metric until it is processed.
+  running, and such a slice is not recorded in the `rocket_job.slice.duration` metric until it is processed. Such a
+  slice, or a throttled one, goes back only while its worker still holds it, rather than also once another server
+  requeued it and another worker claimed it, such as when it destroyed the server of the worker as a zombie.
 - A batch job keeps the `retry` and `requeue` callbacks registered before it includes `RocketJob::Batch`, such as the
   `after_retry` callbacks of its parent class, or the `before_retry` callback of `RocketJob::Plugins::ProcessingWindow`
   when that plugin is included first, so that a job retried outside its processing window waits for the next one,
@@ -503,14 +508,12 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   the job runs, in the format of the category's `file_name` at that time, otherwise CSV, and are downloaded as they
   were written, so that `download("out.psv")` wrote a PSV header row above CSV rows, and `download("out.json")` wrote
   CSV rows into a JSON file. The message names both formats, and says to set the output category's `file_name` before
-  the job runs, or to download into a file of the format written. The category keeps the `file_name` it had.
+  the job runs, or to download into a file of the format written. The category keeps the `file_name` it had. It also
+  raises when the category's format was changed since its rows were written, and says to set the format back.
 - `RocketJob::Batch::ThrottleWindows` throttles the slices of a job with only a secondary window outside that window,
   such as a job whose `primary_schedule` or `primary_duration` was cleared in Mission Control. It never throttled
   them, since it only looked at the secondary window outside the primary one. Slices are throttled outside every
   window that has both a schedule and a duration, and never without one.
-- `upload` of a Range, such as `upload(200..421, columns: [:id])`, raises `ArgumentError` for `columns:` before it
-  uploads anything, rather than ignoring it, since a range has no columns: it uploads one `[first_id, last_id]` record
-  per slice.
 - The records that the block of `upload` writes before it breaks out with `break` are added to the job's
   `record_count`, as when the block ends. They were kept in the input without being counted, so that a job with no
   other upload, whose `record_count` stayed `nil`, never completed. `upload` still returns what `break` gives, as Ruby

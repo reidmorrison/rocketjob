@@ -130,6 +130,12 @@ module RocketJob
         @indexes_created = true
       end
 
+      # Returns the records of the first slice that holds any, in `_id` order, such as to check the format they were
+      # written in, see RocketJob::Category::Output#check_download, or nil when no slice holds records.
+      def first_records
+        detect { |slice| slice.size.positive? }&.records
+      end
+
       # Forward additional methods.
       def_instance_delegators :@all, :collection, :count, :delete_all, :find, :nor, :not, :or, :to_a, :where
 

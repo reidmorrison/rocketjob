@@ -214,6 +214,9 @@ module Batch
       field :stop_with, type: String
       field :before_slice_calls, type: Integer, default: 0
 
+      # Called before the event is fired, such as to do what another server does meanwhile.
+      attr_accessor :before_stop
+
       before_slice :stop_job
 
       def perform(record)
@@ -226,6 +229,7 @@ module Batch
         self.before_slice_calls += 1
         event                    = stop_with
         self.stop_with           = nil
+        before_stop&.call
         public_send("#{event}!") if event
       end
     end
@@ -831,6 +835,35 @@ module Batch
 
             assert_predicate job, :completed?, -> { job.as_document.ai }
             assert_equal %w[a b c], job.output.flat_map(&:to_a)
+          end
+
+          it "gives back only its own slice, rather than the slices of a worker on a server named as it is" do
+            other = job.input.last
+            other.set(state: :running, worker_name: "rj:1:0", started_at: Time.now)
+            job.stop_with = "pause"
+
+            refute job.rocket_job_work(RocketJob::Worker.new(id: 1, server_name: "rj"), false)
+            other.reload
+
+            assert_predicate other, :running?
+            assert_equal "rj:1:0", other.worker_name
+            assert_equal({"queued" => 2, "running" => 1}, job.slices_left)
+          end
+
+          it "does not give back its slice once another worker claimed it, such as once its server was a zombie" do
+            job.stop_with = "pause"
+            # Before the callback pauses the job, another server destroys this worker's server as a zombie, which
+            # requeues its slices, and a worker of that server claims this slice.
+            job.before_stop = lambda do
+              job.input.requeue_running("rj")
+              job.input.next_slice("other:0")
+            end
+
+            refute job.rocket_job_work(RocketJob::Worker.new(id: 1, server_name: "rj"), false)
+            slice = job.input.first
+
+            assert_predicate slice, :running?
+            assert_equal "other:0", slice.worker_name
           end
 
           it "keeps no slice when the job is aborted" do

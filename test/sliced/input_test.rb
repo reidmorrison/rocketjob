@@ -530,6 +530,28 @@ module Sliced
         end
       end
 
+      describe "#give_back" do
+        it "gives back a slice that its worker still holds, as it was before the claim" do
+          input << input.new(records: %w[hello])
+          slice = input.next_slice(worker_name)
+
+          assert_equal 1, input.give_back(slice).modified_count
+          assert_equal 1, input.queued.count
+          assert_nil input.first.worker_name
+          assert_nil input.first.started_at
+        end
+
+        it "does not give back a slice that another worker claimed since" do
+          input << input.new(records: %w[hello])
+          slice = input.next_slice(worker_name)
+          input.requeue_running(nil)
+          input.next_slice("other")
+
+          assert_equal 0, input.give_back(slice).modified_count
+          assert_equal ["other"], input.running.collect(&:worker_name)
+        end
+      end
+
       describe "#next_slice" do
         it "return the next available slice" do
           assert_nil input.next_slice(worker_name)
