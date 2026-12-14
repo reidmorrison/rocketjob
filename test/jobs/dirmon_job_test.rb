@@ -244,6 +244,20 @@ module Jobs
           assert_predicate dirmon_entry.reload, :failed?
           assert_equal "Errno::EACCES", dirmon_entry.exception.class_name
         end
+
+        {
+          "cannot list its files, such as HTTP" => NotImplementedError.new("each_child is not implemented for HTTP"),
+          "needs a gem that is not installed"   => LoadError.new("Please install the gem 'net-sftp'")
+        }.each_pair do |reason, error|
+          it "fails the entry when its storage #{reason}" do
+            dirmon_entry.stub(:each, -> { raise error }) do
+              dirmon_job.send(:check_entry, dirmon_entry, {})
+            end
+
+            assert_predicate dirmon_entry.reload, :failed?
+            assert_equal error.class.name, dirmon_entry.exception.class_name
+          end
+        end
       end
 
       describe "#check_directories" do
@@ -256,6 +270,23 @@ module Jobs
           result = dirmon_job.send(:check_directories)
 
           assert_equal 0, result.count
+        end
+
+        it "scans the other entries when the storage of an entry cannot list its files, which fails that entry" do
+          https = RocketJob::DirmonEntry.new(
+            name:              "https",
+            pattern:           "https://example.org/files/*.csv",
+            job_class_name:    "Jobs::DirmonJobTest::TestJob",
+            archive_directory: archive_directory
+          )
+          https.enable!
+          create_file("#{directory}/abc/file1", 5)
+
+          result = dirmon_job.send(:check_directories)
+
+          assert_equal [5], result.values
+          assert_predicate https.reload, :failed?
+          assert_equal "NotImplementedError", https.exception.class_name
         end
 
         it "collect new files without enqueuing them" do

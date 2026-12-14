@@ -79,7 +79,9 @@ module RocketJob
         dirmon_entry.storage_available!
       rescue IOStreams::Errors::Unavailable => e
         dirmon_entry.storage_unavailable!(worker_name, e)
-      rescue StandardError => e
+      rescue StandardError, NotImplementedError, LoadError => e
+        # Also the storage of a pattern that cannot list its files, such as HTTP, or that needs a gem that is not
+        # installed, such as net-sftp, whose errors are not a StandardError, so that the next entries are still scanned.
         logger.error(
           "Dirmon Entry: #{dirmon_entry.id} failed. Moved to `failed` state to prevent processing again without manual intervention.", e
         )
