@@ -64,6 +64,24 @@ module RocketJob
         @records = [compressed_records + self.class.to_binary(records, text_format: text_format, text_encoding: text_encoding)]
       end
 
+      # Appends the supplied record. Once this slice has been read back its records are compressed, so the record is
+      # compressed after them, see #append_records.
+      #
+      # Returns self, so that appends can be chained.
+      def <<(record)
+        return super unless @compressed
+
+        append_records([record])
+        self
+      end
+
+      # Replaces the records of this slice with the supplied records, which are compressed when it is saved, also once
+      # it has been read back, when the records that they replace were compressed.
+      def records=(records)
+        super
+        @compressed = false
+      end
+
       private
 
       # Reads back the records as the BZip2 compressed data, which is downloaded as it is.
