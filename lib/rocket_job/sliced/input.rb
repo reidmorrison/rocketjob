@@ -27,6 +27,15 @@ module RocketJob
         where(upload_id: upload_id).delete_all
       end
 
+      # Inserts the supplied records as one slice, as they are, or the supplied slice, with the supplied upload id, see
+      # Slice#upload_id, once the indexes that workers claim slices by exist, as #upload creates them. Returns the slice.
+      def upload_slice(records, upload_id: nil)
+        create_indexes
+        slice           = records.is_a?(Slice) ? records : new(records: records)
+        slice.upload_id = upload_id if upload_id
+        insert(slice)
+      end
+
       # Uploads the documents of the supplied Mongoid criteria, read with the driver of MongoDB without building a model
       # for each one, as the rows of the fields, by default its `_id`, which the supplied input category writes, see
       # Category::Input#write_rows: in its format, after the names of the fields, otherwise the value of the field of

@@ -270,8 +270,12 @@ module RocketJob
       #
       # Note:
       #   Not thread-safe. Only call from one thread at a time
+      #
+      # Note:
+      #   A slice uploaded while the before_batch callbacks run is removed when the job is retried, as the slices of
+      #   any other upload are, see #rocketjob_undo_before_batch.
       def upload_slice(slice, category: :main)
-        input(category).insert(slice)
+        input(category).upload_slice(slice, upload_id: rocketjob_upload_id)
         rocketjob_add_record_count(slice.size)
       end
 
