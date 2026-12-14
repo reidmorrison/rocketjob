@@ -823,6 +823,37 @@ class DirmonEntryTest < Minitest::Test
           end
         end
 
+        describe "of an SFTP pattern with a user name, whose files IOStreams lists without it" do
+          # Returns [Array<String>] the files that the entry yields of the supplied files, which IOStreams lists.
+          def files_of(*names)
+            listed = names.map { |name| IOStreams.path("sftp://sftp.example.org#{name}", username: "acme") }
+            files  = []
+            IOStreams.stub(:each_child, ->(_pattern, &block) { listed.each { |path| block.call(path) } }) do
+              dirmon_entry.each { |path| files << path.path }
+            end
+            files
+          end
+
+          {
+            "sftp://acme@sftp.example.org/archive/in/**/*"        => "/archive/in",
+            "sftp://acme@sftp.example.org/archive/my%20in/**/*.*" => "/archive/my in"
+          }.each_pair do |pattern, directory|
+            it "skips only its archived files, though it starts within a directory named as its archive directory: #{pattern}" do
+              dirmon_entry.pattern           = pattern
+              dirmon_entry.archive_directory = "archive"
+
+              assert_equal ["#{directory}/orders.csv"], files_of("#{directory}/orders.csv", "#{directory}/archive/1_orders.csv")
+            end
+          end
+
+          it "skips the files in an absolute archive directory with the user name" do
+            dirmon_entry.pattern           = "sftp://acme@sftp.example.org/in/**/*"
+            dirmon_entry.archive_directory = "sftp://acme@sftp.example.org/in/done"
+
+            assert_equal ["/in/orders.csv"], files_of("/in/orders.csv", "/in/done/1_orders.csv")
+          end
+        end
+
         it "skips the files in an absolute archive directory, but not in a directory whose name starts with its name" do
           Dir.mktmpdir do |dir|
             dir = File.realpath(dir)

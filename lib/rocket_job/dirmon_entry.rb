@@ -361,37 +361,50 @@ module RocketJob
     # `/srv/archive/incoming/*.csv`, does not make its files archived, nor does a file or directory whose name only
     # starts with the same characters, such as `archived_orders.csv` or `archive_2026`.
     def archived?(path, archives, starts)
-      return archives.any? { |archive| within?(path, archive) } if archives
+      return archives.any? { |archive| name_within(path, archive) } if archives
 
-      directory = path.directory.to_s.delete_suffix("/")
-      start     = starts.find { |start_directory| within?(directory, start_directory) }
-      directory = directory.delete_prefix(start.delete_suffix("/")) if start
-      "#{directory}/".include?("/#{archive_name}/")
+      directory = path.directory
+      names     = starts.lazy.filter_map { |start| name_within(directory, start) }.first || directory.to_s
+      "/#{names}/".include?("/#{archive_name}/")
     end
 
-    # Returns [Array<String>] the directory that the pattern starts in, before its first wildcard, as it is written
-    # and by its real path, see #absolute_archive_directories, since the files that a scan finds are compared by
-    # their real paths.
+    # Returns [String] the name of the supplied path relative to the supplied directory, such as `archive` for
+    # `sftp://host/in/archive` in `sftp://user@host/in`, empty for the directory itself, or nil when the path is not
+    # within the directory, or is in another store. IOStreams compares them, since it knows which parts of a name
+    # identify a file: their stores and their decoded names, without the user name of a url, which the files that it
+    # lists do not have, see IOStreams::Path#relative_path_from.
+    def name_within(path, directory)
+      name = path.relative_path_from(directory)
+      return if name == ".." || name.start_with?("../")
+
+      name == "." ? "" : name
+    rescue ArgumentError
+      nil
+    end
+
+    # Returns [Array<IOStreams::Path>] the directory that the pattern starts in, before its first wildcard, as it is
+    # written and by its real path, see #absolute_archive_directories, since the files that a scan finds are compared
+    # by their real paths.
     def pattern_directories
       fixed     = pattern.to_s[/\A[^*?\[{]*/]
-      directory = fixed.end_with?("/") ? fixed.delete_suffix("/") : File.dirname(fixed)
-      [directory, real_directory(IOStreams.path(directory))].compact.uniq
+      directory = IOStreams.path(fixed.end_with?("/") ? fixed.delete_suffix("/") : File.dirname(fixed))
+      [directory, real_directory(directory)].compact.uniq
     end
 
-    # Returns [Array<String>] an absolute `archive_directory`, as it is set and by its real path, since the files that
-    # a scan finds are compared by their real paths, such as when it is reached through a symbolic link, or nil when it
-    # is relative.
+    # Returns [Array<IOStreams::Path>] an absolute `archive_directory`, as it is set and by its real path, since the
+    # files that a scan finds are compared by their real paths, such as when it is reached through a symbolic link, or
+    # nil when it is relative.
     def absolute_archive_directories
       archive = IOStreams.path(archive_name)
       return if archive.relative?
 
-      [archive.to_s, real_directory(archive)].compact.uniq
+      [archive, real_directory(archive)].compact.uniq
     end
 
-    # Returns [String] the real path of the supplied directory, or nil when it does not exist yet, or its store has
-    # no real paths.
+    # Returns [IOStreams::Path] the real path of the supplied directory, or nil when it does not exist yet, or its store
+    # has no real paths.
     def real_directory(path)
-      path.realpath.to_s
+      path.realpath
     rescue StandardError, NotImplementedError
       nil
     end
