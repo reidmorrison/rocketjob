@@ -205,16 +205,29 @@ class SupervisorTest < Minitest::Test
         assert_predicate server.reload, :running?
       end
 
-      it "shuts down gracefully when the server document is destroyed" do
-        stub_run_environment do
-          raiser = -> { RocketJob::Server.find("000000000000000000000000") }
-          supervisor.stub(:supervise_pool, raiser) do
-            # Should rescue Mongoid::Errors::DocumentNotFound internally.
-            supervisor.run
-          end
-        end
+      describe "when another server destroys its server" do
+        include SemanticLogger::Test::Minitest
 
-        assert_predicate server.reload, :running?
+        it "goes down without an error, and without waiting for its workers" do
+          stop_called = false
+          events      = semantic_logger_events do
+            stub_run_environment do
+              # As when another server destroys this one as a zombie, before this one refreshes its heartbeat.
+              destroyed = lambda do
+                RocketJob::Server.where(id: server.id).delete
+                server.refresh(0)
+              end
+              supervisor.stub(:supervise_pool, destroyed) do
+                supervisor.stub(:stop!, -> { stop_called = true }) do
+                  supervisor.run
+                end
+              end
+            end
+          end
+
+          refute stop_called, "Expected no wait for the workers, whose jobs the other server requeued"
+          assert(events.any? { |event| event.message == "Server has been destroyed. Going down hard!" })
+        end
       end
 
       describe "when an unexpected exception occurs" do
