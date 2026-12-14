@@ -9,7 +9,7 @@ across thousands of workers, spilling from memory to disk so very large files ne
 
 Full documentation is at **[rocketjob.reidmorrison.com](https://rocketjob.reidmorrison.com/)**.
 
-![Rocket Job](https://rocketjob.reidmorrison.com/images/rocket/rocket-icon-512x512.png)
+![Rocket Job](https://rocketjob.reidmorrison.com/images/rocket.png)
 
 ## Documentation
 
@@ -46,7 +46,7 @@ The documentation site lives in [`docs/`](docs/) as Jekyll markdown. To preview 
 ~~~bash
 cd docs
 bundle update
-jekyll serve
+bundle exec jekyll serve
 ~~~
 
 Then open [http://127.0.0.1:4000](http://127.0.0.1:4000) and edit the files under `docs/`.
