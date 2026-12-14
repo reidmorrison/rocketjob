@@ -160,7 +160,7 @@ Rocket Job stores all job data in [MongoDB](https://mongodb.com). The easiest wa
 is Docker:
 
 ~~~bash
-docker run --name rocketjob_mongo -p 27017:27017 -d mongo:6.0
+docker run --name rocketjob_mongo -p 27017:27017 -d mongo:8.0
 ~~~
 
 ### 2. Install the gem

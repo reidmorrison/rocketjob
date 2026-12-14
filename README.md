@@ -13,10 +13,10 @@ Full documentation is at **[rocketjob.reidmorrison.com](https://rocketjob.reidmo
 
 ## Documentation
 
-* [Introduction](https://rocketjob.reidmorrison.com/) &mdash; what Rocket Job is and why it exists
+* [Introduction](https://rocketjob.reidmorrison.com/): what Rocket Job is and why it exists
 * [Installation](https://rocketjob.reidmorrison.com/installation.html)
-* [Programmer's Guide](https://rocketjob.reidmorrison.com/guide.html) &mdash; simple jobs
-* [Batch Guide](https://rocketjob.reidmorrison.com/batch.html) &mdash; parallel batch jobs
+* [Programmer's Guide](https://rocketjob.reidmorrison.com/guide.html): simple jobs
+* [Batch Guide](https://rocketjob.reidmorrison.com/batch.html): parallel batch jobs
 * [Included Jobs](https://rocketjob.reidmorrison.com/jobs.html) and [Directory Monitor](https://rocketjob.reidmorrison.com/dirmon.html)
 * [Events](https://rocketjob.reidmorrison.com/events.html)
 * [Web UI (Mission Control)](https://rocketjob.reidmorrison.com/mission_control.html)

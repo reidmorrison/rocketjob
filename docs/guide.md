@@ -1779,13 +1779,15 @@ bundle exec rocketjob --where '{"priority":{"$lte":25}}'
 | `-l`, `--log_level LEVEL`       | Log level: `trace`, `debug`, `info`, `warn`, `error`, or `fatal`.
 | `-f`, `--log_file FILE`         | Standalone only: log file to write to. Default: `log/<environment>.log`.
 | `--pidfile PATH`                | Write a pidfile to PATH.
-| `-m`, `--mongo FILE`            | Standalone only: Mongoid config file. Default: `config/mongoid.yml`.
-| `-s`, `--symmetric-encryption FILE` | Standalone only: Symmetric Encryption config file. Default: `config/symmetric-encryption.yml`.
+| `-m`, `--mongo FILE`            | Mongoid config file, read when Mongoid has no configuration. Default: `config/mongoid.yml`.
+| `-s`, `--symmetric-encryption FILE` | Symmetric Encryption config file, read with the Mongoid config file. Default: `config/symmetric-encryption.yml`.
 | `-v`, `--version`               | Print the Rocket Job version.
+| `-h`, `--help`                  | Print these options.
 
-The options marked "Standalone only" apply to a server that runs without Rails. In a Rails
-application, Rails Semantic Logger chooses the log file, and Mongoid and Symmetric Encryption load
-their own configuration files.
+The option marked "Standalone only" applies to a server that runs without Rails: in a Rails
+application, Rails Semantic Logger chooses the log file. Mongoid and Symmetric Encryption load
+their own configuration files in a Rails application too, so a server reads the files of `-m` and
+`-s` without Rails, or when Rails configured no Mongoid client.
 
 ### Managing running servers
 
