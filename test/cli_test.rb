@@ -271,7 +271,7 @@ class CLITest < Minitest::Test
         assert_equal [:default, "production"], groups
       end
 
-      it "stops as it starts when a gem of the bundle cannot be loaded, whose LoadError Bundler 2.5 raises as it is" do
+      it "stops as it starts when a gem of the bundle cannot be loaded, whose LoadError Bundler before 2.6 raises as it is" do
         error    = LoadError.new("cannot load such file -- native_extension")
         log_file = File.join(Dir.tmpdir, "rocketjob_cli_test.log")
         cli      = RocketJob::CLI.new(["--quiet", "--environment", "production", "--log_file", log_file])
