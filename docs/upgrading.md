@@ -491,6 +491,16 @@ A batch job holds a `started_at` only when it was paused while it ran, so it nee
 whose class sets `self.pausable = true` can be paused while it runs too, and then keeps its
 `started_at` to resume to `running`: check by hand those of its paused jobs that v7 paused while queued.
 
+### perform_now does not save a Cron or ProcessingWindow job
+
+`perform_now` runs a job that includes `RocketJob::Plugins::Cron` or
+`RocketJob::Plugins::ProcessingWindow` in memory, without saving it, as it runs any other job. v7 saved
+such a job: a Cron job then scheduled its next run, and a ProcessingWindow job outside its processing
+window was saved and queued rather than run. So a Cron job run with `perform_now`, such as from a
+console or a test, no longer schedules its next run, and a ProcessingWindow job runs at once, also
+outside its window. Use `create!` where the next run is to be scheduled, or the job is to wait for its
+window, see [Running a job in a console](guide.html#running-a-job-in-a-console).
+
 ### Declare what perform receives with an input contract
 
 A batch job can now declare the fields that `perform` needs, and their types, with `input_contract`,
