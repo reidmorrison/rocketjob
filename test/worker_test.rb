@@ -347,9 +347,17 @@ class WorkerTest < Minitest::Test
 
     describe "#random_wait_interval" do
       it "returns random value between 0 and max_poll_seconds" do
-        assert seconds = worker.random_wait_interval
-        assert_operator seconds, :>=, 0, seconds
-        assert_operator seconds, :<=, RocketJob::Config.max_poll_seconds, seconds
+        intervals = RocketJob::Config.stub(:max_poll_seconds, 0.5) do
+          Array.new(100) { worker.random_wait_interval }
+        end
+
+        intervals.each do |seconds|
+          assert_kind_of Float, seconds
+          assert_operator seconds, :>=, 0, seconds
+          assert_operator seconds, :<, 0.5, seconds
+        end
+        # Fractions of a second, rather than whole seconds, which for a poll interval below a second are always 0.
+        assert_operator intervals.uniq.size, :>, 1, intervals
       end
     end
 

@@ -338,7 +338,7 @@ module RocketJob
 
     # Returns [Float] a randomized poll interval in seconds up to the maximum configured poll interval.
     def random_wait_interval
-      rand(Config.max_poll_seconds * 1000) / 1000
+      rand * Config.max_poll_seconds
     end
   end
 end
