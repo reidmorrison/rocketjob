@@ -80,6 +80,21 @@ module Sliced
         end
       end
 
+      describe "#first_records" do
+        it "returns the records of the first slice that holds any, in id order, rather than in the order stored" do
+          @first.destroy
+          slices.create!(id: 0, records: [])
+
+          assert_equal %w[more records and more], slices.first_records.to_a
+        end
+
+        it "is nil when no slice holds records" do
+          slices.delete_all
+
+          assert_nil slices.first_records
+        end
+      end
+
       describe "#last" do
         it "return the last slice" do
           assert slice = slices.last

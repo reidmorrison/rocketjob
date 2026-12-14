@@ -60,6 +60,32 @@ module RocketJob
         writer.records
       end
 
+      # Raises ArgumentError when the rows of the supplied output collection, see RocketJob::Sliced::Output, were written
+      # in another format than this category writes now, see #output_format, since its rows are downloaded as they were
+      # written, after the header row of this category's format. Such as for `format: :auto`, whose rows are written in
+      # the format of this category's file name while the job runs, otherwise CSV, when a download names a file of
+      # another format. Each slice of rows knows its format, see IOStreams::Slice#format: the first slice with records is
+      # asked, which holds lines rather than rows when Rocket Job 7 wrote it, or when it is binary, which are not
+      # checked.
+      def check_download(output)
+        return unless tabular?
+
+        rows = output.first_records
+        return unless rows.is_a?(IOStreams::Slice)
+
+        written = rows.format.to_s
+        return if written == output_format.to_s
+
+        advice =
+          if format == :auto
+            "set the output category's file_name before the job runs, or download into a #{written} file"
+          else
+            "set the output category's format back to :#{written}"
+          end
+        raise(ArgumentError, "Output category #{name}: its rows were written in the #{written} format, so they cannot " \
+                             "be downloaded in the #{output_format} format: #{advice}")
+      end
+
       # Returns [Symbol] this category's format, or for :auto, the format of its file name, otherwise CSV.
       def output_format
         return format unless format == :auto

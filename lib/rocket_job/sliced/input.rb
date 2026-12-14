@@ -207,6 +207,17 @@ module RocketJob
         )
       end
 
+      # Gives back a slice that a worker claimed, see #next_slice, as it was before the claim, such as one that was
+      # throttled, or whose before_slice callback paused the job, so that a worker claims it once the job runs again.
+      # Only while that worker still holds it: once another server requeued it, such as when it destroyed the server of
+      # that worker as a zombie, see #requeue_running, another worker can be processing it.
+      def give_back(slice)
+        running.where(_id: slice.id, worker_name: slice.worker_name).update_all(
+          "$unset" => {worker_name: nil, started_at: nil},
+          "$set"   => {state: "queued"}
+        )
+      end
+
       # Claims and returns the next queued slice for this worker.
       # Returns nil if there are currently no queued slices.
       #

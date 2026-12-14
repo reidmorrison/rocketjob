@@ -66,6 +66,16 @@ module Batch
         end
       end
 
+      it "says to set the format back when the rows were written in a format that the category set" do
+        job.output_category.format = :csv
+        run_job
+        job.output_category.format = :psv
+
+        error = assert_raises(ArgumentError) { job.download(StringIO.new) }
+        assert_equal "Output category main: its rows were written in the csv format, so they cannot be downloaded in " \
+                     "the psv format: set the output category's format back to :csv", error.message
+      end
+
       it "keeps the file_name it had when a download raises for the format of its file" do
         IOStreams.temp_file("people", ".csv") do |csv_path|
           job.output_category.file_name = csv_path.to_s
