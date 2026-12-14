@@ -146,6 +146,47 @@ class SupervisorTest < Minitest::Test
       end
     end
 
+    describe ".run" do
+      # Runs Supervisor.run as the rocketjob command does, without trapping the signals of the test process, or
+      # running a server: returns the server that it ran.
+      def run_supervisor
+        ran = nil
+        RocketJob::Supervisor.stub(:register_signal_handlers, nil) do
+          RocketJob::Supervisor.stub(:new, ->(server) { Struct.new(:run).new(ran = server) }) do
+            RocketJob::Supervisor.run
+          end
+        end
+        ran
+      end
+
+      it "replaces the server of the same name that was killed before it could remove itself" do
+        zombie = RocketJob::Server.create!(
+          name:      RocketJob::Config.server_name,
+          state:     :running,
+          heartbeat: RocketJob::Heartbeat.new(updated_at: 5.minutes.ago)
+        )
+
+        ran = run_supervisor
+
+        assert_equal RocketJob::Config.server_name, ran.name
+        refute_equal zombie.id, ran.id
+        refute_predicate RocketJob::Server.where(id: zombie.id), :exists?, "Expected the zombie server to be destroyed"
+      end
+
+      it "does not start when a server of the same name is running" do
+        live = RocketJob::Server.create!(
+          name:      RocketJob::Config.server_name,
+          state:     :running,
+          heartbeat: RocketJob::Heartbeat.new(updated_at: Time.now)
+        )
+
+        error = assert_raises(ArgumentError) { run_supervisor }
+
+        assert_includes error.message, RocketJob::Config.server_name
+        assert_predicate RocketJob::Server.where(id: live.id), :exists?, "Must not destroy a running server"
+      end
+    end
+
     describe "#run" do
       it "starts the server and supervises the pool" do
         supervise_called = false

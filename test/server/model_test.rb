@@ -74,6 +74,52 @@ module Server
         end
       end
 
+      describe ".create_replacing_zombie!" do
+        after do
+          RocketJob::Job.delete_all
+        end
+
+        it "creates a server" do
+          server = RocketJob::Server.create_replacing_zombie!(name: "new:1")
+
+          assert_predicate server, :persisted?
+          assert_equal ["new:1"], RocketJob::Server.all.collect(&:name)
+        end
+
+        it "replaces a zombie server of the same name, and requeues its jobs" do
+          zombie = create_server(name: "host:1", state: :running, heartbeat_at: 5.minutes.ago)
+          job    = RocketJob::Jobs::SimpleJob.create!(state: :running, started_at: Time.now, worker_name: "host:1:3")
+
+          server = RocketJob::Server.create_replacing_zombie!(name: "host:1")
+
+          assert_equal [server.id], RocketJob::Server.where(name: "host:1").collect(&:id)
+          refute_equal zombie.id, server.id
+          assert_predicate job.reload, :queued?
+        end
+
+        it "raises when a server of the same name is running, without destroying it" do
+          live = create_server(name: "host:1", state: :running, heartbeat_at: Time.now)
+
+          error = assert_raises(ArgumentError) { RocketJob::Server.create_replacing_zombie!(name: "host:1") }
+
+          assert_includes error.message, '"host:1"'
+          assert_equal [live.id], RocketJob::Server.all.collect(&:id)
+        end
+
+        it "raises when a server of the same name is created at the same time" do
+          RocketJob::Server.create_indexes
+          create_server(name: "host:1", state: :running, heartbeat_at: Time.now)
+          # As though the other server were created after this one looked for it.
+          none = RocketJob::Server.where(name: "none")
+
+          error = RocketJob::Server.stub(:where, none) do
+            assert_raises(ArgumentError) { RocketJob::Server.create_replacing_zombie!(name: "host:1") }
+          end
+
+          assert_includes error.message, '"host:1"'
+        end
+      end
+
       describe ".destroy_zombies" do
         it "destroys zombie servers and returns the count" do
           create_server(name: "alive", state: :running, heartbeat_at: Time.now)

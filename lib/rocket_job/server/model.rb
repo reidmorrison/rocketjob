@@ -12,8 +12,9 @@ module RocketJob
 
         # Unique Name of this server instance
         #   Default: `host name:PID`
-        # The unique name is used on re-start to re-queue any jobs that were being processed
-        # at the time the server unexpectedly terminated, if any
+        # The workers of this server are named after it, see RocketJob::Worker.worker_name, so that the jobs that they
+        # were running are requeued when it is destroyed. A server started under the name of a zombie server, see
+        # #zombie?, such as one restarted in the same container, replaces it, see .create_replacing_zombie!.
         field :name, type: String, default: -> { Config.server_name }
 
         # The maximum number of workers this server should start
@@ -36,6 +37,36 @@ module RocketJob
 
         # Requeue any jobs being worked by this server when it is destroyed
         before_destroy :requeue_jobs
+
+        # Returns [RocketJob::Server] a new server, as .create! does, after destroying the zombie server of the same
+        # name, see #zombie?, if there is one, which requeues its jobs.
+        #
+        # A server that is killed, such as by the out of memory killer, leaves its server behind, and one restarted
+        # under the same name, such as in a container with the same host name whose process is PID 1 again, or with
+        # the same `--name`, could not start while it is there, since the name of each server is unique.
+        #
+        # Raises [ArgumentError] when a server of the same name is running, since that is another server, such as one
+        # in another container with the same host name, which is never destroyed.
+        def self.create_replacing_zombie!(attributes = {})
+          server = new(attributes)
+          in_use = "Another server named #{server.name.inspect} is running. Give each server a unique name, see " \
+                   "--name, or, if that server is no longer running, start this one once it has missed its heartbeats " \
+                   "for #{zombie_seconds.round} seconds."
+          existing = where(name: server.name).first
+          if existing
+            raise(ArgumentError, in_use) unless existing.zombie?
+
+            logger.warn "Destroying zombie server #{existing.name}, and requeueing its jobs"
+            existing.destroy
+          end
+          server.save!
+          server
+        rescue Mongo::Error::OperationFailure => e
+          # A server of the same name was created since, see the unique index on the name.
+          raise(e) unless e.code == 11_000
+
+          raise(ArgumentError, in_use)
+        end
 
         # Destroy's all instances of zombie servers and requeues any jobs still "running"
         # on those servers.
