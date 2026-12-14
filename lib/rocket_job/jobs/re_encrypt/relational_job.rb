@@ -8,9 +8,9 @@
 # * This job will find any column in the database that starts with`encrypted_`.
 # * This means that temporary or other tables not part of the application tables will also be processed.
 # * Since it automatically finds and re-encrypts any column, new columns are handled without any manual intervention.
-if defined?(ActiveRecord) && defined?(SyncAttr)
+if defined?(ActiveRecord)
   require "active_record"
-  require "sync_attr"
+  require "concurrent"
 
   module RocketJob
     module Jobs
@@ -37,19 +37,31 @@ if defined?(ActiveRecord) && defined?(SyncAttr)
 
           # Returns [Hash] of table names with each entry being an array
           # of columns that start with encrypted_
-          sync_cattr_reader :encrypted_columns do
-            h = {}
-            connection.tables.each do |table|
-              columns = connection.columns(table)
-              columns.each do |column|
-                if column.name.start_with?("encrypted_")
-                  add_column = column.name
-                  (h[table] ||= []) << add_column if add_column
-                end
-              end
-            end
-            h
+          #
+          # Each job class finds them once, with its own connection, the first time that they are needed, also when
+          # several threads need them at the same time. When finding them raises an exception, they are found again
+          # the next time.
+          def self.encrypted_columns
+            delay = @encrypted_columns
+            delay.value!
+          rescue StandardError
+            # A Delay keeps the exception that its block raised, and raises it again every time.
+            reset_encrypted_columns if delay.rejected? && delay.equal?(@encrypted_columns)
+            raise
           end
+
+          # Forget the encrypted columns found, so that they are found again the next time that they are needed,
+          # such as after a migration adds an encrypted column.
+          def self.reset_encrypted_columns
+            @encrypted_columns = Concurrent::Delay.new { find_encrypted_columns }
+          end
+
+          def self.inherited(subclass)
+            super
+            subclass.reset_encrypted_columns
+          end
+
+          reset_encrypted_columns
 
           # Re-encrypt all `encrypted_` columns in the relational database.
           # Queues a Job for each table that needs re-encryption.
@@ -101,6 +113,22 @@ if defined?(ActiveRecord) && defined?(SyncAttr)
           def self.connection
             ActiveRecord::Base.connection
           end
+
+          def self.find_encrypted_columns
+            h = {}
+            connection.tables.each do |table|
+              columns = connection.columns(table)
+              columns.each do |column|
+                if column.name.start_with?("encrypted_")
+                  add_column = column.name
+                  (h[table] ||= []) << add_column if add_column
+                end
+              end
+            end
+            h
+          end
+
+          private_class_method :find_encrypted_columns
 
           private
 
