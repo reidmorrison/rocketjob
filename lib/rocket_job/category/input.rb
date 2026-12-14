@@ -160,14 +160,13 @@ module RocketJob
       # knows which record failed. The supplied record number is that of the first of records that are not the rows of a
       # slice, which IOStreams names in its error for one that it cannot parse, see #parse_saved_records.
       #
-      # Raises ArgumentError when this category was saved before Rocket Job v8 with an option that v8 removed, see
-      # Category::Base#check_removed_options, which is checked once for each instance of the category, rather than for
-      # each slice that a worker processes, since the options that a saved category holds do not change.
+      # Raises ArgumentError when this category was saved before Rocket Job v8 with an option that v8 removed that
+      # changes how its records are read, see #check_read_options.
       def parse_records(records, contract: nil, record_number: nil, &)
         return parse_saved_records(records, record_number: record_number, &) unless contract || records.is_a?(IOStreams::Slice)
         return parse_rows(records, &) if !contract && rows_parsed_alone?(records)
 
-        @removed_options_checked ||= check_removed_options || true
+        check_read_options
         stream = IOStreams.stream(records).schema(schema_descriptor)
         contract ? stream.as(contract).each_with_numbers(:record, skip_blanks: true, &) : stream.each_with_numbers(:hash, &)
       end
@@ -190,9 +189,11 @@ module RocketJob
       # error for a record that it cannot parse. A blank record, such as nil, "" or {}, is nil, as Rocket Job 7 parsed it,
       # whatever the format and columns, so IOStreams reads each run of records between them.
       #
-      # Raises ArgumentError when this category holds columns that are not the header row of a file, see
-      # #check_header_row, or for records that its format cannot read, such as the lines of CSV without columns or a
-      # schema, which name the keys of their records, or records of more than one kind, such as Strings and Hashes.
+      # Raises ArgumentError when this category was saved before Rocket Job v8 with an option that v8 removed that
+      # changes how its records are read, see #check_read_options, when it holds columns that are not the header row of
+      # a file, see #check_header_row, or for records that its format cannot read, such as the lines of CSV without
+      # columns or a schema, which name the keys of their records, or records of more than one kind, such as Strings and
+      # Hashes.
       def parse_saved_records(records, record_number: nil, &)
         kept = !tabular? || (format == :text && schema.blank?)
         return records.each { |record| yield(record, nil, nil) } if kept
@@ -201,7 +202,7 @@ module RocketJob
           return records.each { |record| yield(record.presence, nil, nil) }
         end
 
-        @removed_options_checked ||= check_removed_options || true
+        check_read_options
         check_header_row if columns.present? && schema.blank?
         parse_record_runs(records, record_number || 1, &)
       end
@@ -478,8 +479,9 @@ module RocketJob
       # :line
       #   The default, which had no effect, so it is dropped.
       # :array, or any other value
-      #   Kept, so that the next run of a scheduled job is still created, and its upload raises, see #check_upload, as a
-      #   worker does that reads its records in a format, see Category::Base#check_removed_options.
+      #   Kept, so that the next run of a scheduled job is still created, and its upload raises, see #check_upload, while
+      #   the workers still read the records that Rocket Job 7 uploaded into it, such as the Arrays of its :array mode,
+      #   see #check_read_options.
       #
       # The category, and so its job, is changed, as though it had been set: saving the job removes the `mode` from
       # the database, and saves the `validate_rows` that replaces it, so that it is read the same way, also once the
@@ -597,6 +599,20 @@ module RocketJob
       def check_contract(path, contract)
         check_removed_options
         path.dup.schema(schema_descriptor).as(contract).validate_contract!
+      end
+
+      # Raises ArgumentError when this category was saved before Rocket Job v8 with an option that v8 removed that
+      # changes how its records are read, see Category::Base#check_removed_options: every one but `mode`, since the
+      # records that Rocket Job 7 uploaded in its :array mode are read as any other, such as by a job that was running
+      # when its servers were upgraded, while an upload raises for it, see #check_upload.
+      #
+      # Checked once for each instance of the category, rather than for each slice that a worker processes, since the
+      # options that a saved category holds do not change.
+      def check_read_options
+        return if @read_options_checked
+
+        check_removed_options(attributes.except(*self.class.fields.keys, "mode"))
+        @read_options_checked = true
       end
 
       # The text that replaces each character that is not valid in the file's encoding, see #invalid_characters.
