@@ -97,13 +97,26 @@ module RocketJob
         return if expired? || !rocket_job_retry_on_fail?
 
         delay_seconds = rocket_job_retry_seconds_to_delay
-        logger.info "Job failed, automatically retrying in #{delay_seconds} seconds. Retry count: #{failure_count}"
+        # What retrying the job changes, to put back should the retry not be valid.
+        failed        = {
+          run_at:         run_at,
+          completed_at:   completed_at,
+          worker_name:    worker_name,
+          failed_at_list: failed_at_list.dup
+        }
 
         now         = Time.now
         self.run_at = now + delay_seconds
         failed_at_list << now
         @rocket_job_retrying = true
         new_record? ? self.retry : retry!
+        logger.info "Job failed, automatically retrying in #{delay_seconds} seconds. Retry count: #{failure_count}"
+      rescue ::Mongoid::Errors::Validations
+        # The retry is not valid, such as when the job holds a value that is not valid, or while another instance of a
+        # Singleton job is queued, so the job stays failed, as it was before the retry, for
+        # Plugins::Job::Worker#fail_on_exception! to save without validation.
+        assign_attributes(failed)
+        logger.error("Job failed, and cannot be retried, since it is not valid: #{errors.full_messages.join(', ')}")
       ensure
         @rocket_job_retrying = false
       end
