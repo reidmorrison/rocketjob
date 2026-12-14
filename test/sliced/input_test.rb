@@ -122,6 +122,60 @@ module Sliced
 
           assert_equal [%w[first]], input.collect(&:to_a)
         end
+
+        it "stores the records that a block wrote before it broke out" do
+          input.upload do |records|
+            records << "first"
+            break
+          end
+
+          assert_equal [%w[first]], input.collect(&:to_a)
+        end
+
+        it "stores none of the records that a block wrote before it raised" do
+          inserted = []
+
+          input.stub(:insert_many, ->(slices) { inserted.concat(slices) }) do
+            assert_raises(ArgumentError) do
+              input.upload do |records|
+                records << "first"
+                raise(ArgumentError, "bad")
+              end
+            end
+          end
+
+          assert_empty inserted
+        end
+
+        it "raises the error of a block, rather than that of storing the records that it wrote before it" do
+          error = assert_raises(ArgumentError) do
+            input.upload do |records|
+              records << "caf\xE9".b
+              raise(ArgumentError, "bad")
+            end
+          end
+
+          assert_equal "bad", error.message
+        end
+
+        it "raises the error of a batch of slices that cannot be inserted, rather than insert it again" do
+          insert_many = input.method(:insert_many)
+          calls       = 0
+          inserting   = lambda do |slices|
+            calls += 1
+            raise(Mongo::Error::SocketError, "connection lost") if calls == 1
+
+            insert_many.call(slices)
+          end
+
+          input.stub(:insert_many, inserting) do
+            assert_raises(Mongo::Error::SocketError) do
+              input.upload(slice_batch_size: 2) { |records| (1..10).each { |i| records << i } }
+            end
+          end
+
+          assert_equal 1, calls
+        end
       end
 
       describe "#upload to IOStreams" do
