@@ -22,6 +22,28 @@ module Extensions
       end
     end
 
+    # Active Job 8.1 adds continuable jobs, which ask the adapter whether it is stopping at each checkpoint, such as
+    # before each step after the first.
+    if defined?(ActiveJob::Continuable)
+      class ContinuableTestJob < ActiveJob::Base
+        include ActiveJob::Continuable
+
+        # The class itself, as an application can assign it, rather than the instance that Active Job creates for
+        # :rocket_job.
+        self.queue_adapter = ActiveJob::QueueAdapters::RocketJobAdapter
+
+        # Do not try this at home. For quick testing only.
+        class << self
+          attr_accessor :steps
+        end
+
+        def perform
+          step(:first) { self.class.steps << :first }
+          step(:second) { self.class.steps << :second }
+        end
+      end
+    end
+
     describe ActiveJob::QueueAdapters::RocketJobAdapter do
       before do
         ActiveJob::Base.logger = ActiveSupport::TaggedLogging.new(::Logger.new(IO::NULL))
@@ -194,6 +216,21 @@ module Extensions
           end
 
           assert_equal adapter.new.enqueue_after_transaction_commit?, adapter.enqueue_after_transaction_commit?
+        end
+      end
+
+      describe ".stopping?" do
+        it "answers as an instance does, so a continuable job runs every step where the class is the adapter" do
+          skip "Active Job #{ActiveJob.version} has no continuable jobs" unless defined?(ContinuableTestJob)
+
+          ContinuableTestJob.steps = []
+          active_job               = ContinuableTestJob.perform_later
+          job                      = RocketJob::Jobs::ActiveJob.find(active_job.provider_job_id)
+          job.perform
+
+          assert_equal %i[first second], ContinuableTestJob.steps
+          # Not queued again to resume it.
+          assert_equal [job.id], RocketJob::Jobs::ActiveJob.pluck(:id)
         end
       end
     end
