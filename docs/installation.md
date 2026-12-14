@@ -43,12 +43,16 @@ RocketJob::Event.listener_strategy = :polling
 ~~~
 
 With polling enabled, control events are delivered within `RocketJob::Event.poll_interval` seconds
-(default `1`). Events are stored in a regular collection bounded by a TTL index;
+(default `1`), each one once. Events are stored in a regular collection bounded by a TTL index, which
+each event listener creates as it starts, or updates to the current retention;
 `RocketJob::Event.event_retention_seconds` (default one hour) controls how long an event is kept for
 the servers that are running, so that one that cannot poll for a while, such as during a MongoDB
 failover, still reads it afterwards. A server reads only the events published after it started, so a
-server that restarts does not receive those published while it was down. On a real MongoDB server
-the default capped-collection strategy remains the lowest-latency choice and needs no configuration.
+server that restarts does not receive those published while it was down. Each poll also looks back
+`RocketJob::Event.poll_look_back_seconds` (default `10`) for an event that reached the collection
+after events created after it, such as one published by a process whose clock is behind. On a real
+MongoDB server the default capped-collection strategy remains the lowest-latency choice and needs no
+configuration.
 
 #### Event listener settings
 {:.no_toc}
@@ -60,8 +64,9 @@ All of the event listener settings, with their defaults:
 | `RocketJob::Event.listener_strategy` | `:capped` | both | `:capped` tails a capped collection (lowest latency, requires capped-collection support); `:polling` polls a regular collection (works on any MongoDB-compatible store, including DocumentDB). |
 | `RocketJob::Event.long_poll_seconds` | `300` | `:capped` | How long the tailable cursor waits for new events before re-issuing. |
 | `RocketJob::Event.capped_collection_size` | `134217728` (128 MB) | `:capped` | Size of the capped collection, used only when it is first created. |
-| `RocketJob::Event.poll_interval` | `1` | `:polling` | Seconds between polls. Bounds control-event delivery latency. |
-| `RocketJob::Event.event_retention_seconds` | `3600` (1 hour) | `:polling` | TTL on stored events: how long a running server can go without polling, such as during a MongoDB failover, and still read them. A server that restarts reads only the events published after it started. |
+| `RocketJob::Event.poll_interval` | `1` | both | Seconds between polls. Bounds control-event delivery latency. With `:capped`, how long the listener waits to tail the collection again while it holds no event, such as on a new database. |
+| `RocketJob::Event.poll_look_back_seconds` | `10` | `:polling` | How far each poll looks back, before the time that the previous poll started, for the events that it has not delivered yet: at least how far the clocks of the processes can differ, plus the longest time that an event takes to reach the collection. |
+| `RocketJob::Event.event_retention_seconds` | `3600` (1 hour) | `:polling` | TTL on stored events: how long a running server can go without polling, such as during a MongoDB failover, and still read them. A server that restarts reads only the events published after it started. Each event listener applies it to the TTL index as it starts, also to one created with another retention. |
 
 ## Licensing
 
