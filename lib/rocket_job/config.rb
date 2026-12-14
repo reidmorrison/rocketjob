@@ -113,16 +113,16 @@ module RocketJob
       SymmetricEncryption.load!(config_file.to_s, environment)
     end
 
-    # Returns [Hash] the where clause built from the filters above:
+    # Returns [Hash] a new where clause built from the filters above:
     #    include_filter, exclude_filter, and where_filter.
     # Returns nil if no filter should be applied.
     def self.filter
       raise(ArgumentError, "Cannot supply both an include_filter and an exclude_filter") if include_filter && exclude_filter
 
-      filter = where_filter
-      (filter ||= {})["_type"] = include_filter if include_filter
-      (filter ||= {})["_type"] = {"$not" => exclude_filter} if exclude_filter
-      filter&.dup
+      type_filter = exclude_filter ? {"$not" => exclude_filter} : include_filter
+      return where_filter&.dup unless type_filter
+
+      (where_filter || {}).merge("_type" => type_filter)
     end
   end
 end
