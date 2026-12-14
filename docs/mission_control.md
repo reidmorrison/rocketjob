@@ -285,9 +285,10 @@ The available actions are:
   run. A running simple job can be paused only when its class sets `self.pausable = true`, and
   pausing it does not interrupt a `#perform` that is already in progress.
 * **Resume** continues a paused job.
-* **Fail** stops a running or queued job and marks it failed. A failed job can be retried
-  later.
-* **Abort** stops a running or queued job permanently; an aborted job cannot be retried.
+* **Fail** stops a queued, running or paused job and marks it failed. A failed job can be
+  retried later.
+* **Abort** stops a queued, running, paused or failed job permanently; an aborted job cannot be
+  retried.
   Aborting or destroying a batch job drops its input and output slices, while failing one keeps
   them, so that it can be retried.
 * **Destroy** removes the job from the system entirely.
