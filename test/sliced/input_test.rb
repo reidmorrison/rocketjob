@@ -235,6 +235,18 @@ module Sliced
           assert_equal 5, count, input.collect(&:to_a).inspect
           assert_equal [[[0, 9]], [[10, 19]], [[20, 29]], [[30, 39]], [[40, 44]]], input.collect(&:to_a)
         end
+
+        it "raises for a slice size below 1, rather than upload ranges without end" do
+          [0, -1].each do |slice_size|
+            input.slice_size = slice_size
+            # Times out, rather than hang, should the ranges have no end.
+            error = assert_raises(ArgumentError) { Timeout.timeout(5) { input.upload_integer_range(1, 10) } }
+
+            assert_includes error.message, "slice_size #{slice_size}"
+          end
+
+          assert_equal 0, input.count
+        end
       end
 
       describe "#upload_integer_range_in_reverse_order" do
@@ -280,6 +292,18 @@ module Sliced
           assert_equal 4, count, input.collect(&:to_a).inspect
           assert_equal [[[35, 44]], [[25, 34]], [[15, 24]], [[5, 14]]], input.collect(&:to_a)
           assert_equal [1, 2, 3, 4], input.collect(&:first_record_number)
+        end
+
+        it "raises for a slice size below 1, rather than upload ranges without end" do
+          [0, -1].each do |slice_size|
+            input.slice_size = slice_size
+            # Times out, rather than hang, should the ranges have no end.
+            error = assert_raises(ArgumentError) { Timeout.timeout(5) { input.upload_integer_range_in_reverse_order(1, 10) } }
+
+            assert_includes error.message, "slice_size #{slice_size}"
+          end
+
+          assert_equal 0, input.count
         end
       end
 
