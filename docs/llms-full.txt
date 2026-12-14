@@ -4707,8 +4707,8 @@ database, rotating data to the current
 that works directly against table and column names rather than models, so it covers tables whose
 models have been removed and picks up new `encrypted_` columns automatically.
 
-It is only defined when both Active Record and the `sync_attr` gem are available. Calling `start`
-inspects the schema and queues one job per table that has encrypted columns:
+It is only defined when Active Record is loaded. Calling `start` inspects the schema and queues one
+job per table that has encrypted columns:
 
 ~~~ruby
 RocketJob::Jobs::ReEncrypt::RelationalJob.start

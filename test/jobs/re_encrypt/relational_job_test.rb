@@ -1,6 +1,5 @@
 require_relative "../../test_helper"
 require "active_record"
-require "sync_attr"
 
 ActiveRecord::Base.configurations = YAML.safe_load(ERB.new(File.read("test/config/database.yml")).result)
 ActiveRecord::Base.establish_connection(:test)
@@ -37,11 +36,7 @@ module Jobs
         before do
           # The encrypted columns of each table are found once, and kept, so that a table created after they were read
           # would be missing: find them again.
-          [RocketJob::Jobs::ReEncrypt::RelationalJob, RangesJob].each do |job_class|
-            next unless job_class.class_variables(false).include?(:@@encrypted_columns)
-
-            job_class.remove_class_variable(:@@encrypted_columns)
-          end
+          [RocketJob::Jobs::ReEncrypt::RelationalJob, RangesJob].each(&:reset_encrypted_columns)
           RangesJob.delete_all
           connection.execute("delete from relational_job_users")
           names.each_with_index do |name, index|
@@ -66,6 +61,52 @@ module Jobs
           assert_equal expected, values
         ensure
           job&.cleanup!
+        end
+
+        describe ".encrypted_columns" do
+          it "finds the encrypted columns of each table" do
+            columns = RangesJob.encrypted_columns
+
+            assert_equal ["encrypted_name"], columns["relational_job_users"]
+            assert_equal ["encrypted_name"], columns["relational_job_empties"]
+            refute_includes columns.keys, "users"
+          end
+
+          it "finds them again after finding them raised an exception" do
+            down = -> { raise ActiveRecord::ConnectionNotEstablished, "database is down" }
+            RangesJob.stub(:connection, down) do
+              2.times do
+                assert_raises(ActiveRecord::ConnectionNotEstablished) { RangesJob.encrypted_columns }
+              end
+            end
+
+            assert_equal ["encrypted_name"], RangesJob.encrypted_columns["relational_job_users"]
+          end
+
+          it "finds them with the connection of each job class" do
+            column     = Struct.new(:name)
+            connection = Object.new
+            connection.define_singleton_method(:tables) { ["secrets"] }
+            connection.define_singleton_method(:columns) { |_table| [column.new("id"), column.new("encrypted_ssn")] }
+
+            assert_includes RocketJob::Jobs::ReEncrypt::RelationalJob.encrypted_columns.keys, "relational_job_users"
+            RangesJob.stub(:connection, connection) do
+              assert_equal({"secrets" => ["encrypted_ssn"]}, RangesJob.encrypted_columns)
+            end
+          end
+
+          it "finds a column added after they were found, once they are reset" do
+            refute_includes RangesJob.encrypted_columns.keys, "relational_job_added"
+
+            connection.create_table(:relational_job_added, force: true) { |t| t.string :encrypted_code }
+
+            refute_includes RangesJob.encrypted_columns.keys, "relational_job_added"
+            RangesJob.reset_encrypted_columns
+
+            assert_equal ["encrypted_code"], RangesJob.encrypted_columns["relational_job_added"]
+          ensure
+            connection.drop_table(:relational_job_added, if_exists: true)
+          end
         end
 
         it "uploads nothing for an empty table" do
