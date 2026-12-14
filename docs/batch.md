@@ -1167,7 +1167,8 @@ Things to know:
 
 When exchanging files with another system, an open standard like PGP is ideal. Because `download`
 accepts an [IOStreams](https://iostreams.reidmorrison.com) path, the output file can be PGP
-encrypted for a recipient on the way out:
+encrypted for a recipient on the way out. The `.pgp` extension of the file name selects the PGP
+stream, and `option` gives that stream the recipient's key:
 
 ~~~ruby
 class ExportJob < RocketJob::Job
@@ -1194,12 +1195,15 @@ class ExportJob < RocketJob::Job
   end
 
   def download_file
-    path = IOStreams.path("names.csv")
+    path = IOStreams.path("names.csv.pgp")
     path.option(:pgp, import_and_trust_key: pgp_public_key)
     download(path)
   end
 end
 ~~~
+
+`option` only sets the options of a stream that the extensions of the file name select, so on
+`names.csv` it is ignored, and the file is written as plain CSV.
 
 ## Throttling concurrent workers
 
