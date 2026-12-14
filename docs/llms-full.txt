@@ -4718,6 +4718,11 @@ Because it discovers columns by name, any table with an `encrypted_` column is p
 temporary or non-application tables. Each table is processed in id ranges, and only values that change
 under the new key are written back.
 
+Each job class finds the encrypted columns once in each process, the first time that it needs them, and
+keeps them. After a migration adds an encrypted column, restart the servers, and in a console that was
+already open call `reset_encrypted_columns` on the job class before its `start`, such as
+`RocketJob::Jobs::ReEncrypt::RelationalJob.reset_encrypted_columns`.
+
 ## Internal and testing jobs
 
 A few jobs ship with Rocket Job for internal use and benchmarking rather than for direct use in an

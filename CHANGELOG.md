@@ -463,9 +463,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   Job run, and after each reload the server loads the application's classes again before any worker reads a
   job.
 - `RocketJob::Jobs::ReEncrypt::RelationalJob` no longer needs the `sync_attr` gem: it is defined whenever Active
-  Record is loaded. Each job class finds the encrypted columns once, with its own connection, and finds them again
-  after finding them raised an exception, rather than raising it again every time. `.reset_encrypted_columns`
-  forgets the columns that a job class found in the process, so that it finds them again.
+  Record is loaded. Each job class finds the encrypted columns once, with its own connection.
+  `.reset_encrypted_columns` forgets the columns that a job class found in the process, so that it finds them again.
 
 ### Fixes
 
