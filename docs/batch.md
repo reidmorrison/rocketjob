@@ -1019,7 +1019,10 @@ job.download("users.json")
 
 Downloading such output into a file of another format, such as `users.psv` for rows written as JSON,
 raises `ArgumentError`, since the slices already hold the rows in the format that they were written
-in.
+in. Its message says to set the output category's `file_name` before the job runs, or to download
+into a file of the format written. A download also raises `ArgumentError` when the `format` of an
+output category was changed after its rows were written, with a message that says to set the format
+back.
 
 ### Filtering output columns
 
