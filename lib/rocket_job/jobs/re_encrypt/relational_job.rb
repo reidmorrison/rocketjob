@@ -90,19 +90,19 @@ if defined?(ActiveRecord)
 
             # Use AR to fetch all the records, whose rows Active Record may freeze.
             connection.select_rows(sql).each do |id, *values|
-              updates = columns.zip(values).filter_map do |column, value|
+              changes = columns.zip(values).filter_map do |column, value|
                 # Skip blank values, which are not encrypted.
                 next if value.blank?
 
                 new_value = re_encrypt(value)
-                "#{connection.quote_column_name(column)} = #{connection.quote(new_value)}" if new_value != value
+                next if new_value == value
+
+                [connection.quote_column_name(column), connection.quote(value), connection.quote(new_value)]
               end
-              if updates.empty?
+              if changes.empty?
                 logger.trace { "Skipping empty values #{table_name}:#{id}" }
               else
-                update = "update #{quoted_table_name} set #{updates.join(', ')} where id=#{connection.quote(id)}"
-                logger.trace { update }
-                connection.execute update
+                update_row(connection, id, changes)
               end
             end
           end
@@ -134,6 +134,20 @@ if defined?(ActiveRecord)
 
           def quoted_table_name
             @quoted_table_name ||= self.class.connection.quote_table_name(table_name)
+          end
+
+          # Writes the supplied changes to the row with the supplied id: each `[column, value, new_value]`, quoted, sets
+          # the column to its new value only while it still holds the value that was read, so that a value that the
+          # application wrote since then is kept, rather than overwritten, since the job runs against a live database.
+          def update_row(connection, id, changes)
+            assignments = changes.map { |column, _value, new_value| "#{column} = #{new_value}" }.join(", ")
+            conditions  = changes.map { |column, value, _new_value| "#{column} = #{value}" }.join(" and ")
+            update      = "update #{quoted_table_name} set #{assignments} where id=#{connection.quote(id)} and #{conditions}"
+            logger.trace { update }
+            return unless connection.update(update).zero?
+
+            logger.warn("Skipping #{table_name}:#{id}, whose encrypted values changed after they were read, " \
+                        "keeping its new values")
           end
 
           def re_encrypt(encrypted_value)

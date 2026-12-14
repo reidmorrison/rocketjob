@@ -30,15 +30,32 @@ module Jobs
         end
       end
 
+      # Changes the row with the value `three` after the job read it, and before the job writes it back, as the
+      # application can while the job runs.
+      class ApplicationWritesJob < RocketJob::Jobs::ReEncrypt::RelationalJob
+        private
+
+        def re_encrypt(encrypted_value)
+          if SymmetricEncryption.decrypt(encrypted_value) == "three"
+            changed = SymmetricEncryption.encrypt("changed", random_iv: true)
+            self.class.connection.execute("update relational_job_users set encrypted_name = '#{changed}' where id = 3")
+          end
+          super
+        end
+      end
+
       describe RocketJob::Jobs::ReEncrypt::RelationalJob do
+        include SemanticLogger::Test::Minitest
+
         let(:connection) { ActiveRecord::Base.connection }
         let(:names) { %w[one two three four five] }
 
         before do
           # The encrypted columns of each table are found once, and kept, so that a table created after they were read
           # would be missing: find them again.
-          [RocketJob::Jobs::ReEncrypt::RelationalJob, RangesJob].each(&:reset_encrypted_columns)
+          [RocketJob::Jobs::ReEncrypt::RelationalJob, RangesJob, ApplicationWritesJob].each(&:reset_encrypted_columns)
           RangesJob.delete_all
+          ApplicationWritesJob.delete_all
           connection.execute("delete from relational_job_users")
           names.each_with_index do |name, index|
             encrypted = SymmetricEncryption.encrypt(name, random_iv: true)
@@ -120,6 +137,21 @@ module Jobs
           ensure
             connection.drop_table(:relational_job_added, if_exists: true)
           end
+        end
+
+        it "keeps a value that the application wrote after the job read its row" do
+          job    = ApplicationWritesJob.create!(table_name: "relational_job_users")
+          events = semantic_logger_events { job.perform_now }
+
+          assert_predicate job, :completed?, -> { job.input.failed.first&.exception&.message }
+          values = connection.select_rows("select encrypted_name from relational_job_users order by id").flatten
+          names  = values.map { |value| SymmetricEncryption.decrypt(value) }
+
+          assert_equal %w[one two changed four five], names
+          assert(events.any? { |event| event.message.include?("relational_job_users") && event.message.include?("3") },
+                 -> { events.map(&:message).inspect })
+        ensure
+          job&.cleanup!
         end
 
         it "uploads nothing for an empty table" do
