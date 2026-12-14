@@ -90,12 +90,16 @@ module RocketJob
         # Scope for all zombie servers
         def self.zombies(missed = 4)
           last_heartbeat_time = Time.now - zombie_seconds(missed)
-          where(
-            :state.in => %i[stopping running paused],
-            "$or"     => [
-              {"heartbeat.updated_at" => {"$exists" => false}},
-              {"heartbeat.updated_at" => {"$lte" => last_heartbeat_time}}
-            ]
+          any_of(
+            {
+              :state.in => %i[stopping running paused],
+              "$or"     => [
+                {"heartbeat.updated_at" => {"$exists" => false}},
+                {"heartbeat.updated_at" => {"$lte" => last_heartbeat_time}}
+              ]
+            },
+            # A server that never finished starting, see #zombie?.
+            {:state => :starting, :_id.lte => BSON::ObjectId.from_time(last_heartbeat_time)}
           )
         end
       end
@@ -106,7 +110,12 @@ module RocketJob
       # - The server process has died
       # - The server process is "hanging"
       # - The server is no longer able to communicate with the MongoDB Server
+      #
+      # A server that is still starting has no heartbeat yet: it is a zombie once it was created that long ago, such as
+      # one killed, or that lost the database, before it started, which would otherwise keep its name from another
+      # server for good, see .create_replacing_zombie!.
       def zombie?(missed = 4)
+        return (Time.now - id.generation_time) >= self.class.zombie_seconds(missed) if starting?
         return false unless running? || stopping? || paused?
         return true if heartbeat.nil? || heartbeat.updated_at.nil?
 
