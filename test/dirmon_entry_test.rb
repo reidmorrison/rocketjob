@@ -476,6 +476,35 @@ class DirmonEntryTest < Minitest::Test
         end
       end
 
+      describe "name" do
+        # Returns [RocketJob::DirmonEntry] a new entry with the supplied name and pattern.
+        def entry_named(name, pattern)
+          RocketJob::DirmonEntry.new(name: name, job_class_name: "DirmonEntryTest::TestJob", pattern: pattern)
+        end
+
+        it "can be left out of any number of entries, since it is optional" do
+          entry_named(nil, "test/files/a/*").save!
+          entry = entry_named(nil, "test/files/b/*")
+
+          assert_predicate entry, :valid?, -> { entry.errors.messages.ai }
+        end
+
+        it "can be left blank in any number of entries, as a web form submits a name that is left out" do
+          entry_named("", "test/files/a/*").save!
+          entry = entry_named("", "test/files/b/*")
+
+          assert_predicate entry, :valid?, -> { entry.errors.messages.ai }
+        end
+
+        it "is unique" do
+          entry_named("Orders", "test/files/a/*").save!
+          entry = entry_named("Orders", "test/files/b/*")
+
+          refute_predicate entry, :valid?
+          assert_equal ["has already been taken"], entry.errors[:name]
+        end
+      end
+
       describe "job_class_name" do
         it "ensure presence" do
           dirmon_entry.job_class_name = nil

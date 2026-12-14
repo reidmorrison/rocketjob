@@ -82,7 +82,9 @@ module RocketJob
     validate :job_class_can_be_started
     validate :job_has_properties
     after_initialize :convert_saved_properties, unless: :new_record?
-    validates_uniqueness_of :pattern, :name
+    validates_uniqueness_of :pattern
+    # The name is optional, so any number of entries can leave it out, or blank, as a web form submits it.
+    validates_uniqueness_of :name, allow_blank: true
 
     # State Machine events and transitions
     #
