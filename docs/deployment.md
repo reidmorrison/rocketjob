@@ -113,6 +113,11 @@ success.
 
 ### Useful Docker commands
 
+`docker kill` sends `SIGKILL`, which ends the server at once, without removing its server record, so
+it is left behind as a zombie: its jobs are requeued only once it has missed its heartbeats and another
+server destroys it, or a server of the same name replaces it. Stop a container with `docker stop`,
+which lets the server shut down gracefully.
+
 ~~~bash
 # Open a bash shell in a fresh container
 docker run -it --rm rocketjob_server bash
@@ -124,8 +129,9 @@ docker run -it --rm rocketjob_server bin/rails c
 docker ps
 docker exec -it <container_id> /bin/bash
 
-# Stop a running container
-docker kill <container_id>
+# Stop a running container gracefully: Docker sends SIGTERM, and the server stops once its workers
+# finish their jobs, or Docker sends SIGKILL once the timeout has passed (10 seconds by default)
+docker stop -t 60 <container_id>
 
 # Clean up dangling and untagged local images
 docker system prune -f
