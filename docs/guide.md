@@ -45,7 +45,9 @@ Enqueue the job for processing:
 ReportJob.create!
 ~~~
 
-The next available worker on any server picks up the job, runs `perform`, and records the result.
+The next available worker on any server picks up the job and runs `perform`. The job then completes,
+or, when `perform` raises an exception, fails and keeps that exception. The value that `perform`
+returns is not kept, see [Collecting Output](#collecting-output).
 
 ### Changing a job's code
 
@@ -171,10 +173,11 @@ Reading the diagram:
   the default `destroy_on_complete` the `completed` job is then destroyed.
 * Any exception during processing triggers `fail`. A `failed` job is retained so it can be `retry`ed
   (back to `queued`) or `abort`ed.
-* `pause` / `resume` temporarily halt a job. Only [batch jobs](batch.html), and any job paused before
-  it starts, are pausable while `running`; a job paused while `queued` resumes to `queued`, even one
-  that ran before, such as a job retried after it failed, and one paused while `running` resumes to
-  `running`.
+* `pause` / `resume` temporarily halt a job. Any job can be paused while `queued`, but only
+  [batch jobs](batch.html) (while they process their slices), and job classes that set
+  `self.pausable = true`, can be paused while `running`. A job paused while `queued` resumes to
+  `queued`, even one that ran before, such as a job retried after it failed, and one paused while
+  `running` resumes to `running`.
 * `requeue` returns a `running` job to `queued`. Rocket Job does this automatically when the server
   (worker) processing the job dies, so the job is retried elsewhere.
 * `abort` cancels a job from almost any state. `completed` and `aborted` are the two end states.
@@ -192,12 +195,12 @@ job.completed?  # => false
 
 Each transition is callable as a method on the job, and every one comes in two forms:
 
-* `job.abort` runs the transition **in memory only**. The state field is updated on the instance,
-  but nothing is written to the database until you call `job.save!` yourself.
+* `job.abort` runs the transition **in memory**. The state field is updated on the instance, but the
+  job is not saved until you call `job.save!` yourself.
 * `job.abort!` (the bang form) runs the transition **and persists** the job in one step.
 
 ~~~ruby
-# In-memory only: the database still shows the old state
+# In memory: the database still shows the old state
 job.abort
 job.save!        # now the change is persisted
 
@@ -210,6 +213,21 @@ This applies to every transition, not just `abort`: `start`/`start!`, `complete`
 the non-bang form when you want to make other changes to the job and save them together; use the bang
 form for a one-shot transition. (Persistence is whiny: a failed save raises rather than returning
 `false`.)
+
+The [callbacks](#callbacks) of a transition run in both forms, and some of them write a saved job to
+the database even in the non-bang form:
+
+* `complete` destroys the job at once when `destroy_on_complete` is true, the default, so any later
+  change to that instance, such as setting a field, raises `FrozenError`.
+* With the [Retry](#automatic-retry) plugin, `fail` saves the job when it schedules a retry.
+* The [Cron](#scheduled-jobs) plugin clears the job's `cron_schedule` in the database, and creates its
+  next instance, when the job starts (or, with `cron_after_start = false`, when it completes, fails,
+  or is aborted), and the [ProcessingWindow](#processing-window) plugin saves a job that starts
+  outside its window back to `queued`.
+
+`requeue` and `requeue!` take the name of a server, such as `job.requeue!("host:1234")`, and return a
+`running` job to `queued` only when its worker is on that server. Without a server name they raise
+`ArgumentError`.
 
 ## Fields
 
@@ -238,7 +256,7 @@ The remaining standard fields are read-only and maintained by Rocket Job itself:
 | `started_at`       | Time    | When processing started.
 | `completed_at`     | Time    | When processing finished (also used for paused / aborted / failed times).
 | `failure_count`    | Integer | Number of times the job has failed.
-| `worker_name`      | String  | Name of the worker processing, or that processed, the job.
+| `worker_name`      | String  | Name of the worker processing the job while it is `running`. Cleared when the job completes, fails, pauses, or is aborted.
 | `percent_complete` | Integer | Estimated progress from 0 to 100. A job can update this while running.
 | `exception`        | Embedded | Details of the last exception, when the job has failed. See [Exception Handling](#exception-handling).
 
@@ -326,8 +344,9 @@ Valid field types:
 `Mongoid::StringifiedSymbol` when a value should behave like a symbol in Ruby but be stored as a
 string.
 
-**Note:** when using the `Hash` type, use only strings for key names, and key names must not contain
-any `.` (periods):
+**Note:** when using the `Hash` type, use only strings for key names, and avoid `.` (periods) in key
+names: a query reads each period as a step into a nested Hash, so a value under such a key cannot be
+found by a query:
 
 ~~~ruby
 class ReportJob < RocketJob::Job
@@ -336,7 +355,7 @@ class ReportJob < RocketJob::Job
   field :statistics, type: Hash
 
   def perform
-    # Fails to save: the key name contains periods
+    # Saves, but cannot be queried: `where("statistics.this.is.bad" => 20)` does not find it
     self.statistics = {"this.is.bad" => 20}
 
     # Saves, but the symbol key is converted to a string. Not recommended:
@@ -1244,7 +1263,32 @@ Lifecycle (state transition) callbacks, one pair per [state transition](#the-job
 * `before_resume` / `after_resume`
 * `before_abort` / `after_abort`
 
-Send an email when a job starts, completes, fails, or aborts:
+Send an email when a job starts, completes, fails, or aborts, with an
+[Action Mailer](https://guides.rubyonrails.org/action_mailer_basics.html) mailer:
+
+~~~ruby
+class JobMailer < ActionMailer::Base
+  default from: "jobs@example.com"
+
+  def started(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} started", body: "Job #{job.id} started.")
+  end
+
+  def completed(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} completed", body: "Job #{job.id} completed.")
+  end
+
+  def failed(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} failed", body: job.exception.message)
+  end
+
+  def aborted(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} aborted", body: "Job #{job.id} was aborted.")
+  end
+end
+~~~
+
+The job calls the mailer from its callbacks:
 
 ~~~ruby
 class MyJob < RocketJob::Job
@@ -1262,19 +1306,19 @@ class MyJob < RocketJob::Job
   private
 
   def email_started
-    MyJob.started(email_recipients, self).deliver
+    JobMailer.started(email_recipients, self).deliver_now
   end
 
   def email_completed
-    MyJob.completed(email_recipients, self).deliver
+    JobMailer.completed(email_recipients, self).deliver_now
   end
 
   def email_failed
-    MyJob.failed(email_recipients, self).deliver
+    JobMailer.failed(email_recipients, self).deliver_now
   end
 
   def email_aborted
-    MyJob.aborted(email_recipients, self).deliver
+    JobMailer.aborted(email_recipients, self).deliver_now
   end
 end
 ~~~
@@ -1381,7 +1425,7 @@ determination:
 
 ~~~ruby
 if job.reload.failed?
-  puts "Job failed with: #{job.exception.klass}: #{job.exception.message}"
+  puts "Job failed with: #{job.exception.class_name}: #{job.exception.message}"
   puts "Backtrace:"
   puts job.exception.backtrace.join("\n")
 end
@@ -1405,6 +1449,9 @@ fields and instance variables) is safe. What is not safe is shared mutable state
 
 ~~~ruby
 class ReportJob < RocketJob::Job
+  field :report_date, type: Date, default: -> { Date.today }
+  field :row_count,   type: Integer
+
   def perform
     # Safe: local and instance state, scoped to this job instance / thread
     rows = Report.rows_for(report_date)
@@ -1430,7 +1477,7 @@ module EmailOnFailure
 
   included do
     # Add a persisted, user-editable field to every job that includes this plugin
-    field :email_recipients, type: Array, default: []
+    field :email_recipients, type: Array, default: [], user_editable: true
 
     # Hook into the job lifecycle
     after_fail :email_failure
@@ -1514,10 +1561,12 @@ Rocket Job automatically logs the start and completion of every `perform`, inclu
 How long each job takes is recorded as a metric too, whatever is logged, see [Metrics](#metrics).
 
 The `log_level` field overrides the log level for a single job, which is useful for quietening a
-noisy job or, conversely, turning up logging to `:trace` to debug one job:
+noisy job or, conversely, turning up logging to `:trace` to debug one job. It applies to what is
+logged while `perform` runs; the "Start #perform" and "Completed #perform" entries that Rocket Job
+logs around it are still logged at `:info`:
 
 ~~~ruby
-# Only log warnings and above for this job instance
+# Only log warnings and above from the perform of this job instance
 ReportJob.create!(log_level: :warn)
 ~~~
 
@@ -1727,11 +1776,15 @@ bundle exec rocketjob --where '{"priority":{"$lte":25}}'
 | `-d`, `--dir DIR`               | Directory of the Rails app, if not the current directory.
 | `-e`, `--environment ENV`       | Environment to run in. Default: `RAILS_ENV` or `RACK_ENV` or `development`.
 | `-l`, `--log_level LEVEL`       | Log level: `trace`, `debug`, `info`, `warn`, `error`, or `fatal`.
-| `-f`, `--log_file FILE`         | Log file to write to. Default: `log/<environment>.log`.
+| `-f`, `--log_file FILE`         | Standalone only: log file to write to. Default: `log/<environment>.log`.
 | `--pidfile PATH`                | Write a pidfile to PATH.
-| `-m`, `--mongo FILE`            | Mongoid config file. Default: `config/mongoid.yml`.
-| `-s`, `--symmetric-encryption FILE` | Symmetric Encryption config file. Default: `config/symmetric-encryption.yml`.
+| `-m`, `--mongo FILE`            | Standalone only: Mongoid config file. Default: `config/mongoid.yml`.
+| `-s`, `--symmetric-encryption FILE` | Standalone only: Symmetric Encryption config file. Default: `config/symmetric-encryption.yml`.
 | `-v`, `--version`               | Print the Rocket Job version.
+
+The options marked "Standalone only" apply to a server that runs without Rails. In a Rails
+application, Rails Semantic Logger chooses the log file, and Mongoid and Symmetric Encryption load
+their own configuration files.
 
 ### Managing running servers
 
