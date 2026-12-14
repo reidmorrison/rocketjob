@@ -49,9 +49,19 @@ module RocketJob
     class_attribute :poll_interval, instance_accessor: false
     self.poll_interval = 1
 
+    # Polling strategy: seconds that each poll looks back for the events that it did not deliver yet, before the time
+    # at which the poll before it started, see Poller. An event can reach the collection after events created after it,
+    # since each process that publishes one sets its created_at by its own clock, and the insert of one can take longer
+    # than that of another. So this is how far the clocks of the processes can differ, plus the longest time that an
+    # event can take to reach the collection.
+    #
+    # Default: 10 seconds.
+    class_attribute :poll_look_back_seconds, instance_accessor: false
+    self.poll_look_back_seconds = 10
+
     # Polling strategy: seconds an event is retained before a TTL index removes it.
-    # Must comfortably exceed the longest expected listener downtime so that a
-    # restarting server can still recover events published while it was away.
+    # A listener reads only the events created after it started, so this only needs to exceed the longest time for
+    # which its polls can fail, such as in a failover, after which it reads the events created in the meantime.
     #
     # Default: 1 hour.
     class_attribute :event_retention_seconds, instance_accessor: false
@@ -242,34 +252,61 @@ module RocketJob
       raise(e) unless e.code == INDEX_NOT_FOUND
     end
 
-    # Indefinitely poll a regular collection for new events.
+    # Indefinitely poll a regular collection for new events, see Poller.
     #   time: the start time from which to start looking for new events.
     #
-    # After the first poll the `_id` of the last event seen is used as the
-    # watermark, which is monotonic and unique, so events sharing a `created_at`
-    # timestamp are never skipped.
+    # A poll that fails, such as in a failover, is logged and tried again, and the poller keeps the events that it
+    # delivered, so that it delivers none of them again.
     def self.poll_collection(time, &block)
-      last_id = nil
+      poller = Poller.new(time, poll_look_back_seconds)
       loop do
-        last_id = poll_once(time, last_id, &block)
+        begin
+          poller.poll(&block)
+        rescue Mongo::Error::SocketError, Mongo::Error::SocketTimeoutError, Mongo::Error::OperationFailure, Timeout::Error => e
+          logger.info("Polling failed, retrying: #{e.class.name} #{e.message}")
+        end
         sleep(poll_interval)
       end
-    rescue Mongo::Error::SocketError, Mongo::Error::SocketTimeoutError, Mongo::Error::OperationFailure, Timeout::Error => e
-      logger.info("Polling failed, retrying: #{e.class.name} #{e.message}")
-      sleep(poll_interval)
-      retry
     end
 
-    # Perform a single polling pass, yielding every event newer than the watermark
-    # and returning the new watermark (the `_id` of the last event seen, or the
-    # supplied `last_id` when no new events were found).
-    def self.poll_once(time, last_id = nil)
-      filter = last_id ? {_id: {"$gt" => last_id}} : {created_at: {"$gt" => time}}
-      collection.find(filter).sort(_id: 1).each do |doc|
-        last_id = doc["_id"]
-        yield(Mongoid::Factory.from_db(Event, doc))
+    # Polls the collection of the polling strategy for new events, see .poll_collection, and delivers each one once.
+    #
+    # The `_id` of an event cannot tell the events that a poll already read from those that it did not, since the ids
+    # that two processes give their events in the same second are not in order. Nor can its `created_at` alone, since
+    # each process sets it by its own clock, and an event can reach the collection after events created after it. So
+    # each poll reads the events created since the poll before it started, less the look back, see
+    # Event.poll_look_back_seconds, and skips those that it delivered already. It never reads the events created
+    # before the start time.
+    class Poller
+      # Parameters
+      #   time: [Time]
+      #     The start time, after which it delivers the events created.
+      #   look_back: [Numeric]
+      #     The seconds that each poll looks back, before the time at which the poll before it started.
+      def initialize(time, look_back)
+        @time      = time
+        @look_back = look_back
+        @since     = time
+        # The created_at of each event that it delivered, by its id, while a poll can read it again.
+        @delivered = {}
       end
-      last_id
+
+      # Yields each event that it did not deliver yet, in the order in which they were created.
+      #
+      # A poll that fails, or whose block raises, leaves it as it was before the poll, besides the events that it
+      # delivered.
+      def poll
+        started = Time.now
+        from    = [@time, @since - @look_back].max
+        @delivered.delete_if { |_id, created_at| created_at <= from }
+        Event.collection.find(created_at: {"$gt" => from}).sort(created_at: 1, _id: 1).each do |doc|
+          next if @delivered.key?(doc["_id"])
+
+          @delivered[doc["_id"]] = doc["created_at"]
+          yield(Mongoid::Factory.from_db(Event, doc))
+        end
+        @since = started
+      end
     end
 
     # Process a new event, calling registered subscribers.

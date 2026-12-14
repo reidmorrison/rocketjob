@@ -300,57 +300,163 @@ class EventTest < Minitest::Test
         end
       end
 
-      describe ".poll_once" do
+      describe ".poll_collection" do
         before do
           RocketJob::Event.create_polling_collection
         end
 
-        it "yields events newer than the start time" do
-          start = Time.now.utc - 1
-          RocketJob::Event.create!(name: "EventTestRecorder", action: :hello)
+        # Runs .poll_collection on a thread of its own, from the supplied start time, giving each event to the supplied
+        # subscriber, and yields a lambda that returns once a poll that started after it was called has ended.
+        def poll_collection(start, subscriber)
+          polls = Queue.new
+          after_poll = lambda do |_seconds|
+            polls << true
+            Kernel.sleep(0.001)
+          end
+          RocketJob::Event.stub(:sleep, after_poll) do
+            thread = Thread.new { RocketJob::Event.poll_collection(start, &subscriber) }
+            polled = lambda do
+              polls.clear
+              2.times { polls.pop(timeout: 5) }
+            end
+            yield(polled)
+          ensure
+            thread&.kill
+            thread&.join
+          end
+        end
 
+        it "delivers an event of another process whose id sorts before that of an event that it delivered" do
+          received = Queue.new
+          poll_collection(Time.now.utc - 1, ->(event) { received << event.id }) do |polled|
+            later = RocketJob::Event.create!(name: "EventTestRecorder", action: :hello)
+            polled.call
+            # The ids that two processes give their events in the same second are not in the order of their creation.
+            earlier = RocketJob::Event.create!(
+              _id:        BSON::ObjectId.from_time(later.created_at - 1),
+              name:       "EventTestRecorder",
+              action:     :hello,
+              created_at: later.created_at
+            )
+            polled.call
+
+            assert_equal [later.id, earlier.id], Array.new(received.size) { received.pop }
+          end
+        end
+
+        it "does not deliver an event again after a poll fails" do
+          received   = Queue.new
+          subscriber = lambda do |event|
+            received << event.id
+            # As though the connection failed while the poll read the events, such as in a failover.
+            raise(Mongo::Error::SocketError, "connection reset") if received.size == 1
+          end
+          poll_collection(Time.now.utc - 1, subscriber) do |polled|
+            event = RocketJob::Event.create!(name: "EventTestRecorder", action: :hello)
+            polled.call
+            polled.call
+
+            assert_equal [event.id], Array.new(received.size) { received.pop }
+          end
+        end
+      end
+
+      describe RocketJob::Event::Poller do
+        before do
+          RocketJob::Event.create_polling_collection
+        end
+
+        let(:start) { Time.now.utc - 1 }
+        let(:poller) { RocketJob::Event::Poller.new(start, 10) }
+
+        # Returns [Array<BSON::ObjectId>] the ids of the events that a poll of the poller yields.
+        def poll
           seen = []
-          RocketJob::Event.poll_once(start) { |event| seen << event }
+          poller.poll { |event| seen << event.id }
+          seen
+        end
 
-          assert_equal ["EventTestRecorder"], seen.map(&:name)
+        def create_event(**attributes)
+          RocketJob::Event.create!(name: "EventTestRecorder", action: :hello, **attributes)
+        end
+
+        it "yields events newer than the start time" do
+          event = create_event
+
+          assert_equal [event.id], poll
         end
 
         it "ignores events at or before the start time" do
-          RocketJob::Event.create!(name: "EventTestRecorder", action: :hello)
-          future = Time.now.utc + 60
+          create_event(created_at: start)
+          create_event(created_at: start - 1)
 
-          seen = []
-          RocketJob::Event.poll_once(future) { |event| seen << event }
-
-          assert_empty seen
+          assert_empty poll
         end
 
-        it "returns the last _id as the watermark and uses it on the next pass" do
-          start = Time.now.utc - 1
-          first = RocketJob::Event.create!(name: "EventTestRecorder", action: :hello)
+        it "yields each event once, over several polls" do
+          first = create_event
 
-          watermark = RocketJob::Event.poll_once(start) { |_event| nil }
+          assert_equal [first.id], poll
 
-          assert_equal first.id, watermark
+          second = create_event
 
-          # A second pass from the watermark sees only newer events, not the first one.
-          second = RocketJob::Event.create!(name: "EventTestRecorder", action: :hello)
-
-          seen = []
-          RocketJob::Event.poll_once(start, watermark) { |event| seen << event }
-
-          assert_equal [second.id], seen.map(&:id)
+          assert_equal [second.id], poll
+          assert_empty poll
         end
 
         it "does not skip events sharing a created_at timestamp" do
-          start = Time.now.utc - 1
           stamp = Time.now.utc
-          two   = Array.new(2) { RocketJob::Event.create!(name: "EventTestRecorder", action: :hello, created_at: stamp) }
+          two   = Array.new(2) { create_event(created_at: stamp) }
 
-          seen = []
-          RocketJob::Event.poll_once(start) { |event| seen << event }
+          assert_equal two.map(&:id).sort, poll.sort
+        end
 
-          assert_equal two.map(&:id).sort, seen.map(&:id).sort
+        it "yields an event sharing the created_at of one that the poll before it yielded" do
+          first = create_event
+
+          assert_equal [first.id], poll
+
+          # Another process, whose ids sort before those of this one in the same second.
+          other = create_event(_id: BSON::ObjectId.from_time(first.created_at - 1), created_at: first.created_at)
+
+          assert_equal [other.id], poll
+        end
+
+        describe "of a listener that started a minute ago" do
+          let(:start) { Time.now.utc - 60 }
+
+          it "yields an event that reaches the collection after a poll that started after it was created" do
+            assert_empty poll
+
+            # Created by a process whose clock is behind, or whose insert took longer.
+            late = create_event(created_at: Time.now.utc - 5)
+
+            assert_equal [late.id], poll
+          end
+
+          it "does not yield an event created before the look back of the poll before it" do
+            assert_empty poll
+
+            create_event(created_at: Time.now.utc - 11)
+
+            assert_empty poll
+          end
+        end
+
+        it "yields again none of the events that a poll yielded before it failed" do
+          first  = create_event
+          second = create_event
+          seen   = []
+
+          assert_raises(Mongo::Error::SocketError) do
+            poller.poll do |event|
+              seen << event.id
+              raise(Mongo::Error::SocketError, "connection reset")
+            end
+          end
+
+          assert_equal [first.id], seen
+          assert_equal [second.id], poll
         end
       end
     end
