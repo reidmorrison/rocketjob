@@ -436,6 +436,12 @@ module Batch
           assert_equal 1, job.input.count
           assert_equal %w[a b c], job.input.first.to_a
         end
+
+        it "creates the index that workers claim slices by, as an upload does" do
+          job.upload_slice(%w[a b c])
+
+          assert(job.input.collection.indexes.any? { |index| index["name"] == "state_1__id_1" })
+        end
       end
 
       describe "#download" do

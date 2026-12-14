@@ -44,6 +44,31 @@ module Batch
       end
     end
 
+    # Uploads its input in its before_batch callbacks with upload_slice.
+    class SliceUploadingJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+
+      field :fail_before_batch, type: Mongoid::Boolean, default: true
+
+      input_category
+      output_category
+
+      before_batch :upload_input
+
+      def perform(record)
+        record
+      end
+
+      private
+
+      def upload_input
+        upload_slice([1, 2, 3])
+        raise "before_batch failed" if fail_before_batch
+      end
+    end
+
     describe "a batch job retried after its before_batch callbacks uploaded its input" do
       let(:worker) { RocketJob::Worker.new }
 
@@ -147,6 +172,16 @@ module Batch
         assert_predicate @job, :completed?, -> { @job.as_document.ai }
         assert_equal 2, @job.record_count
         assert_equal [{"name" => "Jack", "age" => "21"}, {"name" => "Jill", "age" => "22"}], @job.output.flat_map(&:to_a)
+      end
+
+      it "removes what upload_slice uploaded, rather than process it twice" do
+        @job = SliceUploadingJob.create!
+        fail_in_before_batch(@job)
+        retry_and_run(@job)
+
+        assert_predicate @job, :completed?, -> { @job.as_document.ai }
+        assert_equal 3, @job.record_count
+        assert_equal [1, 2, 3], @job.output.flat_map(&:to_a)
       end
 
       it "removes the slices of each upload that they made when the job is requeued" do
