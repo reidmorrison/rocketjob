@@ -135,6 +135,30 @@ module Sliced
         end
       end
 
+      describe "#records=" do
+        it "compresses the records assigned to a slice that was read back" do
+          slice << "hello"
+          slice.save!
+          found_slice         = slices.find(slice.id)
+          found_slice.records = %w[world]
+          found_slice.save!
+
+          assert_equal "world\n", decompress(slices.find(slice.id).records.first)
+        end
+      end
+
+      describe "#<<" do
+        it "compresses a record added to a slice that was read back after its compressed records" do
+          slice << "hello"
+          slice.save!
+          found_slice = slices.find(slice.id)
+          found_slice << "world"
+          found_slice.save!
+
+          assert_equal "hello\nworld\n", decompress(slices.find(slice.id).records.first)
+        end
+      end
+
       it "keeps the compressed records of a slice that was read back when it is saved again" do
         slice << "hello"
         slice.save!
