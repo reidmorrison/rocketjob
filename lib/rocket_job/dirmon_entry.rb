@@ -1,5 +1,6 @@
 require "concurrent"
 require "fileutils"
+require "uri"
 module RocketJob
   class DirmonEntry
     include Plugins::Document
@@ -79,6 +80,7 @@ module RocketJob
 
     before_validation :strip_whitespace
     validates_presence_of :pattern, :job_class_name, :archive_directory
+    validate :url_pattern_without_dot_directories
     validate :job_class_can_be_started
     validate :job_has_properties
     after_initialize :convert_saved_properties, unless: :new_record?
@@ -179,7 +181,7 @@ module RocketJob
           next if archived?(path, archives, starts)
 
           # Security check?
-          if whitelist_paths.size.positive? && whitelist_paths.none? { |whitepath| within?(path, whitepath) }
+          unless whitelisted?(path)
             logger.warn "Skipping file: #{RocketJob.path_display_name(path)} since it is not in any of the whitelisted paths: #{whitelist_paths.join(', ')}"
             next
           end
@@ -397,6 +399,39 @@ module RocketJob
       name      = path.to_s
       directory = directory.to_s.delete_suffix("/")
       name == directory || name.start_with?("#{directory}/")
+    end
+
+    # Returns [true|false] whether the supplied file, found by its real path, is within one of the whitelisted paths,
+    # or no path is whitelisted. A file whose name has a `.` or `..` directory never is, since its name can start with a
+    # whitelisted path and still name a file elsewhere, such as `sftp://host/allowed/../secret/a.csv`: a store other
+    # than a local disk, such as SFTP, has no real paths, so its files keep the names that the pattern gave them.
+    def whitelisted?(path)
+      return true if whitelist_paths.empty?
+      return false if dot_directory?(path.to_s.split("/"))
+
+      whitelist_paths.any? { |whitepath| within?(path, whitepath) }
+    end
+
+    # The names of a path that do not name a directory of their own: the directory itself, and the one above it.
+    DOT_DIRECTORIES = %w[. ..].freeze
+    private_constant :DOT_DIRECTORIES
+
+    # Returns [true|false] whether any of the supplied names of the parts of a path is `.` or `..`.
+    def dot_directory?(names)
+      names.intersect?(DOT_DIRECTORIES)
+    end
+
+    # Validates that a url pattern, such as `sftp://host/in/*.csv`, has no `.` or `..` directory, such as
+    # `sftp://host/allowed/../secret/*.csv`, also percent-encoded, since its store has no real paths that resolve them,
+    # see #whitelisted?. A local pattern can, since the files that it finds are compared by their real paths. A pattern
+    # that IOStreams cannot split is left for the scan to fail.
+    def url_pattern_without_dot_directories
+      return unless pattern.to_s.include?("://")
+
+      names = IOStreams.display_name(pattern).split("/").map { |name| URI.decode_uri_component(name) }
+      errors.add(:pattern, "cannot have a `.` or `..` directory in a url") if dot_directory?(names)
+    rescue ArgumentError
+      nil
     end
 
     # Returns [IOStreams::Path] the real path of the supplied file, or nil when it was removed after it was found,

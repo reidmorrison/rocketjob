@@ -474,6 +474,33 @@ class DirmonEntryTest < Minitest::Test
           refute_predicate dirmon_entry, :valid?
           assert_equal ["can't be blank"], dirmon_entry.errors[:pattern], dirmon_entry.errors.messages.ai
         end
+
+        [
+          "sftp://sftp.example.org/allowed/../secret/*.csv",
+          "sftp://user:secret@sftp.example.org/allowed/%2e%2E/secret/*.csv",
+          "sftp://sftp.example.org/allowed/./in/*.csv",
+          "sftp://sftp.example.org/allowed/*/../../secret/*.csv",
+          "s3://bucket/allowed/../secret/*.csv"
+        ].each do |pattern|
+          it "rejects a url with a `.` or `..` directory, which its store does not resolve to a real path: #{pattern}" do
+            dirmon_entry.pattern = pattern
+
+            refute_predicate dirmon_entry, :valid?
+            assert_equal ["cannot have a `.` or `..` directory in a url"], dirmon_entry.errors[:pattern]
+          end
+        end
+
+        it "accepts a url with names that start with a dot" do
+          dirmon_entry.pattern = "sftp://sftp.example.org/in/.hidden/..data/*.csv"
+
+          assert_predicate dirmon_entry, :valid?, -> { dirmon_entry.errors.messages.ai }
+        end
+
+        it "accepts a local pattern with a `..` directory, whose files are checked by their real paths" do
+          dirmon_entry.pattern = "test/../test/files/*"
+
+          assert_predicate dirmon_entry, :valid?, -> { dirmon_entry.errors.messages.ai }
+        end
       end
 
       describe "name" do
@@ -702,6 +729,16 @@ class DirmonEntryTest < Minitest::Test
 
           assert(events.any? { |event| event.message.include?("sftp://sftp.example.org/files/data.csv") })
           refute(events.any? { |event| "#{event.message}#{event.payload}".include?("secret") })
+        end
+
+        it "skips a file whose name has a `..` directory, which can leave the whitelisted path that it starts with" do
+          # As IOStreams lists the files of the pattern `sftp://sftp.example.org/allowed/../secret/*.csv`.
+          sftp = IOStreams.path("sftp://sftp.example.org/allowed/../secret/data.csv")
+          IOStreams.stub(:each_child, ->(_pattern, &block) { block.call(sftp) }) do
+            dirmon_entry.stub(:whitelist_paths, ["sftp://sftp.example.org/allowed"]) do
+              dirmon_entry.each { |_path| flunk("Must skip a file outside of the whitelist") }
+            end
+          end
         end
 
         it "skips a file that was removed after it was found" do

@@ -78,6 +78,8 @@ Metrics/ClassLength:
     - "lib/rocket_job/category/input.rb"
     # Holds, numbers, appends and converts the records of every kind of slice.
     - "lib/rocket_job/sliced/slice.rb"
+    # Finds, checks and archives the files of every store, and starts their jobs.
+    - "lib/rocket_job/dirmon_entry.rb"
 
 # TODO: Soften Limits for phase 1 only
 Metrics/CyclomaticComplexity:
