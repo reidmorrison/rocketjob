@@ -54,8 +54,9 @@ module ActiveJob
     #   - Scheduled if they are to be processed in the future.
     #   - Completed jobs will not appear in completed since they are destroyed when they complete, as Rocket Job's
     #     `destroy_on_complete` defaults to `true`.
-    # - Active Job creates an instance of the adapter. The class methods `.enqueue` and `.enqueue_at` are kept for code
-    #   that called them on the class.
+    # - Active Job creates an instance of the adapter. The class answers `.enqueue`, `.enqueue_at` and what else Active
+    #   Job asks an adapter as an instance does, for an application that assigns the class itself as its adapter, and
+    #   for code that called them on the class.
     class RocketJobAdapter < (defined?(ActiveJob::QueueAdapters::AbstractAdapter) ? AbstractAdapter : Object)
       def self.enqueue(active_job)
         new.enqueue(active_job)
@@ -70,6 +71,15 @@ module ActiveJob
       if method_defined?(:enqueue_after_transaction_commit?)
         def self.enqueue_after_transaction_commit?
           new.enqueue_after_transaction_commit?
+        end
+      end
+
+      # Active Job 8.1 asks the adapter of a continuable job (ActiveJob::Continuable) whether it is stopping at each
+      # checkpoint, such as before each step after the first, so the class answers as an instance does, for an
+      # application that assigns the class itself as its adapter.
+      if method_defined?(:stopping?)
+        def self.stopping?
+          new.stopping?
         end
       end
 
