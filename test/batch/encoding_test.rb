@@ -497,6 +497,23 @@ module Batch
           assert_equal ["José,Zürich"], input_records
         end
 
+        it "reads a spreadsheet as it is, since IOStreams makes the CSV text of its cells in UTF-8" do
+          spreadsheet = IOStreams.path(File.dirname(__FILE__), "files", "accented_cell.xlsx")
+          job.input_category.format   = :auto
+          job.input_category.encoding = "Windows-1252"
+
+          assert_equal 1, job.upload(spreadsheet)
+          assert_equal [%(Café,data 2,"more\ndata")], input_records
+        end
+
+        it "reads the text of each row of a spreadsheet as it is in a category without a format" do
+          spreadsheet = IOStreams.path(File.dirname(__FILE__), "files", "accented_cell.xlsx")
+          job.input_category.encoding = "Windows-1252"
+
+          assert_equal 2, job.upload(spreadsheet)
+          assert_equal ["first column,second column,third column", %(Café,data 2,"more\ndata")], input_records
+        end
+
         it "uses the encoding set on the path instead" do
           job.input_category.encoding = "Windows-1252"
 

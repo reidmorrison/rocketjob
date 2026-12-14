@@ -616,6 +616,31 @@ module Batch
         end
       end
 
+      describe "#upload_path" do
+        it "reads the text of a file in the category's encoding, cleaned, replacing each character that is not valid" do
+          category = RocketJob::Category::Input.new(format: :auto, encoding: "Windows-1252", invalid_characters: :replace)
+
+          assert_equal({encoding: "Windows-1252:UTF-8", cleaner: :printable, replace: "�"},
+                       category.upload_path("people.csv.gz").setting(:encode))
+        end
+
+        it "sets no encoding on the path of a Parquet file, whose rows are not text" do
+          category = RocketJob::Category::Input.new(format: :auto, encoding: "Windows-1252", invalid_characters: :replace)
+          path     = category.upload_path("people.parquet")
+
+          assert_equal :parquet, category.format
+          assert_nil path.setting(:encode), "IOStreams raises for an encoding of the rows of Parquet, which are not text"
+        end
+
+        it "sets no encoding on the path of a spreadsheet, whose CSV text IOStreams makes of its cells, in UTF-8" do
+          [:auto, nil].each do |format|
+            category = RocketJob::Category::Input.new(format: format, encoding: "Windows-1252", invalid_characters: :replace)
+
+            assert_nil category.upload_path("people.xlsx").setting(:encode), "Format #{format.inspect}"
+          end
+        end
+      end
+
       describe "#copy_slices" do
         it "checks a file in a format whose rows are values, such as Parquet, against the contract before it uploads it" do
           contract = IOStreams::Contract.new({"fields" => [{"name" => "id", "type" => "integer"}]})

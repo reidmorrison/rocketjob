@@ -75,7 +75,8 @@ module RocketJob
         # The character encoding of the text in this category's files, such as "Windows-1252", "ISO-8859-1", or
         # "IBM037" for EBCDIC. Records are always UTF-8 within the job, since MongoDB only stores UTF-8, so an input
         # file is converted from this encoding when it is uploaded, and an output file is converted to it when it is
-        # downloaded.
+        # downloaded. Only the text of a file is converted: not the rows of Parquet, which are not text, nor the CSV text
+        # of the cells of a spreadsheet, which IOStreams reads and writes in UTF-8 itself, see #text_of_file?.
         #
         # An encoding set on the path supplied to `upload` or `download` is used instead, since that caller knows
         # how that file was written.
@@ -298,11 +299,26 @@ module RocketJob
       end
 
       # Sets this category's encoding on the supplied path, see #encoding, converting its text to and from the UTF-8
-      # of the records, unless the caller already set an encoding on the path.
+      # of the records, unless the caller already set an encoding on the path, or the path does not read and write the
+      # text of its file, see #text_of_file?.
       def apply_encoding(path)
-        return if encoding.blank? || path.setting(:encode)&.key?(:encoding)
+        return if encoding.blank? || path.setting(:encode)&.key?(:encoding) || !text_of_file?(path)
 
         path.encoding("#{encoding}:UTF-8")
+      end
+
+      # Returns [true|false] whether the rows that the supplied path reads and writes, in the format set on it, or that
+      # its file name gives, are lines of the text of its file, which the file's encoding describes, see #encoding:
+      # false for rows that are not text, such as those of Parquet, see IOStreams::Stream#lines_of_text?, for which
+      # IOStreams raises when the path has an encoding, and for text that the stream of the file closest to the
+      # records makes itself, such as the CSV text of the cells of a spreadsheet, which is always UTF-8, see
+      # IOStreams::StreamFormat#text_format.
+      def text_of_file?(path)
+        # The encode stream, which converts the text of the stream closest to the records, comes first.
+        stream = path.pipeline.each_key.find { |name| name != :encode }
+        return false if stream && IOStreams.extension(stream)&.text_format
+
+        path.lines_of_text?
       end
     end
   end
