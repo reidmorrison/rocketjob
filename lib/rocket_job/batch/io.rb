@@ -20,13 +20,14 @@ module RocketJob
       end
 
       # Returns [RocketJob::Sliced::Output] output collection for holding output slices
-      # Returns nil if no output is being collected
       #
       # Parameters:
-      #   category [Symbol|RocketJob::Category::Input]
+      #   category [Symbol|RocketJob::Category::Output]
       #     The category or the name of the category to access or download data from
       #     Default: :main
       #     Validates: This value must be one of those listed in #output_categories
+      #
+      # Raises ArgumentError when the job has no output category of that name, such as a job that collects no output.
       def output(category = :main)
         category = output_category(category)
 
@@ -118,9 +119,11 @@ module RocketJob
       #   record_count of the job, as when it ends, while `upload` returns what `break` gives, as Ruby does.
       # * Files are read as UTF-8 text, since MongoDB only stores UTF-8 strings. A UTF-8 byte order mark at
       #   the start of the file is removed. Data that is not valid UTF-8 raises
-      #   Encoding::UndefinedConversionError and nothing is uploaded, unless the file's encoding is set, either
+      #   IOStreams::Errors::InvalidEncoding and nothing is uploaded, unless the file's encoding is set, either
       #   as the input category's `encoding`, or on the path with `encoding(...)`, which takes its place, or
-      #   `replace:` is supplied to remove invalid characters.
+      #   unless each character that is not valid is removed or replaced, as the input category's
+      #   `invalid_characters` says, or `replace:` set on the path, as in the example above (`upload` itself does not
+      #   take `replace:`).
       #   Tabular formats, such as CSV, remove non-printable and invalid characters by default.
       # * Fixed width files are read as ASCII, and raise for any other character unless the file's encoding is
       #   set, such as the category's `encoding: "ISO-8859-1"`. Non-printable characters are replaced with spaces.
@@ -254,9 +257,10 @@ module RocketJob
       # Returns [Integer] the number of records uploaded
       #
       # Parameters
-      #   `slice` [ Array<Hash | Array | String | Integer | Float | Symbol | Regexp | Time> ]
-      #     All elements in `array` must be serializable to BSON
-      #     For example the following types are not supported: Date
+      #   `slice` [ Array<Hash | Array | String | Integer | Float | true | false | nil | Time> ]
+      #     Each record is saved as BSON, so the workers get it as MongoDB returns it: a Date or a DateTime comes back
+      #     as a UTC Time, and a Regexp as a BSON::Regexp::Raw. Symbols are not supported, since MongoDB deprecated
+      #     them: use Strings.
       #
       # Note:
       #   The caller should implement `:slice_size`, since the entire slice is saved as-is.

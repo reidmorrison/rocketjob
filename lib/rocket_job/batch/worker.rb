@@ -21,13 +21,17 @@ module RocketJob
       # throughput. Processing will continue until there are no more slices available
       # for this job.
       #
-      # Returns [true|false] whether any work was performed.
+      # Returns [true|false] whether this job has no more work immediately available, see RocketJob::Worker#work_on:
+      # true when no slice is queued, or the job is throttled, so that the worker waits before it looks for work again;
+      # false when it can look for the next job at once, such as once this job is no longer running, or after
+      # Config.re_check_seconds, so that a job with a higher priority can interrupt it.
       #
       # Slices are destroyed after their records are successfully processed
       #
       # If an exception was thrown the entire slice of records is marked as failed.
       #
-      # Thread-safe, can be called by multiple threads at the same time
+      # Workers can call it at the same time, each on its own instance of the job, since each worker claims a slice
+      # before it processes it. An instance is not thread-safe: it holds the slice that it is processing.
       def rocket_job_work(worker, re_raise_exceptions = false)
         raise "Job must be started before calling #rocket_job_work" unless running?
 
