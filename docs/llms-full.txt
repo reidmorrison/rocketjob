@@ -3195,7 +3195,8 @@ job.upload(1_000_000..1)
 ~~~
 
 Each integer counts as one record in the job's `record_count`, so `percent_complete` follows the ranges
-as they are processed.
+as they are processed. A range has no columns, so `upload` raises `ArgumentError` for a range with
+`columns:`.
 
 In an input category without a format, `#perform` receives each `[first_id, last_id]` as it is. In a
 format without a header row, such as JSON, it receives a Hash of the two values,
@@ -3225,6 +3226,10 @@ job.upload do |writer|
   end
 end
 ~~~
+
+A block that ends early with `break` keeps the records that it wrote, which are added to the job's
+`record_count` as when the block ends, and `upload` returns what `break` gives. When the block raises,
+`upload` removes the records that it wrote, and raises that error.
 
 Each record must serialize to BSON (`Hash`, `Array`, `String`, `Integer`, `Float`, `Regexp`,
 `Time`). In a category without a format it is read back as it is stored: a `Date` is stored as a
@@ -3289,7 +3294,7 @@ Input category options:
 | Option             | Default     | Description
 |:-------------------|:------------|:------------
 | `name`             | `:main`     | Name of the category. Use additional names for secondary input collections.
-| `slice_size`       | `100`       | Number of records per slice, an Integer greater than 0.
+| `slice_size`       | `100`       | Number of records per slice, an Integer greater than 0. Saving the job rejects any other value, and an upload raises for `nil`, `0` or a negative number, before anything is uploaded.
 | `serializer`       | `:compress` | Slice serialization: `:none`, `:compress`, or `:encrypt`. See [Compression and encryption](#compression-and-encryption).
 | `format`           | `nil`       | Parse each record before `perform`: `nil` (raw line), `:auto`, or a tabular format such as `:csv`. See [Reading tabular files](#reading-tabular-files).
 | `schema`           | `nil`       | The fields of each record and their types, and which columns a file can and must have. Also gives the position of each field of a `:fixed` file. See [Typed values with a schema](#typed-values-with-a-schema) and [Validating columns](#validating-columns).
@@ -3724,7 +3729,10 @@ job.download("users.json")
 
 Downloading such output into a file of another format, such as `users.psv` for rows written as JSON,
 raises `ArgumentError`, since the slices already hold the rows in the format that they were written
-in.
+in. Its message says to set the output category's `file_name` before the job runs, or to download
+into a file of the format written. A download also raises `ArgumentError` when the `format` of an
+output category was changed after its rows were written, with a message that says to set the format
+back.
 
 ### Filtering output columns
 
@@ -4219,6 +4227,15 @@ corrected record is the next one processed.
 A slice that fails once every record in it is processed, such as in an `after_slice` callback, has no
 `failed_record`, and its retry processes none of its records again, only the slice callbacks.
 
+When the output of a slice cannot be stored, such as output too large for a MongoDB document, its
+retry processes again the records whose output was lost. A slice that is processed again from its
+first record, such as one whose server died during its first attempt, replaces the output that the
+earlier attempt stored.
+
+In a job that includes `RocketJob::Plugins::Transaction`, a slice whose transaction rolled back,
+because a record raised, or a slice callback that runs within the transaction, is processed again
+from its first record when it is retried, see [Transactions](guide.html#transactions).
+
 **Example: fix every record in a slice.**
 Assigning an Array to `records` replaces them all, and is persisted by `save!`. The rows of a file
 keep the header row of their file, but not the line and record number of each row, which then count
@@ -4257,6 +4274,9 @@ slice and batch level:
 * `before_slice`, `after_slice`, `around_slice`: run on the worker, around each slice.
 * `before_batch`, `after_batch`: run once for the whole job. They run asynchronously. `around_batch`
   is not supported.
+
+A `before_slice` callback that stops the job, such as with `pause!` or `fail!`, gives its slice back
+to the queue, so that the slice is processed once the job is resumed or retried.
 
 `before_batch` is the place to upload data, and `after_batch` the place to download results or do
 final bookkeeping, as shown in the [single output file](#single-output-file-via-after_batch) and
@@ -4322,7 +4342,10 @@ statistics_inc("invalid.bad_country")
 Statistics are committed per slice using an atomic MongoDB `$inc`, so thousands of workers can update
 the same counters concurrently. Counts are gathered while a slice is processed and only saved for
 records that complete successfully: if a `perform` raises an exception, the increments from that record
-are discarded, so retrying a failed slice does not double-count.
+are discarded, so retrying a failed slice does not double-count. In a job that includes
+`RocketJob::Plugins::Transaction`, a slice whose transaction rolled back is processed again from its
+first record when it is retried, and the increments of the attempt that rolled back are discarded
+too, so each record is counted once.
 
 The built-in [`OnDemandBatchJob`](jobs.html#on-demand-batch-job) already includes this plugin, so
 `statistics_inc` is available in its `code` without any extra setup.
@@ -7008,6 +7031,8 @@ Output that v7 wrote is still downloaded line for line.
   uploaded it, as if the range were `200..421`. Write `200..421` where the end is to be processed.
 * A range without an end or a beginning, such as `200..`, raises `ArgumentError`, where v7 raised
   `RangeError`.
+* A range with `columns:`, such as `upload(200..421, columns: [:id])`, raises `ArgumentError`, where
+  v7 ignored `columns:`, since a range has no columns. Remove `columns:` from such an upload.
 
 ### Text is read as UTF-8, and fixed width files as ASCII
 
@@ -7024,7 +7049,8 @@ mark at its start, as v7.3 already read a file without a format, or with a schem
 * A spreadsheet (`.xlsx` or `.xlsm`) or a Parquet file is not text, so its rows are read as IOStreams
   gives them, without the category's `encoding`, the removal of non-printable characters, or its
   `invalid_characters`. So a tab in a cell of a spreadsheet uploaded into a category with a format is
-  kept, where v7 removed it.
+  kept, where v7 removed it. Remove it in `perform` where it matters, such as with
+  `value.delete("\t")`.
 
 IOStreams 3.0 reads and writes the fixed width format as ASCII, since most fixed width files are
 written by programs whose sizes count bytes, such as those on a mainframe:
@@ -7057,6 +7083,25 @@ entry's pattern starts in, or within an absolute one. v7 skipped every file whos
 the archive directory anywhere, such as `archived_orders.csv`, the files in `/data/archive_2026`, or
 every file that a pattern such as `/srv/archive/incoming/*.csv` matched. So v8 starts a job for each of
 those files: move them elsewhere before upgrading if they must not be processed.
+
+Dirmon skips a local file that is a symbolic link, with a warning that names it, where v7 moved and
+processed the file that it refers to, which can be outside the directories that the entry watches.
+Move or copy each file into a watched directory, rather than linking it there. The files of a
+directory that is reached through a symbolic link are still processed.
+
+A Dirmon entry whose pattern is a url with a `.` or `..` directory, also percent-encoded, such as
+`sftp://sftp.example.org/in/../secret/*.csv`, is not valid, since a store such as SFTP has no real
+paths that resolve them. When
+[whitelist paths](dirmon.html#security-restricting-which-paths-may-be-read) are registered, Dirmon
+skips each file that such an entry, saved by v7, finds. Write the pattern without them: the listing
+below names each entry that is not valid. A local pattern can still have them.
+
+A whitelist path admits only the files within that directory, where v7 admitted every path that
+started with the same characters: the whitelisted `/data/in` also admitted the files of `/data/inbox`
+and `/data/in_other`. Whitelist each such directory too if Dirmon must still process its files. A
+whitelist path that is an SFTP url with a user name, such as `sftp://acme@sftp.example.org/in`, or with
+a percent-encoded character, such as `my%20in`, now admits the files within it, where v7 skipped every
+one of them, so Dirmon starts processing the files of an entry that watches it.
 
 A Dirmon entry, and an `UploadFileJob`, check the category properties that they hold for a batch job
 when they are saved: the value of each one, such as an `encoding` that is not valid, or an
@@ -7115,6 +7160,29 @@ one of them before `RocketJob::Batch`:
 * With `ThrottleDependentJobs`, the job's slices are not processed while one of its
   `dependent_jobs` is running, where v7 only kept the job from starting.
 
+In every batch job with `Transaction`, a slice whose transaction rolled back, because a record raised,
+or a slice callback that runs within the transaction, is now processed again from its first record
+when it is retried, see [Transactions](guide.html#transactions). v7 resumed at the record that failed,
+so the changes that the records before it made, which the transaction rolled back, were lost. The
+results of that attempt replace the output that the failed attempt stored, and with
+`RocketJob::Batch::Statistics`, the counts of the attempt that rolled back are not kept. What
+`perform` does outside the transaction, such as calling another service, is done again for the
+records before the one that failed, so make it safe to repeat.
+
+A slice that v7 failed still resumes at the record that failed when it is retried on v8, since v7 did
+not save whether its transaction rolled back. When v7 put the transaction around each slice, because
+the job included `Transaction` after `RocketJob::Batch`, the changes of the records before the one
+that failed were rolled back: before you retry such a job, have its failed slices processed again
+from their first record, by removing the record that v7 saved for them to resume at:
+
+~~~ruby
+job.input.failed.update_all("$unset" => {processing_record_number: true})
+~~~
+
+When v7 put the transaction around each record instead, because the job included `Transaction`
+before `RocketJob::Batch`, the records before the one that failed were committed, so retry the job as
+it is.
+
 ### A job paused while queued resumes to queued
 
 A job that ran before, such as one that failed and was retried, and that is then paused while queued,
@@ -7134,6 +7202,16 @@ end
 A batch job holds a `started_at` only when it was paused while it ran, so it needs nothing. A simple job
 whose class sets `self.pausable = true` can be paused while it runs too, and then keeps its
 `started_at` to resume to `running`: check by hand those of its paused jobs that v7 paused while queued.
+
+### perform_now does not save a Cron or ProcessingWindow job
+
+`perform_now` runs a job that includes `RocketJob::Plugins::Cron` or
+`RocketJob::Plugins::ProcessingWindow` in memory, without saving it, as it runs any other job. v7 saved
+such a job: a Cron job then scheduled its next run, and a ProcessingWindow job outside its processing
+window was saved and queued rather than run. So a Cron job run with `perform_now`, such as from a
+console or a test, no longer schedules its next run, and a ProcessingWindow job runs at once, also
+outside its window. Use `create!` where the next run is to be scheduled, or the job is to wait for its
+window, see [Running a job in a console](guide.html#running-a-job-in-a-console).
 
 ### Declare what perform receives with an input contract
 
@@ -7184,6 +7262,15 @@ each reload it loads the application's classes again. Before, a worker could rea
 was still loading, and run it without its `perform`, which raised `NotImplementedError`. A file that
 fails to load, in the application, its engines, or a gem with a Zeitwerk loader of its own, now stops
 the server from starting, in development too, as does a `before_eager_load` hook that raises.
+
+### A server without Rails requires the gems of the default group
+
+`rocketjob` without Rails requires the gems of the `Gemfile` that are in no group, as well as those of
+the group of its environment, such as `production`, as a Rails application does, where v7.3 required
+only the latter. So a gem in no group that cannot be loaded as the server starts, such as one that
+needs a library that the server does not have, now stops it from starting: mark such a gem
+`require: false` in the `Gemfile`, and require it in the code that uses it, see
+[Standalone Installation](installation.html#standalone-installation).
 
 ### Semantic Logger v6 is required
 
