@@ -17,14 +17,14 @@ module RocketJob
     #   end
     # end
     #
-    # # Queue the job for processing using the default cron_schedule specified above
+    # # Queue the job for processing, with the default retry_limit specified above
     # MyJob.create!
     #
     # # Override the default retry_limit for a specific job instance.
-    # MyCronJob.create!(retry_limit: 10)
+    # MyJob.create!(retry_limit: 10)
     #
     # # Disable retries for this job instance.
-    # MyCronJob.create!(retry_limit: 0)
+    # MyJob.create!(retry_limit: 0)
     #
     # Below is a table of the delay for each retry attempt, as well as the _total_ duration spent retrying a job for
     # the specified number of retries, excluding actual processing time. The delay before retry `n` is
@@ -74,7 +74,9 @@ module RocketJob
         # The default of 25 retries spans about 20 days, see the table above.
         field :retry_limit, type: Integer, default: 25, class_attribute: true, user_editable: true, copy_on_restart: true
 
-        # List of times when this job failed
+        # List of times when this job failed and this plugin retried it, whose size decides whether to retry it again,
+        # see #rocket_job_retry_on_fail?. A failure that is not retried is not added: the last one, once the retry_limit
+        # is reached, that of an expired job, or one whose retry is not valid.
         field :failed_at_list, type: Array, default: []
 
         validates_presence_of :retry_limit

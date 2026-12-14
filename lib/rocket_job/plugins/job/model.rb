@@ -83,7 +83,9 @@ module RocketJob
           # Number of times that this job has failed to process
           field :failure_count, type: Integer, default: 0
 
-          # This name of the worker that this job is being processed by, or was processed by
+          # The name of the worker that is processing this job, while it is running. Cleared once it stops running,
+          # such as when it completes, fails, is paused, aborted or requeued. The exception of a failed job keeps the
+          # name of the worker that it failed on.
           field :worker_name, type: String
 
           #
