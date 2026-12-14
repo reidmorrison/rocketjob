@@ -293,17 +293,18 @@ module RocketJob
         o.on("-w", "--workers COUNT", "Number of workers (threads) to start") do |arg|
           @max_workers = arg.to_i
         end
+        # A blank filter is left unset, as if not given, such as from `--exclude "$EXCLUDE"` with the variable unset.
         o.on("--include REGEXP",
              'Limit this server to only those job classes that match this regular expression (case-insensitive). Example: "DirmonJob|WeeklyReportJob"') do |arg|
-          @include_filter = Regexp.new(arg, true)
+          @include_filter = Regexp.new(arg, true) unless arg.blank?
         end
         o.on("-E", "--exclude REGEXP",
              'Prevent this server from working on any job classes that match this regular expression (case-insensitive). Example: "DirmonJob|WeeklyReportJob"') do |arg|
-          @exclude_filter = Regexp.new(arg, true)
+          @exclude_filter = Regexp.new(arg, true) unless arg.blank?
         end
         o.on("-W", "--where JSON",
              "Limit this server instance to the supplied mongo query filter. Supply as a string in JSON format. Example: '{\"priority\":{\"$lte\":25}}'") do |arg|
-          @where_filter = JSON.parse(arg)
+          @where_filter = JSON.parse(arg) unless arg.blank?
         end
         o.on("-q", "--quiet", "Do not write to stdout, only to logfile. Necessary when running as a daemon") do
           @quiet = true
