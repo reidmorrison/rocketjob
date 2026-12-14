@@ -419,8 +419,13 @@ module RocketJob
         end
 
         # Returns [Hash] status of this job
-        def as_json
-          attrs = serializable_hash(methods: %i[seconds duration])
+        #
+        # options: [Hash] the options of `serializable_hash`, such as `only:` or `methods:`, which `to_json` and
+        #   Rails' `render json:` supply. The methods `seconds` and `duration` are always included.
+        def as_json(options = nil)
+          options = options ? options.dup : {}
+          options[:methods] = Array(options[:methods]) | %i[seconds duration]
+          attrs = serializable_hash(options)
           attrs.delete("failure_count") unless failure_count.positive?
           if queued?
             attrs.delete("started_at")
