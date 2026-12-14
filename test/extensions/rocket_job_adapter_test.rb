@@ -17,6 +17,12 @@ module Extensions
       queue_with_priority 20
     end
 
+    class ProviderJobIdTestJob < AdapterTestJob
+      def perform
+        provider_job_id
+      end
+    end
+
     class PlainJob < RocketJob::Job
       def perform
       end
@@ -131,6 +137,13 @@ module Extensions
           job        = RocketJob::Jobs::ActiveJob.find(active_job.provider_job_id)
 
           assert_equal "hello", job.perform
+        end
+
+        it "gives the Active Job the id of the Rocket Job as its provider_job_id when it runs, as when it was queued" do
+          active_job = ProviderJobIdTestJob.perform_later
+          job        = RocketJob::Jobs::ActiveJob.find(active_job.provider_job_id)
+
+          assert_equal job.id.to_s, job.perform
         end
 
         it "tags the entries logged while it runs with the class and id of the Active Job, and its own id as provider_job_id" do
