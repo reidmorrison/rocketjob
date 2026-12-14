@@ -484,6 +484,41 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixes
 
+- A slice whose `before_slice` callback fails, pauses or aborts its batch job, such as with `pause!`, goes back to
+  the queue, so that the job processes it once it is resumed or retried. The slice stayed `running` under the name of
+  its worker, which went on to claim each other queued slice of the job the same way, running their `before_slice`
+  callbacks, and since neither `resume!` nor `retry!` requeues a running slice, the job then stayed `running` until
+  the server whose worker claimed them went away. The worker now stops working on the job once it is no longer
+  running, and such a slice is not recorded in the `rocket_job.slice.duration` metric until it is processed.
+- A batch job keeps the `retry` and `requeue` callbacks registered before it includes `RocketJob::Batch`, such as the
+  `after_retry` callbacks of its parent class, or the `before_retry` callback of `RocketJob::Plugins::ProcessingWindow`
+  when that plugin is included first, so that a job retried outside its processing window waits for the next one,
+  rather than running at once. `RocketJob::Batch` replaced both events to change their transitions, which dropped
+  their callbacks.
+- `download` of a `:bz2` or `:encrypted_bz2` output category into an IO, such as a `StringIO`, writes into that IO.
+  It raised "io_stream cannot be nil", or, once the category had a `file_name`, such as from an earlier download,
+  overwrote that file and left the IO empty.
+- `download` raises `ArgumentError`, before it writes anything, when the rows of an output category with
+  `format: :auto` were written in another format than that of the file downloaded into. The rows are written while
+  the job runs, in the format of the category's `file_name` at that time, otherwise CSV, and are downloaded as they
+  were written, so that `download("out.psv")` wrote a PSV header row above CSV rows, and `download("out.json")` wrote
+  CSV rows into a JSON file. The message names both formats, and says to set the output category's `file_name` before
+  the job runs, or to download into a file of the format written. The category keeps the `file_name` it had.
+- `RocketJob::Batch::ThrottleWindows` throttles the slices of a job with only a secondary window outside that window,
+  such as a job whose `primary_schedule` or `primary_duration` was cleared in Mission Control. It never throttled
+  them, since it only looked at the secondary window outside the primary one. Slices are throttled outside every
+  window that has both a schedule and a duration, and never without one.
+- `upload` of a Range, such as `upload(200..421, columns: [:id])`, raises `ArgumentError` for `columns:` before it
+  uploads anything, rather than ignoring it, since a range has no columns: it uploads one `[first_id, last_id]` record
+  per slice.
+- The records that the block of `upload` writes before it breaks out with `break` are added to the job's
+  `record_count`, as when the block ends. They were kept in the input without being counted, so that a job with no
+  other upload, whose `record_count` stayed `nil`, never completed. `upload` still returns what `break` gives, as Ruby
+  does.
+- `RocketJob::Batch::Performance#run_test_case`, which `rocketjob_batch_perf` runs, raises unless a server is running,
+  before it starts the test job, and reports as `servers` the running servers that processed it. It counted every
+  server registered, also one paused, stopping or a zombie, so that without a running server it waited forever for a
+  job that no worker processed.
 - A server that starts under the name of a zombie server, one that was killed before it could remove itself and has
   since missed its last 4 heartbeats (`RocketJob::Server#zombie?`), such as one restarted in the same container or
   with the same `--name`, destroys it, which requeues its jobs, and starts. It exited at once with a duplicate key
