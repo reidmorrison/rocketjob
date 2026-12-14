@@ -11,9 +11,10 @@ module Server
         RocketJob::Server.destroy_all
       end
 
-      # Builds a persisted server in the supplied state, optionally with a stale heartbeat.
-      def create_server(name:, state:, heartbeat_at: Time.now)
+      # Builds a persisted server in the supplied state, optionally with a stale heartbeat, or created long ago.
+      def create_server(name:, state:, heartbeat_at: Time.now, created_at: nil)
         server           = RocketJob::Server.new(name: name, state: state)
+        server.id        = BSON::ObjectId.from_time(created_at) if created_at
         server.heartbeat = RocketJob::Heartbeat.new(updated_at: heartbeat_at) if heartbeat_at
         server.save!
         server
@@ -37,10 +38,16 @@ module Server
       end
 
       describe "#zombie?" do
-        it "is false for a server that is not running, stopping, or paused" do
-          server = create_server(name: "starting", state: :starting)
+        it "is false for a server that is starting" do
+          server = create_server(name: "starting", state: :starting, heartbeat_at: nil)
 
           refute_predicate server, :zombie?
+        end
+
+        it "is true for a server that has been starting for longer than the heartbeats that it would miss" do
+          server = create_server(name: "starting", state: :starting, heartbeat_at: nil, created_at: 5.minutes.ago)
+
+          assert_predicate server, :zombie?
         end
 
         it "is true for a running server with no heartbeat" do
@@ -72,6 +79,13 @@ module Server
           assert_includes zombie_names, stale.name
           refute_includes zombie_names, "alive"
         end
+
+        it "returns a server that has been starting for longer than the heartbeats that it would miss" do
+          create_server(name: "starting", state: :starting, heartbeat_at: nil)
+          stuck = create_server(name: "stuck", state: :starting, heartbeat_at: nil, created_at: 5.minutes.ago)
+
+          assert_equal [stuck.name], RocketJob::Server.zombies.collect(&:name)
+        end
       end
 
       describe ".create_replacing_zombie!" do
@@ -95,6 +109,15 @@ module Server
           assert_equal [server.id], RocketJob::Server.where(name: "host:1").collect(&:id)
           refute_equal zombie.id, server.id
           assert_predicate job.reload, :queued?
+        end
+
+        it "replaces a server of the same name that never finished starting, such as one killed as it started" do
+          stuck = create_server(name: "host:1", state: :starting, heartbeat_at: nil, created_at: 5.minutes.ago)
+
+          server = RocketJob::Server.create_replacing_zombie!(name: "host:1")
+
+          assert_equal [server.id], RocketJob::Server.where(name: "host:1").collect(&:id)
+          refute_equal stuck.id, server.id
         end
 
         it "raises when a server of the same name is running, without destroying it" do
