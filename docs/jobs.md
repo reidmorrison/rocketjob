@@ -293,8 +293,9 @@ having to write and deploy a dedicated job class. It is ideal for one-off fixes,
 maintenance tasks that should run through the same queue, scheduling, and Mission Control machinery as
 everything else.
 
-The `code` field holds the Ruby to run; it is compiled into the job's `perform` method and validated
-when the job is saved, so a syntax error is caught immediately rather than at run time. The job keeps
+The `code` field holds the Ruby to run; it becomes the body of the job's `perform` method. Its syntax
+is checked when the job is saved, without running it, so a syntax error is caught immediately rather
+than at run time, with a validation error that names it and its line. The job keeps
 itself after completion (`destroy_on_complete = false`), and it includes the
 [Cron](guide.html#scheduled-jobs) and [Retry](guide.html#automatic-retry) plugins.
 
@@ -375,7 +376,10 @@ correction or cleansing over a large set of rows.
 
 The `code` field is compiled into `perform(row)` and runs for every record. Optional `before_code` and
 `after_code` fields run once, before and after the batch; `before_code` is typically used to upload the
-records to process. As with `OnDemandJob`, all of the code is validated when the job is saved.
+records to process. As with `OnDemandJob`, the syntax of all of the code is checked when the job is
+saved, without running it. `before_code` and `after_code` are checked as they run, in the job itself
+rather than within a method, so code that Ruby rejects only within a method, such as a class
+definition, is accepted in them.
 
 Upload an Active Record relation and process each row by its id. Uploading a relation automatically
 sets `record_count`:
