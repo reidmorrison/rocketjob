@@ -26,9 +26,21 @@ module RocketJob
     #       # Default: 60 seconds between checks.
     #       config.rocket_job.re_check_seconds = config.secret_config.fetch("rocket_job/re_check_seconds", type: :float, default: 60.0)
     #
-    #       config.rocket_job.include_filter    = config.secret_config["rocket_job/include_filter"]
-    #       config.rocket_job.exclude_filter    = config.secret_config["rocket_job/exclude_filter"]
-    #       config.rocket_job.where_filter      = config.secret_config["rocket_job/where_filter"]
+    #       # Limit this server to the job classes that match this regular expression (case-insensitive).
+    #       # Example: "DirmonJob|WeeklyReportJob"
+    #       if config.secret_config.key?("rocket_job/include_filter")
+    #         config.rocket_job.include_filter = Regexp.new(config.secret_config.fetch("rocket_job/include_filter"), true)
+    #       end
+    #
+    #       # Prevent this server from working on the job classes that match this regular expression (case-insensitive).
+    #       # Example: "DirmonJob|WeeklyReportJob"
+    #       if config.secret_config.key?("rocket_job/exclude_filter")
+    #         config.rocket_job.exclude_filter = Regexp.new(config.secret_config.fetch("rocket_job/exclude_filter"), true)
+    #       end
+    #
+    #       # Limit this server to the jobs that match this MongoDB query, supplied as JSON.
+    #       # Example: {"priority":{"$lte":25}}
+    #       config.rocket_job.where_filter = config.secret_config.fetch("rocket_job/where_filter", type: :json, default: nil)
     #     end
     #   end
     config.rocket_job = Config
