@@ -108,6 +108,23 @@ module Batch
         assert_equal ["Jack,21"], job.output.first.to_a
       end
 
+      it "raises at the first result of a retry of a slice whose results Rocket Job 7 wrote, also when each was nil" do
+        job.output_category.nils = true
+        job.upload_slice([{"name" => "Jack", "age" => 21}, {"name" => "Jill", "age" => 22}])
+        job.save!
+        slice = job.input.first
+        # Rocket Job 7 kept the nil result of a category that keeps nils as it is.
+        job.output.insert([nil], slice)
+
+        error = assert_raises(ArgumentError) do
+          RocketJob::Sliced::Writer::Output.collect(job, input_slice: slice, append: true) do |writer|
+            writer << {"name" => "Jill", "age" => 22}
+          end
+        end
+        assert_includes error.message, "cannot append rows in the :csv format to the lines that Rocket Job 7 wrote"
+        assert_equal [nil], job.output.first.to_a
+      end
+
       it "raises for a result of another kind than the first, naming it" do
         error = assert_raises(ArgumentError) { job.output_category.output_records([{"name" => "Jack"}, "Jill"]) }
 
