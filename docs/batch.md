@@ -369,6 +369,10 @@ uploaded as records.
 input_category format: :csv, invalid_characters: :raise
 ~~~
 
+A spreadsheet (`.xlsx` or `.xlsm`) or a Parquet file is not text, so its rows are read as IOStreams
+gives them, without the category's `encoding`, the removal of non-printable characters, or its
+`invalid_characters`: a tab in a cell of a spreadsheet, for example, is kept.
+
 Fixed width files are read as ASCII, as most are written by programs whose sizes count bytes, such as
 those on a mainframe. A file with any other character raises `IOStreams::Errors::InvalidEncoding` and
 nothing is uploaded, until its encoding is set: for example the input category's `encoding:
@@ -575,12 +579,12 @@ Input category options:
 | Option             | Default     | Description
 |:-------------------|:------------|:------------
 | `name`             | `:main`     | Name of the category. Use additional names for secondary input collections.
-| `slice_size`       | `100`       | Number of records per slice.
+| `slice_size`       | `100`       | Number of records per slice, an Integer greater than 0.
 | `serializer`       | `:compress` | Slice serialization: `:none`, `:compress`, or `:encrypt`. See [Compression and encryption](#compression-and-encryption).
 | `format`           | `nil`       | Parse each record before `perform`: `nil` (raw line), `:auto`, or a tabular format such as `:csv`. See [Reading tabular files](#reading-tabular-files).
 | `schema`           | `nil`       | The fields of each record and their types, and which columns a file can and must have. Also gives the position of each field of a `:fixed` file. See [Typed values with a schema](#typed-values-with-a-schema) and [Validating columns](#validating-columns).
-| `encoding`         | `nil`       | The encoding of the files, such as `"Windows-1252"`, which is converted to UTF-8. `nil` reads UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`. Not used for `.xlsx` or Parquet files, which are not text. See [Files](#files).
-| `invalid_characters` | `nil`     | What to do with a character that is not valid in the file's encoding, or in a line that the block of `upload` writes in the category's `format`: `:remove`, `:replace` with U+FFFD, or `:raise`. `nil` removes them from tabular formats, such as CSV, and raises for `:fixed` and lines.
+| `encoding`         | `nil`       | The encoding of the files, such as `"Windows-1252"`, which is converted to UTF-8. `nil` reads UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`. Not used for spreadsheets (`.xlsx`, `.xlsm`) or Parquet files, which are not text. See [Files](#files).
+| `invalid_characters` | `nil`     | What to do with a character that is not valid in the file's encoding, or in a line that the block of `upload` writes in the category's `format`: `:remove`, `:replace` with U+FFFD, or `:raise`. `nil` removes them from tabular formats, such as CSV, and raises for `:fixed` and lines. Not used for spreadsheets (`.xlsx`, `.xlsm`) or Parquet files.
 | `validate_rows`    | `nil`       | Parse each row of a file in the category's `format` while it is uploaded, so that a file with a row that cannot be read is rejected before processing starts. Needs a `format`. A job, Dirmon entry or `UploadFileJob` that v7 saved with `mode: :hash` and a `format` is read with `validate_rows: true`.
 | `columns`          | `nil`       | The header row of a file that Rocket Job 7 uploaded without a `schema`, which the workers read its lines by. Not set by v8, since each slice holds the header row of its file.
 
@@ -631,9 +635,10 @@ When an upload fails, such as when the file cannot be read to its end, its recor
 the job can upload the file again when it is retried. The records of the files uploaded before it
 are kept.
 
-When a batch job restarts, such as the next run of a scheduled job, its input categories keep their
-settings, so a format of `:auto` stays `:auto`, and each run reads the format and header row of its
-own file.
+When a batch job restarts, such as the next run of a scheduled job, an input category whose format is
+`:auto` in the job class reads the file of each run by its own name, since the format that an upload
+put in place of `:auto` is not copied to the next run. A format set on the job in place of `:auto`,
+such as `job.input_category.format = :psv`, is kept. Each run reads the header row of its own file.
 
 ## Collecting output
 
@@ -703,7 +708,7 @@ The `output_category` class method accepts these options:
 | `serializer`     | `:compress` | Slice serialization: `:none`, `:compress`, `:encrypt`, `:bz2`, or `:encrypted_bz2`. See [Fast bzip2 output files](#fast-bzip2-output-files).
 | `format`         | `nil`       | Render each result: `nil`, `:auto`, or a format whose rows are lines of text, such as `:csv` or `:json`. See [Writing tabular files](#writing-tabular-files).
 | `schema`         | `nil`       | The fields that are written, in order, and their types. Also gives the position of each field of a `:fixed` file. See [Typed values with a schema](#typed-values-with-a-schema) and [Writing tabular files](#writing-tabular-files).
-| `encoding`       | `nil`       | The encoding to write the file in, such as `"ISO-8859-1"`. `nil` writes UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`.
+| `encoding`       | `nil`       | The encoding to write the file in, such as `"ISO-8859-1"`. `nil` writes UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`. Not used for a file that is not text, such as `.xlsx`.
 | `nils`           | `false`     | When `true`, store `nil` results too; when `false`, skip them.
 
 A `:csv`, `:psv` or `:fixed` output category needs a `schema`, whose fields are the columns that it
