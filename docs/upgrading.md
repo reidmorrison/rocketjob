@@ -358,7 +358,8 @@ mark at its start, as v7.3 already read a file without a format, or with a schem
 * A spreadsheet (`.xlsx` or `.xlsm`) or a Parquet file is not text, so its rows are read as IOStreams
   gives them, without the category's `encoding`, the removal of non-printable characters, or its
   `invalid_characters`. So a tab in a cell of a spreadsheet uploaded into a category with a format is
-  kept, where v7 removed it.
+  kept, where v7 removed it. Remove it in `perform` where it matters, such as with
+  `value.delete("\t")`.
 
 IOStreams 3.0 reads and writes the fixed width format as ASCII, since most fixed width files are
 written by programs whose sizes count bytes, such as those on a mainframe:
