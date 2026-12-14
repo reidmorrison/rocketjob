@@ -162,6 +162,55 @@ module Sliced
           slice.start
           assert_raises(ArgumentError) { slice.fail_on_exception!(true) { raise(ArgumentError, "first") } }
         end
+
+        it "saves the failure and the record that it points at, without the records that the block changed in place" do
+          slice.records = %w[hello world]
+          slice.save!
+          found = slices.find(slice.id)
+          found.start!
+          found.fail_on_exception! do
+            found.processing_at_record = 2
+            found.first << " changed"
+            raise(ArgumentError, "bad")
+          end
+          saved = slices.find(slice.id)
+
+          assert_predicate saved, :failed?
+          assert_equal ["bad", 1, 2], [saved.exception.message, saved.failure_count, saved.processing_at_record]
+          assert_equal %w[hello world], saved.to_a
+        end
+
+        it "saves the failure when the block changed a record so that it can no longer be saved" do
+          slice.records = %w[José]
+          slice.save!
+          found = slices.find(slice.id)
+          found.start!
+          found.fail_on_exception! do
+            found.first.force_encoding(Encoding::BINARY)
+            raise(ArgumentError, "bad")
+          end
+          saved = slices.find(slice.id)
+
+          assert_predicate saved, :failed?
+          assert_equal "bad", saved.exception.message
+          assert_equal %w[José], saved.to_a
+        end
+
+        it "records the exception of a slice that has already failed, without the records that the block changed" do
+          slice.records = %w[hello]
+          slice.save!
+          found = slices.find(slice.id)
+          found.start!
+          found.fail!(RuntimeError.new("first"))
+          found.fail_on_exception! do
+            found.first << " changed"
+            raise(ArgumentError, "second")
+          end
+          saved = slices.find(slice.id)
+
+          assert_equal "second", saved.exception.message
+          assert_equal %w[hello], saved.to_a
+        end
       end
 
       describe "#save" do
