@@ -329,6 +329,7 @@ module Plugins
 
         describe "with queued jobs" do
           before do
+            RocketJob::Job.delete_all
             SimpleJob.create!(description: "first")
             SimpleJob.create!(description: "second", run_at: 1.day.from_now)
             SimpleJob.create!(description: "third", run_at: 2.days.from_now)
@@ -342,7 +343,7 @@ module Plugins
 
                 assert_predicate job, :scheduled?
               end
-              assert 2, count
+              assert_equal 2, count
             end
           end
 
@@ -354,7 +355,7 @@ module Plugins
 
                 refute_predicate job, :scheduled?, -> { job.ai }
               end
-              assert 1, count
+              assert_equal 1, count
             end
           end
 
@@ -365,7 +366,7 @@ module Plugins
                 count += 1
               end
 
-              assert 3, count
+              assert_equal 3, count
             end
           end
         end

@@ -120,14 +120,17 @@ module Plugins
             @job           = QuietJob.new
             @job.log_level = :trace
             logged         = false
-            # Raise global log level to :info
-            SemanticLogger.stub(:default_level_index, 3) do
-              @job.logger.stub(:log_internal, -> { logged = true }) do
-                @job.perform_now
-              end
+
+            # The global log level, :info, does not log the trace message of the job.
+            refute_predicate @job.logger, :trace?
+
+            @job.logger.stub(:log_internal, lambda { |_level, _index, message, _payload, _exception|
+              logged = true if message.to_s.include?("enable tracing level for just the job instance")
+            }) do
+              @job.perform_now
             end
 
-            refute logged
+            assert logged
           end
 
           it "raises a validation error for an invalid job" do
