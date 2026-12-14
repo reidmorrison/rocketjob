@@ -99,11 +99,12 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   values are all blank, such as `,`, which gives nil rather than a Hash of nils. So a second file with a header row can
   be uploaded into the same input category, and its lines are read by its own header row: previously the second file's
   header row was stored as a record, and its lines were read with the first file's columns. In the `:hash` mode the
-  lines are uploaded once each one is parsed, rather than as Hashes. A Hash written to the block of `upload`, which
-  writes the lines of a file into such a category, raises `ArgumentError`, as does an Array of the values of a row,
-  which Rocket Job 7 read too, and options that read the lines of a file, such as `delimiter:`, and a schema set on the
-  path of the upload. A category without a format, or in a format whose rows are not lines, such as `:hash`, `:array` or
-  Parquet, uploads each record. Without a format `#perform` receives it as MongoDB stored it. In the `:hash` and
+  lines are uploaded once each one is parsed, rather than as Hashes. The block of `upload` writes the lines of a file
+  into such a category, or Hashes, or Arrays after a header row, as its first record says, which are held as typed
+  values, as in the `:hash` and `:array` formats. A record of another kind than the first raises `ArgumentError`, as
+  do options that read the lines of a file, such as `delimiter:`, and a schema set on the path of the upload. A
+  category without a format, or in a format whose rows are not lines, such as `:hash`, `:array` or Parquet, uploads
+  each record. Without a format `#perform` receives it as MongoDB stored it. In the `:hash` and
   `:array` formats a `Date` stays a `Date` rather than coming back as a `Time`, a Symbol becomes a String, also in an
   Array or as the key of a nested Hash, and a `Time` keeps its offset. The lines of a CSV file that `upload_slice`
   uploads after a file are no longer read by the header row of that file, which the category no longer keeps. See the
@@ -413,8 +414,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `records` of such a slice, such as a changed copy of them, keeps its header row and format.
   The lines that the block of `upload` writes for such a category are written to the same store, in the category's
   format, which a format of `:auto` is replaced with, as for a file: that of the `file_name:` of the upload, otherwise
-  CSV. They are read after the header row read from the first lines, and a record written to it that is not a line, such
-  as a Hash, raises `ArgumentError`. A line that holds a line ending is split into rows, as reading the file would split
+  CSV. They are read after the header row read from the first lines, and a record of another kind than the first, such
+  as a Hash after a line, raises `ArgumentError`. A line that holds a line ending is split into rows, as reading the file would split
   it. Each line is read as UTF-8: a line in another encoding is converted, the bytes of a binary line are read as
   UTF-8, and each character that is not valid in its line's encoding is removed, replaced or raises
   `IOStreams::Errors::InvalidEncoding`, as the category's `invalid_characters` says, see below. The error names the

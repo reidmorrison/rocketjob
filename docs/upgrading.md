@@ -144,13 +144,14 @@ same Hash for each line, so most jobs need no change, but:
 * A file in a format is uploaded as its lines in every mode, see
   [Replace the :hash mode with validate_rows](#replace-the-hash-mode-with-validate_rows).
 * The block of `upload` writes the lines of a file into a category with a format: its header row
-  first, when the file has one, then its rows. Writing anything else raises `ArgumentError`, such as an
-  Array of the values of each row of CSV, after the Array of its header row, or a Hash into a JSON
-  category, which v7 read as it read a line. Write each row as a line of the format instead, such as
-  `row.to_csv` or `hash.to_json`, or upload it into a category without a format, whose `#perform`
-  receives it as it was written. The `:hash` format, whose rows are Ruby objects, and formats whose
-  rows are not lines, such as Parquet, still upload each record. In the `:hash` and `:array`
-  formats `#perform` receives a `Date` as a `Date`, where v7 gave a `Time`, a Symbol as a String,
+  first, when the file has one, then its rows. As its first record says, it can instead write a Hash
+  for each record, or an Array of the values of each row, after the Array of its header row, or, with
+  a schema, of the values of its fields in order. Hashes and Arrays are held as they are, as in the
+  `:hash` and `:array` formats, and read by the category's schema. A record of another kind than the
+  first, such as a Hash after a line, raises `ArgumentError`. The `:hash` format, whose rows are Ruby
+  objects, and formats whose rows are not lines, such as Parquet, still upload each record. In the
+  `:hash` and `:array` formats, and for the Hashes and Arrays that the block writes into a category in
+  another format, `#perform` receives a `Date` as a `Date`, where v7 gave a `Time`, a Symbol as a String,
   also in an Array or as the key of a nested Hash, and a `Time` with its offset. A schema casts its values
   when it is uploaded, and each slice keeps the schema, so `#perform` receives each value as the type
   of its field, such as a date as a `Date` and a duration as an `ActiveSupport::Duration`, and
