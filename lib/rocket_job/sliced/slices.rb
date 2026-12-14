@@ -116,6 +116,10 @@ module RocketJob
 
       # Index for find_and_modify only if it is not already present
       def create_indexes
+        # Once, until this collection is dropped, see #drop, since an upload, and each slice that `upload_slice`
+        # uploads, see Sliced::Input#upload_slice, asks for them.
+        return if @indexes_created
+
         missing =
           begin
             all.collection.indexes.none? { |i| i["name"] == "state_1__id_1" }
@@ -123,6 +127,7 @@ module RocketJob
             true
           end
         all.collection.indexes.create_one({state: 1, _id: 1}, unique: true) if missing
+        @indexes_created = true
       end
 
       # Forward additional methods.
@@ -131,6 +136,7 @@ module RocketJob
       # Drop this collection when it is no longer needed
       def drop
         all.collection.drop
+        @indexes_created = false
       end
 
       # Forwardable generates invalid warnings on these methods.
