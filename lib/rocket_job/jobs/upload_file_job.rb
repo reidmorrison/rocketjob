@@ -69,14 +69,25 @@ module RocketJob
       end
 
       # Create the job and upload the file into it.
+      #
+      # Can run again for the same `job_id`, which Dirmon always sets, such as when its server was killed and it is
+      # requeued, or when it is retried: it completes without uploading the file again once the job with that id is
+      # saved, and otherwise first removes what an earlier run uploaded into that job's input before it stopped.
       def perform
+        if job_id && job_saved?(job_id)
+          logger.warn("Not uploading #{RocketJob.path_display_name(upload_file_name)} again into job #{job_id}, " \
+                      "which an earlier run of this job saved")
+          return
+        end
+
         job    = job_class.from_properties(properties)
         job.id = job_id if job_id
+        job.cleanup! if job_id && job.respond_to?(:cleanup!)
         upload_file(job)
         job.save!
       rescue Exception => e
-        # Prevent partial uploads
-        job&.cleanup! if job.respond_to?(:cleanup!)
+        # Prevent partial uploads, unless the job was saved, so that what it holds is its own.
+        job.cleanup! if job.respond_to?(:cleanup!) && !job_saved?(job.id)
         raise(e)
       end
 
@@ -98,6 +109,12 @@ module RocketJob
       # failed job.
       def job_class
         job_class_name.to_s.safe_constantize
+      end
+
+      # Returns [true|false] whether a job with the supplied id is saved, whatever its class, read from the primary, as
+      # the jobs that a run of this job creates, see #perform.
+      def job_saved?(id)
+        RocketJob::Job.with(read: {mode: :primary}) { |jobs| jobs.where(id: id).exists? }
       end
 
       def upload_file(job)

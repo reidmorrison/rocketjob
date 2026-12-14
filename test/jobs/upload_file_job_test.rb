@@ -49,7 +49,14 @@ module Jobs
       end
     end
 
+    # Raises once it is saved, such as from a callback of the application.
+    class SavedThenFailsJob < BatchTestJob
+      after_create { raise(ArgumentError, "Failed after the job was saved") }
+    end
+
     describe RocketJob::Jobs::UploadFileJob do
+      include SemanticLogger::Test::Minitest
+
       before do
         RocketJob::Job.delete_all
       end
@@ -513,6 +520,59 @@ module Jobs
 
           assert created_job = UploadFileJobTest::TestJob.first
           assert_equal id, created_job.id
+        end
+
+        describe "run again for the same job_id, as Dirmon sets it" do
+          let(:job_id) { BSON::ObjectId.new }
+
+          before do
+            batch_job.job_id = job_id
+          end
+
+          after do
+            UploadFileJobTest::BatchTestJob.new(id: job_id).cleanup!
+          end
+
+          # Returns [Array<String>] the records in the input of the job with the job_id.
+          def uploaded_records
+            UploadFileJobTest::BatchTestJob.new(id: job_id).input.collect(&:to_a).flatten
+          end
+
+          # Returns [RocketJob::Jobs::UploadFileJob] another UploadFileJob with the same settings, as when a run is retried.
+          def run_again
+            RocketJob::Jobs::UploadFileJob.new(
+              batch_job.attributes.slice("job_class_name", "upload_file_name", "properties", "job_id")
+            )
+          end
+
+          it "removes what an earlier run uploaded before it stopped, such as when its server was killed" do
+            # The earlier run did not save the job.
+            UploadFileJobTest::BatchTestJob.new(id: job_id).upload_slice(["Joe Black,23 Where Rd,FL,12452"] * 2)
+            batch_job.perform_now
+
+            assert_equal 3, uploaded_records.size, -> { uploaded_records.inspect }
+            assert_equal 3, UploadFileJobTest::BatchTestJob.find(job_id).record_count
+          end
+
+          it "completes without uploading the file again into the job that an earlier run saved" do
+            batch_job.perform_now
+            again  = run_again
+            events = semantic_logger_events { again.perform_now }
+
+            assert_predicate again, :completed?
+            assert_equal 1, UploadFileJobTest::BatchTestJob.count
+            assert_equal 3, uploaded_records.size, -> { uploaded_records.inspect }
+            assert(events.any? { |event| event.message.include?(job_id.to_s) }, -> { events.map(&:message).inspect })
+          end
+
+          it "keeps what it uploaded into a job that it saved, when saving it raises" do
+            batch_job.job_class_name = UploadFileJobTest::SavedThenFailsJob.name
+            error = assert_raises(ArgumentError) { batch_job.perform_now }
+
+            assert_equal "Failed after the job was saved", error.message
+            assert UploadFileJobTest::SavedThenFailsJob.find(job_id)
+            assert_equal 3, uploaded_records.size, -> { uploaded_records.inspect }
+          end
         end
 
         it "assigns upload_file_name when the job has no #upload method" do
