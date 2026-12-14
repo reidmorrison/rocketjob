@@ -137,7 +137,8 @@ module RocketJob
       # Try to load bundler if present
       begin
         require "bundler/setup"
-        Bundler.require(environment)
+        # As a Rails application does, see Rails.groups.
+        Bundler.require(:default, environment)
       rescue LoadError
         nil
       end
