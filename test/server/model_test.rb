@@ -128,6 +128,17 @@ module Server
           assert_equal 1, RocketJob::Server.destroy_zombies
           assert_equal ["alive"], RocketJob::Server.all.collect(&:name)
         end
+
+        it "destroys zombie servers also when a job of a class that this process cannot load failed" do
+          create_server(name: "stale", state: :running, heartbeat_at: 5.minutes.ago)
+          # A job of a class that a release removed, which the failed job retention keeps for days.
+          RocketJob::Job.collection.insert_one("_type" => "Server::RemovedJob", "state" => "failed")
+
+          assert_equal 1, RocketJob::Server.destroy_zombies
+          assert_empty RocketJob::Server.all
+        ensure
+          RocketJob::Job.collection.delete_many(_type: "Server::RemovedJob")
+        end
       end
     end
   end
