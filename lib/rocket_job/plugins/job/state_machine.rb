@@ -160,7 +160,15 @@ module RocketJob
         # Sets the exception child object for this job based on the
         # supplied Exception instance or message
         def rocket_job_set_exception(worker_name = nil, exc_or_message = nil)
-          self.exception = JobException.from_failure(exc_or_message, worker_name: worker_name)
+          rocket_job_assign_exception(JobException.from_failure(exc_or_message, worker_name: worker_name))
+        end
+
+        # Sets the exception of this job, or clears it with nil, for the next save of the job to write, with the state
+        # of the transition that changes it. Assigning `exception=` would write it to a saved job at once, before AASM
+        # checks or saves the transition, so a retry that is refused, such as one that is not valid, would already
+        # have removed it, and a `fail` without a save would have saved the exception without its state.
+        def rocket_job_assign_exception(exception)
+          assign_attributes(exception: exception)
         end
 
         def rocket_job_set_started_at(worker_name = nil)
@@ -178,8 +186,8 @@ module RocketJob
 
         def rocket_job_clear_exception
           self.completed_at = nil
-          self.exception    = nil
-          self.worker_name  = nil
+          rocket_job_assign_exception(nil)
+          self.worker_name = nil
         end
 
         def rocket_job_set_completed_at
