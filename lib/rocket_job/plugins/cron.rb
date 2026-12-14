@@ -83,7 +83,8 @@ copy_on_restart: true
         begin
           create_restart!(cron_schedule: current_cron_schedule)
         rescue Exception
-          # Put back, so that retrying this job, such as from Mission Control, schedules the next instance again.
+          # Put back, so that retrying this job, such as from Mission Control, schedules the next instance again, when
+          # it failed. A completed or aborted job, which cannot be retried, keeps it to show the schedule that ended.
           set(cron_schedule: current_cron_schedule)
           raise
         end
