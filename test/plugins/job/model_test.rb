@@ -266,6 +266,27 @@ module Plugins
           end
         end
 
+        describe "#as_json" do
+          it "takes the options of to_json" do
+            job  = SimpleJob.new(description: "Hello")
+            json = JSON.parse(job.to_json(only: %w[state description]))
+
+            assert_equal "queued", json["state"]
+            assert_equal "Hello", json["description"]
+            refute json.key?("priority")
+            assert json.key?("seconds")
+            assert json.key?("duration")
+          end
+
+          it "returns the methods that it is given, with its own" do
+            json = SimpleJob.new.as_json(methods: [:worker_count])
+
+            assert_equal 0, json["worker_count"]
+            assert json.key?("seconds")
+            assert json.key?("duration")
+          end
+        end
+
         describe "#status" do
           it "stringifies times and ids for a queued job" do
             job    = SimpleJob.create!
