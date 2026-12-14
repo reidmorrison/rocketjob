@@ -261,6 +261,43 @@ module Batch
           end
         end
 
+        describe "block that breaks out" do
+          it "keeps and counts the records written before it, and returns what break gives" do
+            result =
+              job.upload do |records|
+                %w[a b c].each { |record| records << record }
+                break :stopped
+              end
+
+            assert_equal :stopped, result
+            assert_equal 3, job.record_count
+            assert_equal [%w[a b], %w[c]], job.input.collect(&:to_a)
+          end
+
+          it "keeps and counts the rows written before it, in a format" do
+            job.input_category.format = :csv
+            result                    =
+              job.upload do |lines|
+                ["name,age", "Jack,21", "Jill,22", "Bo,3"].each { |line| lines << line }
+                break
+              end
+
+            assert_nil result
+            assert_equal 3, job.record_count
+            assert_equal [["Jack,21", "Jill,22"], ["Bo,3"]], job.input.collect(&:to_a)
+          end
+
+          it "adds them to the records of an earlier upload" do
+            job.upload { |records| records << "a" }
+            job.upload do |records|
+              records << "b"
+              break
+            end
+
+            assert_equal 2, job.record_count
+          end
+        end
+
         describe "file without a format" do
           it "is stored as the lines of a slice, which a worker of Rocket Job 7 fails rather than processing none" do
             job.upload(text_file)
