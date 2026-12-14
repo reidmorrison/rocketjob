@@ -166,9 +166,14 @@ The fields of `DirmonEntry`:
     * `input_files/process2/**/*` (all files, recursively)
     * `input_files/process2/*.{csv,txt}` (multiple extensions)
   If the pattern contains no `*`, it is treated as an exact file name. Patterns are unique across all
-  entries, which helps prevent two entries from claiming the same files. A pattern with a `.` or `..`
-  path segment, such as `/data/in/../secret/*.csv`, is not valid. A matching file that is itself a
-  symbolic link is skipped, with a warning.
+  entries, which helps prevent two entries from claiming the same files. A url pattern with a `.` or
+  `..` directory, also percent-encoded, such as `sftp://sftp.example.org/in/../secret/*.csv`, is not
+  valid, since a store such as SFTP has no real paths that resolve them. A local pattern can have
+  them, since its files are compared by their real paths.
+  A local file that the pattern matches and that is itself a symbolic link is skipped, with a warning
+  that names it, since it can refer to a file anywhere: move or copy a file into a watched directory
+  rather than link it there. The files of a directory that is reached through a symbolic link, such
+  as a watched directory that is itself a link, are still processed.
 
 * **`job_class_name`** (required, String)
   Name of the job class to start for each matching file. The class must be defined, inherit from
