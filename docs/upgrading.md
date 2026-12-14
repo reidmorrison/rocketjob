@@ -551,6 +551,15 @@ was still loading, and run it without its `perform`, which raised `NotImplemente
 fails to load, in the application, its engines, or a gem with a Zeitwerk loader of its own, now stops
 the server from starting, in development too, as does a `before_eager_load` hook that raises.
 
+### A server without Rails requires the gems of the default group
+
+`rocketjob` without Rails requires the gems of the `Gemfile` that are in no group, as well as those of
+the group of its environment, such as `production`, as a Rails application does, where v7.3 required
+only the latter. So a gem in no group that cannot be loaded as the server starts, such as one that
+needs a library that the server does not have, now stops it from starting: mark such a gem
+`require: false` in the `Gemfile`, and require it in the code that uses it, see
+[Standalone Installation](installation.html#standalone-installation).
+
 ### Semantic Logger v6 is required
 
 Rocket Job v8 requires Semantic Logger v6, a pre-release until 6.0.0 is released. Rocket Job v7.3
