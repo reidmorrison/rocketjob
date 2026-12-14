@@ -1553,6 +1553,9 @@ slice and batch level:
 * `before_batch`, `after_batch`: run once for the whole job. They run asynchronously. `around_batch`
   is not supported.
 
+A `before_slice` callback that stops the job, such as with `pause!` or `fail!`, gives its slice back
+to the queue, so that the slice is processed once the job is resumed or retried.
+
 `before_batch` is the place to upload data, and `after_batch` the place to download results or do
 final bookkeeping, as shown in the [single output file](#single-output-file-via-after_batch) and
 [lower priority](#lowering-priority-for-large-jobs) examples.
