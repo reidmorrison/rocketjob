@@ -141,12 +141,23 @@ class WorkerTest < Minitest::Test
     end
     let(:batch_job) { SimpleBatchJob.new }
     let(:worker) { RocketJob::Worker.new }
+    # The id of a queued job of a class that this process does not have, such as one that a release removed.
+    let(:removed_job) do
+      RocketJob::Job.collection.insert_one(
+        "_type"      => "WorkerTest::RemovedJob",
+        "state"      => "queued",
+        "priority"   => 50,
+        "created_at" => Time.now
+      ).inserted_id
+    end
 
     before do
       RocketJob::Job.destroy_all
     end
 
     after do
+      # destroy_all cannot load a job of a class that this process does not have, see removed_job.
+      RocketJob::Job.collection.delete_many(_type: "WorkerTest::RemovedJob")
       RocketJob::Job.destroy_all
     end
 
@@ -263,6 +274,15 @@ class WorkerTest < Minitest::Test
         worker.run
 
         assert_equal [RocketJob::Config.max_poll_seconds], worker.sleep_seconds
+      end
+
+      it "processes the other jobs when this process cannot load the class of a job before them" do
+        removed_job
+        SimpleJob.create!
+        OneShotWorker.new.run
+
+        assert_equal 0, SimpleJob.count
+        assert_predicate RocketJob::Job.collection.find(_id: removed_job, state: "queued"), :any?
       end
 
       describe "with a reloader" do
@@ -473,6 +493,37 @@ class WorkerTest < Minitest::Test
         job.start!
 
         assert_nil worker.find_and_assign_job
+      end
+
+      describe "with a queued job whose class this process cannot load" do
+        include SemanticLogger::Test::Minitest
+
+        it "skips the jobs of its class, and returns the next job" do
+          removed_job
+          job.save!
+
+          assert found_job = worker.find_and_assign_job, "Failed to find job"
+          assert_equal job.id, found_job.id
+          assert_equal({:_type.nin => ["WorkerTest::RemovedJob"]}, worker.current_filter)
+          assert_predicate RocketJob::Job.collection.find(_id: removed_job, state: "queued"), :any?
+        end
+
+        it "logs its class and its id, once for each class" do
+          removed_job
+          found  = []
+          events = semantic_logger_events(silence: :error) do
+            found << worker.find_and_assign_job
+            # As when the filter of the worker is reset, see #reset_filter_if_expired.
+            worker.current_filter = {}
+            found << worker.find_and_assign_job
+          end
+          errors = events.select { |event| event.level == :error }
+
+          assert_equal [nil, nil], found
+          assert_equal 1, errors.size
+          assert_includes errors.first.message, "WorkerTest::RemovedJob"
+          assert_includes errors.first.message, removed_job.to_s
+        end
       end
     end
 
