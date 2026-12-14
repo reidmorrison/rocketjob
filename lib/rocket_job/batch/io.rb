@@ -373,9 +373,13 @@ module RocketJob
 
       private
 
-      # The upload id of the slices that the before_batch callbacks upload, see Sliced::Slice#upload_id.
-      BEFORE_BATCH_UPLOAD = "before_batch".freeze
+      # What the upload id of each upload that the before_batch callbacks make starts with, see #rocketjob_upload_id.
+      BEFORE_BATCH_UPLOAD = "before_batch:".freeze
       private_constant :BEFORE_BATCH_UPLOAD
+
+      # Matches the upload id of every upload that the before_batch callbacks made, see #rocketjob_undo_before_batch.
+      BEFORE_BATCH_UPLOADS = /\A#{BEFORE_BATCH_UPLOAD}/
+      private_constant :BEFORE_BATCH_UPLOADS
 
       # The options of #upload that describe the columns of the file, which Rocket Job v8 removed, since the schema of the
       # input category replaces them, see #rocketjob_check_upload_file_options.
@@ -414,7 +418,7 @@ module RocketJob
 
         self.record_count = state["record_count"]
         input_categories.each do |category|
-          input(category).delete_upload(BEFORE_BATCH_UPLOAD)
+          input(category).delete_upload(BEFORE_BATCH_UPLOADS)
           category_state = state.dig("input_categories", category.name.to_s)
           category.restore_upload_state(category_state) if category_state
         end
@@ -422,9 +426,11 @@ module RocketJob
       end
 
       # Returns [String] the upload id of the slices of an upload while the before_batch callbacks run, so that they
-      # can be removed when the job is retried, see #rocketjob_undo_before_batch, otherwise nil.
+      # can be removed when the job is retried, see #rocketjob_undo_before_batch, otherwise nil. Each upload has an id
+      # of its own, so that an upload that fails removes only its own slices, such as one that the callbacks skip,
+      # rather than those of the uploads before it.
       def rocketjob_upload_id
-        BEFORE_BATCH_UPLOAD if before_batch_state
+        "#{BEFORE_BATCH_UPLOAD}#{BSON::ObjectId.new}" if before_batch_state
       end
 
       # Returns [Integer] the supplied number of records uploaded, after adding it to `record_count`.

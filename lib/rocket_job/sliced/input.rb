@@ -21,7 +21,8 @@ module RocketJob
         end
       end
 
-      # Removes the slices of the upload with the supplied id, see Slice#upload_id.
+      # Removes the slices of the upload with the supplied id, see Slice#upload_id, or of every upload whose id the
+      # supplied Regexp matches.
       def delete_upload(upload_id)
         where(upload_id: upload_id).delete_all
       end
