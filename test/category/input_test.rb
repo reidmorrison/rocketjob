@@ -469,6 +469,19 @@ module Batch
           assert_equal({"First Name" => "Jack", "zip" => "12345"}, category.parse(%w[Jack 12345]))
         end
 
+        it "leaves out each blank column of the header row that Rocket Job 7 uploaded, and its values, as v7 did" do
+          category = Mongoid::Factory.from_db(
+            RocketJob::Category::Input,
+            {"name" => "main", "format" => "csv", "columns" => ["name", "", "age", ""]}
+          )
+
+          # A line, an Array that v7 read in its :array mode, and a Hash that v7 parsed in its :hash mode.
+          assert_equal({"name" => "Jack", "age" => "21"}, category.parse("Jack,x,21,"))
+          assert_equal({"name" => "Jack", "age" => "21"}, category.parse(["Jack", "x", "21", nil]))
+          assert_equal({"name" => "Jack", "age" => "21"}, category.parse({"name" => "Jack", "age" => "21"}))
+          assert_raises(IOStreams::Errors::InvalidHeader) { category.parse(["Jack", "x", "21", nil, "more"]) }
+        end
+
         it "raises for columns that are not a header row, which were set for a file without one before v8" do
           category = RocketJob::Category::Input.new(format: :csv, columns: %w[Name Zip])
 
