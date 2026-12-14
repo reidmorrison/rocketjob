@@ -38,6 +38,11 @@ module Batch
         job.cleanup!
       end
 
+      # Returns [String] the text of the supplied bz2 data.
+      def bz2_text(data)
+        ::Bzip2::FFI::Reader.read(StringIO.new(data.b))
+      end
+
       def read_bz2(file_name)
         File.open(file_name.to_s, "rb") do |input_stream|
           io = ::Bzip2::FFI::Reader.new(input_stream)
@@ -140,6 +145,27 @@ module Batch
             gz.close
 
             assert_equal delimited_rows, result
+          end
+
+          %i[bz2 encrypted_bz2].each do |serializer|
+            it "#{serializer} into an IO" do
+              job.output_category.serializer = serializer
+              loaded_job.download(io_stream)
+
+              assert_equal delimited_rows, bz2_text(io_stream.string)
+            end
+
+            it "#{serializer} into an IO, rather than into the file of an earlier download" do
+              IOStreams.temp_file("#{serializer}_test", ".bz2") do |file_name|
+                job.output_category.serializer = serializer
+                loaded_job.download(file_name.to_s)
+                File.binwrite(file_name.to_s, "earlier")
+                loaded_job.download(io_stream)
+
+                assert_equal delimited_rows, bz2_text(io_stream.string)
+                assert_equal "earlier", File.binread(file_name.to_s)
+              end
+            end
           end
         end
       end
