@@ -67,6 +67,8 @@
 #     retry_limit: 5
 #     code:        code
 #   )
+require "rocket_job/jobs/ruby_syntax"
+
 module RocketJob
   module Jobs
     class OnDemandJob < RocketJob::Job
@@ -89,13 +91,19 @@ module RocketJob
       private
 
       def load_code
-        instance_eval("def perform\n#{code}\nend", __FILE__, __LINE__)
+        instance_eval(perform_source, __FILE__, __LINE__)
       end
 
+      # Returns [String] the source of the method #perform that #load_code defines: the code as its body.
+      def perform_source
+        "def perform\n#{code}\nend"
+      end
+
+      # Checks the syntax of the code without running it, see RubySyntax, since validating the job must not run code
+      # that ends the method #perform, which loading it would.
       def validate_code
-        load_code
-      rescue Exception => e
-        errors.add(:code, "Failed to parse :code, #{e.inspect}")
+        error = RubySyntax.error(perform_source, line: 0)
+        errors.add(:code, "Failed to parse :code, #{error}") if error
       end
 
       # Allow multiple instances of this job to run with the same cron schedule

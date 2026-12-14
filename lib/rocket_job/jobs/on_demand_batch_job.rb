@@ -61,6 +61,8 @@
 #     code:        code,
 #     description: 'cleanse users'
 #   )
+require "rocket_job/jobs/ruby_syntax"
+
 module RocketJob
   module Jobs
     class OnDemandBatchJob < RocketJob::Job
@@ -111,7 +113,12 @@ module RocketJob
       private
 
       def load_perform_code
-        instance_eval("def perform(row)\n#{code}\nend", __FILE__, __LINE__)
+        instance_eval(perform_source, __FILE__, __LINE__)
+      end
+
+      # Returns [String] the source of the method #perform that #load_perform_code defines: the code as its body.
+      def perform_source
+        "def perform(row)\n#{code}\nend"
       end
 
       def run_before_code
@@ -125,25 +132,27 @@ module RocketJob
       def validate_code
         return if code.nil?
 
-        validate_field(:code) { load_perform_code }
+        validate_field(:code, perform_source, line: 0)
       end
 
+      # The before_code and the after_code are checked as they run, without a method around them, see #run_before_code.
       def validate_before_code
         return if before_code.nil?
 
-        validate_field(:before_code) { instance_eval("def __before_code\n#{before_code}\nend", __FILE__, __LINE__) }
+        validate_field(:before_code, before_code)
       end
 
       def validate_after_code
         return if after_code.nil?
 
-        validate_field(:after_code) { instance_eval("def __after_code\n#{after_code}\nend", __FILE__, __LINE__) }
+        validate_field(:after_code, after_code)
       end
 
-      def validate_field(field)
-        yield
-      rescue Exception => e
-        errors.add(field, "Failed to load :#{field}, #{e.inspect}")
+      # Checks the syntax of the supplied source of the field without running it, see RubySyntax, since validating the
+      # job must not run code that ends a method that it is loaded into, which loading it would.
+      def validate_field(field, source, line: 1)
+        error = RubySyntax.error(source, line: line)
+        errors.add(field, "Failed to parse :#{field}, #{error}") if error
       end
 
       # Allow multiple instances of this job to run with the same cron schedule
