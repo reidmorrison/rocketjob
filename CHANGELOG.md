@@ -15,10 +15,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   a category in a format such as CSV removes each non-printable character of the text of a file.
 - An output category with a format no longer renders each result itself: IOStreams writes the results of each slice
   in the format, by the category's schema, and the download writes the header row once. `#perform` returns a Hash, or
-  an Array of the values of the fields in order, where a String now raises `ArgumentError`. A `nil` that the category
-  keeps (`nils: true`) is written as an empty row, such as `,` in CSV, where v7 wrote a blank line. Output that v7
-  wrote is still downloaded line for line. `Category::Output#render` and `#render_header` are removed;
-  `#header_line` returns the header row.
+  an Array of the values of the fields in order. A String raises `ArgumentError`, where Rocket Job 7 raised
+  `IOStreams::Errors::TypeMismatch` for it, so only the exception class changes, apart from a blank String, which
+  Rocket Job 7 treated as `nil`. A `nil` that the category keeps (`nils: true`) is written as an empty row, such as
+  `,` in CSV, where v7 wrote a blank line. Output that v7 wrote is still downloaded line for line.
+  `Category::Output#render` and `#render_header` are removed; `#header_line` returns the header row.
 - The records of a slice that Rocket Job 7 uploaded, or that `upload_slice` uploads into a category with a format,
   are read by IOStreams together, as the slices of a file are, rather than one at a time by `IOStreams::Tabular`,
   which Rocket Job no longer uses. `Category::Input#tabular` and `#parse_record` are removed; `#parse` still parses
