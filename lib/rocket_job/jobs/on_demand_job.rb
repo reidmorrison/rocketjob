@@ -4,7 +4,7 @@
 #
 # Example: Iterate over all rows in a table:
 #   code = <<~CODE
-#     User.unscoped.all.order('updated_at DESC').each |user|
+#     User.unscoped.all.order('updated_at DESC').each do |user|
 #       user.cleanse_attributes!
 #       user.save!
 #     end
@@ -17,7 +17,7 @@
 #
 # Example: Test job in a console:
 #   code = <<~CODE
-#     User.unscoped.all.order('updated_at DESC').each |user|
+#     User.unscoped.all.order('updated_at DESC').each do |user|
 #       user.cleanse_attributes!
 #       user.save!
 #     end
@@ -64,7 +64,7 @@
 # Example: Automatically retry up to 5 times on failure:
 #
 #   RocketJob::Jobs::OnDemandJob.create!(
-#     retry_limit: 5
+#     retry_limit: 5,
 #     code:        code
 #   )
 require "rocket_job/jobs/ruby_syntax"

@@ -5,7 +5,9 @@ module RocketJob
     # Retentions are specific to each state so that for example completed
     # jobs can be cleaned up before jobs that are running.
     #
-    # Only one active instance of this housekeeping job is permitted at a time.
+    # Another instance with the same cron_schedule cannot be created while one with it is queued, running, failed or
+    # paused, see RocketJob::Plugins::Cron. One with another cron_schedule can, and since the next run is created when
+    # this one starts, a run that takes longer than its schedule overlaps the next one.
     #
     # Example:
     #   RocketJob::Jobs::HousekeepingJob.create!

@@ -30,8 +30,9 @@ module RocketJob
       self.description   = "Directory Monitor"
       self.priority      = 30
 
-      # Prevent multiple dirmon jobs from running at the same time by only
-      # creating the next instance when this one finishes.
+      # Creates the next run when this one completes, fails or is aborted, rather than when it starts, so that its runs
+      # never overlap, since each run checks the files that the one before it found. Another DirmonJob with a different
+      # cron_schedule can still run at the same time, see RocketJob::Plugins::Cron.
       self.cron_after_start = false
 
       # Hash[file_name, size]

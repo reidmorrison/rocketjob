@@ -6,8 +6,8 @@ module RocketJob
     include Plugins::Document
     include Plugins::StateMachine
 
-    # The default archive directory that is used when the job being queued does not respond
-    # to #upload, and does not have an `archive_directory` specified in this entry
+    # The archive directory of an entry that does not set its own `archive_directory`, whether or not its job defines
+    # #upload.
     class_attribute :default_archive_directory
     self.default_archive_directory = "archive".freeze
 
@@ -53,12 +53,13 @@ module RocketJob
     #   { priority: 45 }
     field :properties, type: Hash, default: {}
 
-    # Archive directory to move files to when processed to prevent processing the
-    # file again.
+    # Archive directory to move each file to before its job is started, so that the file is not processed again,
+    # under its name prefixed with the id of its job, see #later.
     #
-    # If supplied, the file will be moved to this directory before the job is started
-    # If the file was in a sub-directory, the corresponding sub-directory will
-    # be created in the archive directory.
+    # A relative archive directory, such as the default `archive`, is relative to the directory of each file, where it
+    # is created when needed, such as `in/east/archive` for the file `in/east/orders.csv`. An absolute one, such as
+    # `/data/archive` or `sftp://sftp.example.org/archive`, holds the files of every directory, without their
+    # sub-directories.
     field :archive_directory, type: String, default: default_archive_directory
 
     # If this DirmonEntry is in the failed state, exception contains the cause
@@ -90,11 +91,12 @@ module RocketJob
 
     # State Machine events and transitions
     #
-    # :pending -> :enabled  -> :disabled
-    #                       -> :failed
-    #          -> :failed   -> :active
-    #                       -> :disabled
-    #          -> :disabled -> :active
+    # :pending  -> :enabled  (enable)
+    # :enabled  -> :disabled (disable)
+    #           -> :failed   (fail)
+    # :failed   -> :enabled  (enable)
+    #           -> :disabled (disable)
+    # :disabled -> :enabled  (enable)
     aasm column: :state, whiny_persistence: true do
       # DirmonEntry is `pending` until it is approved
       state :pending, initial: true

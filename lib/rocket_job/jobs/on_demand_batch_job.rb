@@ -83,8 +83,7 @@ module RocketJob
       # Usually to upload data into the job.
       field :before_code, type: String, user_editable: true, copy_on_restart: true
 
-      # Optional code to execute after the batch is run.
-      # Usually to upload data into the job.
+      # Optional code to execute after the batch is run, such as to download or report its output.
       field :after_code, type: String, user_editable: true, copy_on_restart: true
 
       # Data that is made available to the job during the perform.
