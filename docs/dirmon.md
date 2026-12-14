@@ -282,9 +282,11 @@ stored file to the job that processed it.
 A pattern that matches the archive, such as `/data/in/**/*`, skips the files in it, and in every
 directory within it: those within a directory named as a relative `archive_directory` below the
 directory that the pattern starts in, such as `/data/in/archive/2026/orders.csv`, or within an
-absolute one. A directory with the same name above where the pattern starts, such as `archive` in
-`/srv/archive/incoming/*.csv`, does not skip its files, and nor does a file or directory whose name
-only starts with the same characters, such as `archived_orders.csv`.
+absolute one. A relative `archive_directory` that starts with `..`, such as `../archive`, is named
+without it: the pattern `/data/in/**/*` archives `/data/in/east/orders.csv` in `/data/in/archive`,
+and skips the files there. A directory with the same name above where the pattern starts, such as
+`archive` in `/srv/archive/incoming/*.csv`, does not skip its files, and nor does a file or directory
+whose name only starts with the same characters, such as `archived_orders.csv`.
 
 The file must be in a directory that the Dirmon process can write to, since moving a file changes its
 directory. A file in a directory that cannot be written to is skipped, with a warning.
@@ -366,10 +368,11 @@ and go. Since each run schedules the next only once it finishes, one `DirmonJob`
 at a time, unless another was created with a different schedule, see
 [Starting the directory monitor](#starting-the-directory-monitor).
 
-If a scan raises an exception, the responsible `DirmonEntry` is moved to the `failed` state with the
-exception recorded, so the rest of the entries keep working and the failure can be investigated and
-re-enabled from Mission Control. A file that was removed after it was found is not a failure: it is
-skipped. So is a file that Dirmon may not move, such as one in a directory that it cannot write to,
+If a scan raises an exception, such as for a pattern whose storage cannot list its files (an
+`https://` url), or needs a gem that is not installed (`aws-sdk-s3` for an `s3://` url), the
+responsible `DirmonEntry` is moved to the `failed` state with the exception recorded, so the rest of
+the entries keep working and the failure can be investigated and re-enabled from Mission Control. A
+file that was removed after it was found is not a failure: it is skipped. So is a file that Dirmon may not move, such as one in a directory that it cannot write to,
 also when that directory denies the creation of a relative archive directory within it, whichever
 storage it is on: a warning is logged, the file is left where it is, and it is tried again on the next
 scan. A move on S3 or SFTP, from one store to another, or to another local file system, copies the
