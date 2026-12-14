@@ -326,6 +326,19 @@ rendering each result as a line:
 
 Output that v7 wrote is still downloaded line for line.
 
+A slice that v7 failed once it had processed some of its records holds the lines that v7 wrote for
+them, and v8 cannot add rows in a format to them: its retry fails again, with an `ArgumentError` that
+says so. Before you retry such a job, have its failed slices processed again from their first record,
+by removing the record that v7 saved for them to resume at, as v8 does once it saved a slice:
+
+~~~ruby
+job.input.failed.update_all("$unset" => {processing_record_number: true, processing_at_record: true})
+~~~
+
+Their records before the one that failed are then processed again, so make sure that what `perform`
+does can be repeated, see
+[Transaction and ThrottleDependentJobs apply to the slices of a batch job](#transaction-and-throttledependentjobs-apply-to-the-slices-of-a-batch-job).
+
 ### Uploading a range of integers
 
 * Uploading a range, such as `upload(200..421)`, returns, and adds to `record_count`, the number of
@@ -410,7 +423,10 @@ started with the same characters: the whitelisted `/data/in` also admitted the f
 and `/data/in_other`. Whitelist each such directory too if Dirmon must still process its files. A
 whitelist path that is an SFTP url with a user name, such as `sftp://acme@sftp.example.org/in`, or with
 a percent-encoded character, such as `my%20in`, now admits the files within it, where v7 skipped every
-one of them, so Dirmon starts processing the files of an entry that watches it.
+one of them, so Dirmon starts processing the files of an entry that watches it. Its user name is not
+compared, as IOStreams lists the files without it: on a server that gives each user a root directory
+of its own, the whitelisted `sftp://acme@sftp.example.org/in` also admits the files in the `/in` of
+another user.
 
 A Dirmon entry, and an `UploadFileJob`, check the category properties that they hold for a batch job
 when they are saved: the value of each one, such as an `encoding` that is not valid, or an
@@ -482,15 +498,19 @@ A slice that v7 failed still resumes at the record that failed when it is retrie
 not save whether its transaction rolled back. When v7 put the transaction around each slice, because
 the job included `Transaction` after `RocketJob::Batch`, the changes of the records before the one
 that failed were rolled back: before you retry such a job, have its failed slices processed again
-from their first record, by removing the record that v7 saved for them to resume at:
+from their first record, by removing the record that v7 saved for them to resume at. Remove it under
+both of its names, since v8 moves it to `processing_at_record` once it saves the slice, such as when
+a failed record is corrected in Mission Control:
 
 ~~~ruby
-job.input.failed.update_all("$unset" => {processing_record_number: true})
+job.input.failed.update_all("$unset" => {processing_record_number: true, processing_at_record: true})
 ~~~
 
 When v7 put the transaction around each record instead, because the job included `Transaction`
 before `RocketJob::Batch`, the records before the one that failed were committed, so retry the job as
-it is.
+it is, unless its output category has a format: such a slice must be processed again from its first
+record, which does those records again, see
+[Output in a format is written by IOStreams](#output-in-a-format-is-written-by-iostreams).
 
 ### A job paused while queued resumes to queued
 
@@ -512,15 +532,17 @@ A batch job holds a `started_at` only when it was paused while it ran, so it nee
 whose class sets `self.pausable = true` can be paused while it runs too, and then keeps its
 `started_at` to resume to `running`: check by hand those of its paused jobs that v7 paused while queued.
 
-### perform_now does not save a Cron or ProcessingWindow job
+### perform_now does not save a Cron or ProcessingWindow job that is not saved
 
 `perform_now` runs a job that includes `RocketJob::Plugins::Cron` or
-`RocketJob::Plugins::ProcessingWindow` in memory, without saving it, as it runs any other job. v7 saved
-such a job: a Cron job then scheduled its next run, and a ProcessingWindow job outside its processing
-window was saved and queued rather than run. So a Cron job run with `perform_now`, such as from a
-console or a test, no longer schedules its next run, and a ProcessingWindow job runs at once, also
-outside its window. Use `create!` where the next run is to be scheduled, or the job is to wait for its
-window, see [Running a job in a console](guide.html#running-a-job-in-a-console).
+`RocketJob::Plugins::ProcessingWindow`, and that is not saved, such as one built with `new`, in
+memory, without saving it, as it runs any other job. v7 saved such a job: a Cron job then scheduled
+its next run, and a ProcessingWindow job outside its processing window was saved and queued rather
+than run. So such a Cron job run with `perform_now`, such as from a console or a test, no longer
+schedules its next run, and such a ProcessingWindow job runs at once, also outside its window. Use
+`create!` where the next run is to be scheduled, or the job is to wait for its window, see
+[Running a job in a console](guide.html#running-a-job-in-a-console). A saved job, such as one read
+with `queued.first`, still schedules its next run, or is queued outside its window, as in v7.
 
 ### Declare what perform receives with an input contract
 

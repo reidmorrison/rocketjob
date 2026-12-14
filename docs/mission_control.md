@@ -293,6 +293,10 @@ The available actions are:
   them, so that it can be retried.
 * **Destroy** removes the job from the system entirely.
 
+A running simple job is not interrupted: **Pause**, **Fail** and **Abort** change its state while its
+`#perform` runs on, and once `#perform` returns, its worker completes the job, which replaces that
+state, and, with the default `destroy_on_complete`, removes the job.
+
 A failed job shows the captured exception so the cause can be diagnosed before retrying. The
 **Slices** bar turns solid red when every slice has failed, which is a quick signal that the
 failure is systemic rather than caused by a few bad records.
@@ -408,8 +412,10 @@ state.
 Select **Create** to add a new entry. An entry needs the job class to start, a pattern (a glob
 such as `input_files/orders/*.{csv,txt}`) identifying the files to watch, and an archive
 directory, `archive` by default, where Rocket Job moves each file before it creates the job for
-it, so that the file is not picked up again. A file whose job cannot be started is left where it
-was found. The name identifies the entry in the lists, and, like the pattern, must be unique.
+it, so that the file is not picked up again. A file is left where it was found when the entry cannot
+build its job, such as when the job class can no longer receive a file; once the file is archived, a
+job that fails, such as on its upload, leaves it in the archive directory. The name, which is
+optional, identifies the entry in the lists, and must be unique when it is set, as the pattern must.
 The **properties** button reveals the job's own fields so their default values can be set on
 the entry.
 
