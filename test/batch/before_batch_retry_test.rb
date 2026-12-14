@@ -11,6 +11,7 @@ module Batch
 
       field :csv, type: String
       field :lines, type: Array
+      field :bad_lines, type: Array
       field :fail_before_batch, type: Mongoid::Boolean, default: true
 
       input_category format: :csv
@@ -28,7 +29,18 @@ module Batch
       def upload_input
         upload(StringIO.new(csv), file_name: "people.csv") if csv
         upload(category: :lines) { |io| lines.each { |line| io << line } } if lines
+        upload_bad_lines if bad_lines
         raise "before_batch failed" if fail_before_batch
+      end
+
+      # Uploads the bad lines of CSV, whose upload fails, which is skipped, as a bad file is.
+      def upload_bad_lines
+        upload do |io|
+          bad_lines.each { |line| io << line }
+          raise(ArgumentError, "bad file")
+        end
+      rescue ArgumentError
+        nil
       end
     end
 
@@ -123,6 +135,32 @@ module Batch
 
         assert_predicate @job, :queued?
         assert_equal 0, @job.input.count
+      end
+
+      it "keeps the slices of the uploads before one that failed, which they skipped" do
+        @job = UploadingJob.create!(csv: "Name,Age\nJack,21\nJill,22\n", bad_lines: ["Name,Age", "Joe,23"],
+                                    fail_before_batch: false)
+        @job.start!
+        @job.rocket_job_work(worker, false)
+        @job.reload
+
+        assert_predicate @job, :completed?, -> { @job.as_document.ai }
+        assert_equal 2, @job.record_count
+        assert_equal [{"name" => "Jack", "age" => "21"}, {"name" => "Jill", "age" => "22"}], @job.output.flat_map(&:to_a)
+      end
+
+      it "removes the slices of each upload that they made when the job is requeued" do
+        @job = UploadingJob.create!
+        @job.start!
+        @job.sub_state          = :before
+        @job.worker_name        = "dead:1234:1"
+        @job.before_batch_state = @job.send(:rocketjob_before_batch_state)
+        @job.upload(category: :lines) { |io| io << "a" }
+        @job.upload(category: :lines) { |io| io << "b" }
+        @job.save!
+        @job.requeue!("dead:1234")
+
+        assert_equal 0, @job.input(:lines).count
       end
 
       it "leaves a job saved before before_batch_state as it is when it is retried" do
