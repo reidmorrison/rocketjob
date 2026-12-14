@@ -25,9 +25,11 @@ module RocketJob
       FIXED_WIDTH_CLEANER = ->(data, _replace) { data.gsub(/[^[:print:]\r\n]/, " ") }
       private_constant :FIXED_WIDTH_CLEANER
 
-      # Slice size for this input collection
+      # The number of records in each slice of an upload into this input category, which a worker processes together.
+      # An Integer greater than 0.
       field :slice_size, type: Integer, default: 100
       validates_presence_of :slice_size
+      validates_numericality_of :slice_size, only_integer: true, greater_than: 0, allow_nil: true
 
       # The header row of a file that Rocket Job 7 uploaded in a tabular format without a schema, such as CSV, with each
       # column cleansed, such as `first_name` for the column `First Name`, which the workers read each of its lines by,
