@@ -179,6 +179,23 @@ class CLITest < Minitest::Test
         ::Mongoid.logger             = previous_mongoid
         ::Mongo::Logger.logger       = previous_mongo
       end
+
+      it "requires the gems of the bundle in its default group, and in the group of the environment" do
+        groups   = nil
+        log_file = File.join(Dir.tmpdir, "rocketjob_cli_test.log")
+        cli      = RocketJob::CLI.new(["--quiet", "--environment", "production", "--log_file", log_file])
+        Bundler.stub(:require, ->(*args) { groups = args }) do
+          SemanticLogger.stub(:add_appender, nil) do
+            RocketJob::Config.stub(:load!, nil) do
+              RocketJob::CLI.stub(:eager_load_jobs, nil) do
+                cli.boot_standalone
+              end
+            end
+          end
+        end
+
+        assert_equal [:default, "production"], groups
+      end
     end
 
     describe "#write_pidfile" do
