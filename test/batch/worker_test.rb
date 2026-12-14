@@ -645,6 +645,47 @@ module Batch
             assert_equal expected, io.string
           end
 
+          it "processes again the records whose output could not be stored" do
+            WithOutputRetryJob.clear_processed_records
+            job = WithOutputRetryJob.new
+            job.upload { |records| (1..5).each { |i| records << i } }
+            job.start
+            job.output.stub(:insert, ->(*) { raise(Mongo::Error::SocketError, "connection lost") }) do
+              job.rocket_job_work(RocketJob::Worker.new, false)
+            end
+
+            assert_predicate job, :failed?, -> { job.as_document.ai }
+            assert_nil job.input.first.processing_at_record
+
+            job.retry!
+            job.rocket_job_work(RocketJob::Worker.new, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal (1..5).to_a, job.output.flat_map(&:to_a)
+          end
+
+          it "processes again the records of a retry whose output could not be added to that of the earlier attempt" do
+            WithOutputRetryJob.clear_processed_records
+            job = WithOutputRetryJob.new(exception_record: 3)
+            job.upload { |records| (1..5).each { |i| records << i } }
+            job.start
+            job.rocket_job_work(RocketJob::Worker.new, false)
+            job.exception_record = nil
+            job.retry!
+            job.output.stub(:append, ->(*) { raise(Mongo::Error::SocketError, "connection lost") }) do
+              job.rocket_job_work(RocketJob::Worker.new, false)
+            end
+
+            assert_predicate job, :failed?, -> { job.as_document.ai }
+            assert_equal 3, job.input.first.processing_at_record
+
+            job.retry!
+            job.rocket_job_work(RocketJob::Worker.new, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal (1..5).to_a, job.output.flat_map(&:to_a)
+          end
+
           it "skips processed records in failed last slice of multiple categories" do
             MultipleOutputRetryJob.clear_processed_records
             job          = MultipleOutputRetryJob.new(exception_record: 24)
