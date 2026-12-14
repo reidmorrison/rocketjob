@@ -182,13 +182,18 @@ module RocketJob
     # Returns [nil] if no job is available for processing.
     #
     # Notes:
-    # - Destroys expired jobs
+    # - Destroys expired jobs that it claimed from the queue, see Job#expires_at, never one that already started, such
+    #   as a batch job whose slices other workers are processing.
     # - Runs job throttles and skips the job if it is throttled.
     #   - Adding that filter to the current filter to exclude from subsequent polling.
     def next_available_job
       until shutdown?
         job = find_and_assign_job
         return unless job
+
+        # Batch Job that is already started?
+        # Batch has its own throttles for slices.
+        return job if job.running?
 
         if job.expired?
           job.fail_on_exception! do
@@ -198,10 +203,6 @@ module RocketJob
           end
           next
         end
-
-        # Batch Job that is already started?
-        # Batch has its own throttles for slices.
-        return job if job.running?
 
         # Should this job be throttled?
         next if job.fail_on_exception! { throttled_job?(job) }

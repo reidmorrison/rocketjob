@@ -505,6 +505,17 @@ class WorkerTest < Minitest::Test
         assert_nil RocketJob::Job.where(id: job.id).first
       end
 
+      it "returns a running batch job after it expired, rather than destroying it" do
+        batch_job.expires_at = 1.day.ago
+        batch_job.start
+        batch_job.sub_state = :processing
+        batch_job.save!
+
+        assert found_job = worker.next_available_job
+        assert_equal batch_job.id, found_job.id
+        assert_predicate RocketJob::Job.where(id: batch_job.id), :exists?, "Must not destroy a job that started"
+      end
+
       it "returns the first non-expired job" do
         job.expires_at = 1.day.ago
         job.save!
