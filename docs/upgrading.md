@@ -60,7 +60,7 @@ upgrade Semantic Logger first, on v7.3, see
 
 Upgrade every server that runs workers at the same time, rather than running v7 and v8 workers
 together. A v7 worker reads the jobs that v8 saves, but ignores the options that v8 adds, such as a
-category's `schema` or `encoding`. A file that v8 uploads into an input category with a `format`, such
+category's `encoding`. A file that v8 uploads into an input category with a `format`, such
 as CSV, is stored in slices that a v7 worker cannot read, so it fails each one, and they can be
 retried once every worker runs v8.
 
@@ -184,10 +184,11 @@ same Hash for each line, so most jobs need no change, but:
   header row. Hashes, and the lines of a format without a header row, such as JSON, are still read.
 * A slice of an input category holds an `IOStreams::Slice` of rows, rather than an Array, for code
   that reads the records of a slice itself, such as Mission Control, whatever was uploaded, apart from
-  the slices that `upload_slice` uploads, so a worker of v7 fails each slice that v8 uploads. An `IOStreams::Slice` is not an
-  Array, so read the records through the slice itself, such as with `slice.each` or `slice.to_a`,
-  and change them with `slice.replace_record` and `slice.delete_record`, which keep the line and
-  record number of each row in its file.
+  the slices that `upload_slice` uploads, and those of the block of `upload` in a category without a
+  format, which hold an Array, as in v7. A worker of v7 fails each slice that holds an
+  `IOStreams::Slice`. An `IOStreams::Slice` is not an Array, so read the records through the slice
+  itself, such as with `slice.each` or `slice.to_a`, and change them with `slice.replace_record` and
+  `slice.delete_record`, which keep the line and record number of each row in its file.
 * The next run of a batch job that `RocketJob::Plugins::Cron` creates after the job uploaded its
   file, such as one with `cron_after_start: false`, whose next run is created when it completes or
   fails, reads the header row of its own upload. v7 copied the header row that the upload read into
@@ -236,8 +237,8 @@ job.upload("people.csv", validate_rows: true)
 * The next time v8 saves such a job, entry or `UploadFileJob`, such as when a job runs, or Mission
   Control edits it, it saves `validate_rows` in place of `mode`, so that Mission Control shows it, and
   it can be changed like any other setting. The next run of a scheduled job is saved with it.
-* A job class that still sets `mode: :hash` raises `ArgumentError`, as does a Dirmon entry or an
-  `UploadFileJob` that is created with it, as for the other removed options, see
+* A job class that still sets `mode: :hash` raises `ArgumentError`, and a Dirmon entry or an
+  `UploadFileJob` that is created with it fails validation, as for the other removed options, see
   [The deprecated category options are removed](#the-deprecated-category-options-are-removed). v7.2
   reports a deprecation warning for it, see
   [Replace the :hash mode and stream_mode](#replace-the-hash-mode-and-stream_mode).
@@ -1101,8 +1102,9 @@ lists each Dirmon entry and `UploadFileJob` whose properties name a category tha
 not define, see [Check the database before upgrading to v8](#check-the-database-before-upgrading-to-v8).
 
 Fix such an entry before upgrading to v8. v8 does not save a Dirmon entry or an `UploadFileJob`
-whose properties name a category that its job class does not define, so an entry saved before v8
-fails when it picks up a file, after archiving it, without starting an `UploadFileJob` for it.
+whose properties name a category that its job class does not define, so Dirmon fails an entry saved
+before v8 when it picks up a file for it, and leaves the file where it was found, without archiving
+it or starting an `UploadFileJob` for it.
 
 ### Declare the file name of a simple job as a path
 
