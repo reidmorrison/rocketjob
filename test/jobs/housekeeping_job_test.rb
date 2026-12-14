@@ -8,6 +8,8 @@ module Jobs
     end
 
     describe RocketJob::Jobs::HousekeepingJob do
+      include SemanticLogger::Test::Minitest
+
       before do
         HousekeepingJobTest::TestJob.delete_all
         RocketJob::Jobs::HousekeepingJob.delete_all
@@ -100,6 +102,36 @@ module Jobs
           job.perform_now
 
           assert_equal 1, RocketJob::Server.count, -> { RocketJob::Server.all.to_a.ai }
+        end
+
+        describe "with a job whose class this process does not load" do
+          let(:unknown_id) { BSON::ObjectId.new }
+
+          before do
+            # Such as a job of another application that shares the database, completed before the retention.
+            RocketJob::Job.collection.insert_one(
+              "_id" => unknown_id, "_type" => "Not::Loaded::Job", "state" => "completed",
+              "created_at" => 9.days.ago, "completed_at" => 8.days.ago
+            )
+            job = HousekeepingJobTest::TestJob.new
+            stub_time_now(8.days.ago) do
+              job.perform_now
+              job.save!
+            end
+          end
+
+          after do
+            RocketJob::Job.collection.delete_one("_id" => unknown_id)
+          end
+
+          it "destroys zombies and the other jobs, and skips it, since its slices cannot be found without its class" do
+            events = semantic_logger_events { RocketJob::Jobs::HousekeepingJob.new.perform_now }
+
+            assert_equal 0, RocketJob::Server.count, -> { RocketJob::Server.all.to_a.ai }
+            assert_equal 0, HousekeepingJobTest::TestJob.count
+            assert_equal 1, RocketJob::Job.collection.count_documents("_id" => unknown_id)
+            assert(events.any? { |event| event.message.include?("Not::Loaded::Job") }, -> { events.map(&:message).ai })
+          end
         end
       end
     end
