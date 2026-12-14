@@ -1514,6 +1514,11 @@ corrected record is the next one processed.
 A slice that fails once every record in it is processed, such as in an `after_slice` callback, has no
 `failed_record`, and its retry processes none of its records again, only the slice callbacks.
 
+When the output of a slice cannot be stored, such as output too large for a MongoDB document, its
+retry processes again the records whose output was lost. A slice that is processed again from its
+first record, such as one whose server died during its first attempt, replaces the output that the
+earlier attempt stored.
+
 **Example: fix every record in a slice.**
 Assigning an Array to `records` replaces them all, and is persisted by `save!`. The rows of a file
 keep the header row of their file, but not the line and record number of each row, which then count
