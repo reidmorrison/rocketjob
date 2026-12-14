@@ -277,8 +277,14 @@ RocketJob::Jobs::UploadFileJob.create!(
 `properties` is a hash of fields to set on the created job; each key must correspond to a writable
 field on that job class, or validation fails. `original_file_name` can be supplied so the job sees the
 original name (and its file extension, which drives format detection) even when the path on disk is a
-temporary name. If anything goes wrong during the upload, the partially-populated downstream job is
-cleaned up so no half-uploaded job is left behind.
+temporary name: it is passed to `#upload` as `file_name:` when `#upload` takes that keyword argument,
+as that of a batch job does. If anything goes wrong during the upload, the partially-populated
+downstream job is cleaned up so no half-uploaded job is left behind.
+
+With a `job_id`, the id to give the job, which Dirmon always sets, the file is uploaded only once,
+also when the upload job runs again, such as after its server was killed, or when it is retried: a
+run first removes what an earlier run uploaded before it stopped, and once the job is saved, a run
+completes, with a warning, without uploading the file again.
 
 ## On Demand Job
 
