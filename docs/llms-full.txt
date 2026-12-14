@@ -500,12 +500,16 @@ RocketJob::Event.listener_strategy = :polling
 ~~~
 
 With polling enabled, control events are delivered within `RocketJob::Event.poll_interval` seconds
-(default `1`). Events are stored in a regular collection bounded by a TTL index;
+(default `1`), each one once. Events are stored in a regular collection bounded by a TTL index, which
+each event listener creates as it starts, or updates to the current retention;
 `RocketJob::Event.event_retention_seconds` (default one hour) controls how long an event is kept for
 the servers that are running, so that one that cannot poll for a while, such as during a MongoDB
 failover, still reads it afterwards. A server reads only the events published after it started, so a
-server that restarts does not receive those published while it was down. On a real MongoDB server
-the default capped-collection strategy remains the lowest-latency choice and needs no configuration.
+server that restarts does not receive those published while it was down. Each poll also looks back
+`RocketJob::Event.poll_look_back_seconds` (default `10`) for an event that reached the collection
+after events created after it, such as one published by a process whose clock is behind. On a real
+MongoDB server the default capped-collection strategy remains the lowest-latency choice and needs no
+configuration.
 
 #### Event listener settings
 
@@ -516,8 +520,9 @@ All of the event listener settings, with their defaults:
 | `RocketJob::Event.listener_strategy` | `:capped` | both | `:capped` tails a capped collection (lowest latency, requires capped-collection support); `:polling` polls a regular collection (works on any MongoDB-compatible store, including DocumentDB). |
 | `RocketJob::Event.long_poll_seconds` | `300` | `:capped` | How long the tailable cursor waits for new events before re-issuing. |
 | `RocketJob::Event.capped_collection_size` | `134217728` (128 MB) | `:capped` | Size of the capped collection, used only when it is first created. |
-| `RocketJob::Event.poll_interval` | `1` | `:polling` | Seconds between polls. Bounds control-event delivery latency. |
-| `RocketJob::Event.event_retention_seconds` | `3600` (1 hour) | `:polling` | TTL on stored events: how long a running server can go without polling, such as during a MongoDB failover, and still read them. A server that restarts reads only the events published after it started. |
+| `RocketJob::Event.poll_interval` | `1` | both | Seconds between polls. Bounds control-event delivery latency. With `:capped`, how long the listener waits to tail the collection again while it holds no event, such as on a new database. |
+| `RocketJob::Event.poll_look_back_seconds` | `10` | `:polling` | How far each poll looks back, before the time that the previous poll started, for the events that it has not delivered yet: at least how far the clocks of the processes can differ, plus the longest time that an event takes to reach the collection. |
+| `RocketJob::Event.event_retention_seconds` | `3600` (1 hour) | `:polling` | TTL on stored events: how long a running server can go without polling, such as during a MongoDB failover, and still read them. A server that restarts reads only the events published after it started. Each event listener applies it to the TTL index as it starts, also to one created with another retention. |
 
 ## Licensing
 
@@ -775,6 +780,11 @@ From inside the `standalone` directory:
 bundle exec rocketjob
 ~~~
 
+Without Rails, the server requires the gems of the `Gemfile` that are in no group, and those of the
+group of its environment, such as `development`, as a Rails application does, and then loads every
+file under `jobs`. A gem that cannot be loaded as the server starts stops it from starting: mark such
+a gem `require: false` in the `Gemfile`, and require it in the code that uses it.
+
 ### 6. Queue a job
 
 Open another console (`bundle exec irb`) and queue the job:
@@ -981,6 +991,11 @@ job.perform_now
 `perform_now` runs the job inline in the current process. It does not require the job to be saved
 first, and it does not need a running Rocket Job server. Validations are still run before `perform`
 is called. This approach is used heavily in tests so that a server is not needed to run them.
+
+A job that was not saved stays in memory, also one that includes the [Cron](#scheduled-jobs)
+plugin, which then does not schedule its next run, or the [ProcessingWindow](#processing-window)
+plugin, which then runs it now, also outside its processing window. Use `create!` to schedule a job,
+or to queue it for its processing window.
 
 ## The Job Lifecycle
 
@@ -1683,6 +1698,9 @@ end
 * A scheduled job creates its next instance when it starts, or, with `cron_after_start = false`, when
   it completes, fails, or is aborted. At the same time it clears its own `cron_schedule`, so that
   retrying a failed instance does not create yet another schedule.
+* If the next instance cannot be created, such as when it is not valid after a change to the job
+  class, the job keeps its `cron_schedule`: by default it then fails as it starts, and retrying it,
+  such as from Mission Control, schedules the next instance.
 
 ## Processing Window
 
@@ -1904,6 +1922,15 @@ The `RocketJob::Plugins::Transaction` plugin wraps every `perform` call in an Ac
 transaction. If `perform` raises an exception, any database changes are rolled back. For
 [batch jobs](batch.html), the transaction wraps each slice, so an entire slice either succeeds or is
 rolled back, whether the job includes the plugin before or after `RocketJob::Batch`.
+
+A slice whose transaction rolled back, because one of its records raised, or a slice callback that
+runs within the transaction, is processed again from its first record when it is retried, and the
+results of that attempt replace the output that the failed attempt stored. With
+[`RocketJob::Batch::Statistics`](batch.html#gathering-statistics), the counts of an attempt that
+rolled back are not kept, so each record is counted once. A slice that fails after its transaction
+committed, such as in an `after_slice` callback that was registered before the job included the
+plugin, and so runs outside the transaction, processes none of its records again, as in any batch
+job.
 
 ~~~ruby
 # Update a User and create an Audit entry as a single database transaction.
@@ -2623,6 +2650,9 @@ bundle exec rocketjob --where '{"priority":{"$lte":25}}'
 
 **Note:** regular expressions and JSON must be quoted and escaped appropriately for the shell.
 
+A blank filter, such as `--exclude "$EXCLUDE"` with the variable unset, is ignored, as if it was not
+given.
+
 ### Server options
 
 | Option                          | Description
@@ -2646,7 +2676,15 @@ bundle exec rocketjob --where '{"priority":{"$lte":25}}'
 The option marked "Standalone only" applies to a server that runs without Rails: in a Rails
 application, Rails Semantic Logger chooses the log file. Mongoid and Symmetric Encryption load
 their own configuration files in a Rails application too, so a server reads the files of `-m` and
-`-s` without Rails, or when Rails configured no Mongoid client.
+`-s` without Rails, or when Rails configured no Mongoid client. In a Rails application, an option
+given on the command line, such as `--name` or `--workers`, takes the place of the same setting in
+`config.rocket_job`.
+
+Each server needs a name of its own. A server does not start while another server of the same name
+is running: it exits with an error that names that server. A server of the same name that has missed
+its last 4 heartbeats, 60 seconds by default, such as one that was killed, or that has not finished
+starting that long after it was created, is replaced, which requeues its jobs, see
+[Deploy with Docker](deployment.html#deploy-with-docker).
 
 ### Managing running servers
 
@@ -4404,6 +4442,10 @@ A queued job is removed only once it has been due to run for longer than `queued
 whose `run_at` is still in the future, such as the next run of a
 [scheduled job](guide.html#scheduled-jobs), is never removed.
 
+A job whose class the server that runs the housekeeping job does not load, such as a class that a
+release removed, or a job of another application that shares the database, is kept, with a warning,
+since its slices cannot be found without its class.
+
 The job uses the [Cron](guide.html#scheduled-jobs) plugin and runs every 15 minutes. Rocket Job does
 not create it: create it once in each environment. Creating another while one with the same
 `cron_schedule` is queued, running, failed, or paused fails validation, but one with a different
@@ -4639,8 +4681,14 @@ RocketJob::Jobs::UploadFileJob.create!(
 `properties` is a hash of fields to set on the created job; each key must correspond to a writable
 field on that job class, or validation fails. `original_file_name` can be supplied so the job sees the
 original name (and its file extension, which drives format detection) even when the path on disk is a
-temporary name. If anything goes wrong during the upload, the partially-populated downstream job is
-cleaned up so no half-uploaded job is left behind.
+temporary name: it is passed to `#upload` as `file_name:` when `#upload` takes that keyword argument,
+as that of a batch job does. If anything goes wrong during the upload, the partially-populated
+downstream job is cleaned up so no half-uploaded job is left behind.
+
+With a `job_id`, the id to give the job, which Dirmon always sets, the file is uploaded only once,
+also when the upload job runs again, such as after its server was killed, or when it is retried: a
+run first removes what an earlier run uploaded before it stopped, and once the job is saved, a run
+completes, with a warning, without uploading the file again.
 
 ## On Demand Job
 
@@ -4649,8 +4697,9 @@ having to write and deploy a dedicated job class. It is ideal for one-off fixes,
 maintenance tasks that should run through the same queue, scheduling, and Mission Control machinery as
 everything else.
 
-The `code` field holds the Ruby to run; it is compiled into the job's `perform` method and validated
-when the job is saved, so a syntax error is caught immediately rather than at run time. The job keeps
+The `code` field holds the Ruby to run; it becomes the body of the job's `perform` method. Its syntax
+is checked when the job is saved, without running it, so a syntax error is caught immediately rather
+than at run time, with a validation error that names it and its line. The job keeps
 itself after completion (`destroy_on_complete = false`), and it includes the
 [Cron](guide.html#scheduled-jobs) and [Retry](guide.html#automatic-retry) plugins.
 
@@ -4731,7 +4780,10 @@ correction or cleansing over a large set of rows.
 
 The `code` field is compiled into `perform(row)` and runs for every record. Optional `before_code` and
 `after_code` fields run once, before and after the batch; `before_code` is typically used to upload the
-records to process. As with `OnDemandJob`, all of the code is validated when the job is saved.
+records to process. As with `OnDemandJob`, the syntax of all of the code is checked when the job is
+saved, without running it. `before_code` and `after_code` are checked as they run, in the job itself
+rather than within a method, so code that Ruby rejects only within a method, such as a class
+definition, is accepted in them.
 
 Upload an Active Record relation and process each row by its id. Uploading a relation automatically
 sets `record_count`:
@@ -4813,8 +4865,11 @@ RocketJob::Jobs::ReEncrypt::RelationalJob.start
 ~~~
 
 Because it discovers columns by name, any table with an `encrypted_` column is processed, including
-temporary or non-application tables. Each table is processed in id ranges, and only values that change
-under the new key are written back.
+temporary or non-application tables. Each table is processed in id ranges. Each value is encrypted
+again with the current key, with a random IV and compressed when it was, and is written back only
+when it changed, as a value with a random IV always does. Since the job runs against a live database,
+a row is updated only while it still holds the values that the job read: a row that the application
+changed in the meantime keeps its new values, and is logged and skipped.
 
 Each job class finds the encrypted columns once in each process, the first time that it needs them, and
 keeps them. After a migration adds an encrypted column, restart the servers, and in a console that was
@@ -4996,9 +5051,14 @@ The fields of `DirmonEntry`:
     * `input_files/process2/**/*` (all files, recursively)
     * `input_files/process2/*.{csv,txt}` (multiple extensions)
   If the pattern contains no `*`, it is treated as an exact file name. Patterns are unique across all
-  entries, which helps prevent two entries from claiming the same files. A pattern with a `.` or `..`
-  path segment, such as `/data/in/../secret/*.csv`, is not valid. A matching file that is itself a
-  symbolic link is skipped, with a warning.
+  entries, which helps prevent two entries from claiming the same files. A url pattern with a `.` or
+  `..` directory, also percent-encoded, such as `sftp://sftp.example.org/in/../secret/*.csv`, is not
+  valid, since a store such as SFTP has no real paths that resolve them. A local pattern can have
+  them, since its files are compared by their real paths.
+  A local file that the pattern matches and that is itself a symbolic link is skipped, with a warning
+  that names it, since it can refer to a file anywhere: move or copy a file into a watched directory
+  rather than link it there. The files of a directory that is reached through a symbolic link, such
+  as a watched directory that is itself a link, are still processed.
 
 * **`job_class_name`** (required, String)
   Name of the job class to start for each matching file. The class must be defined, inherit from
@@ -5084,10 +5144,12 @@ file is delivered depends on what the job supports:
   path of the archived file is assigned to it, leaving the job to open and read the file itself.
   Declare it with `path: true`, such as `field :full_file_name, type: String, path: true`, since the
   path holds the user name and password of an SFTP archive directory that has them, and Mission
-  Control shows a path field without them.
+  Control shows a path field without them. A simple job can also implement `#upload` itself, such as
+  `def upload(path)`, which receives the archived file, and its original name as `file_name:` when
+  it takes that keyword argument, as the `#upload` of a batch job does.
 
-A job that is neither a batch job nor declares one of those fields cannot be used as a Dirmon target,
-and an entry for it is not valid. When the class changes after the entry is saved, so that it can no
+A job that has neither `#upload` nor one of those fields cannot be used as a Dirmon target, and an
+entry for it is not valid. When the class changes after the entry is saved, so that it can no
 longer receive a file, Dirmon fails the entry and leaves the file where it is.
 
 ## Archiving
@@ -5105,9 +5167,11 @@ stored file to the job that processed it.
 A pattern that matches the archive, such as `/data/in/**/*`, skips the files in it, and in every
 directory within it: those within a directory named as a relative `archive_directory` below the
 directory that the pattern starts in, such as `/data/in/archive/2026/orders.csv`, or within an
-absolute one. A directory with the same name above where the pattern starts, such as `archive` in
-`/srv/archive/incoming/*.csv`, does not skip its files, and nor does a file or directory whose name
-only starts with the same characters, such as `archived_orders.csv`.
+absolute one. A relative `archive_directory` that starts with `..`, such as `../archive`, is named
+without it: the pattern `/data/in/**/*` archives `/data/in/east/orders.csv` in `/data/in/archive`,
+and skips the files there. A directory with the same name above where the pattern starts, such as
+`archive` in `/srv/archive/incoming/*.csv`, does not skip its files, and nor does a file or directory
+whose name only starts with the same characters, such as `archived_orders.csv`.
 
 The file must be in a directory that the Dirmon process can write to, since moving a file changes its
 directory. A file in a directory that cannot be written to is skipped, with a warning.
@@ -5189,10 +5253,11 @@ and go. Since each run schedules the next only once it finishes, one `DirmonJob`
 at a time, unless another was created with a different schedule, see
 [Starting the directory monitor](#starting-the-directory-monitor).
 
-If a scan raises an exception, the responsible `DirmonEntry` is moved to the `failed` state with the
-exception recorded, so the rest of the entries keep working and the failure can be investigated and
-re-enabled from Mission Control. A file that was removed after it was found is not a failure: it is
-skipped. So is a file that Dirmon may not move, such as one in a directory that it cannot write to,
+If a scan raises an exception, such as for a pattern whose storage cannot list its files (an
+`https://` url), or needs a gem that is not installed (`aws-sdk-s3` for an `s3://` url), the
+responsible `DirmonEntry` is moved to the `failed` state with the exception recorded, so the rest of
+the entries keep working and the failure can be investigated and re-enabled from Mission Control. A
+file that was removed after it was found is not a failure: it is skipped. So is a file that Dirmon may not move, such as one in a directory that it cannot write to,
 also when that directory denies the creation of a relative archive directory within it, whichever
 storage it is on: a warning is logged, the file is left where it is, and it is tried again on the next
 scan. A move on S3 or SFTP, from one store to another, or to another local file system, copies the
@@ -6045,7 +6110,25 @@ docker run -d --rm rocketjob_server
 Run that command once per server you want in the cluster, or let your orchestrator manage the
 replica count.
 
+In a container the server's process id is always 1, so a container that the platform restarts in
+place, such as after the out of memory killer killed its server, starts a server of the same name,
+its host name and process id, such as `a1b2c3d4e5f6:1`. A server that was killed could not remove
+itself from MongoDB: the new server replaces it once it has missed its last 4 heartbeats, 60 seconds
+by default, which requeues the jobs that it was running, and until then exits with an error that
+names it, so that the platform restarts the container again.
+
+A server that an unexpected error stops, such as a MongoDB error while it refreshes its heartbeat,
+lets its workers finish what they are working on and exits with a failure status, so it is also
+restarted by a platform that restarts only a container that failed, or by systemd with
+`Restart=on-failure`. A server that is stopped, such as with `bin/rocketjob --stop`, exits with
+success.
+
 ### Useful Docker commands
+
+`docker kill` sends `SIGKILL`, which ends the server at once, without removing its server record, so
+it is left behind as a zombie: its jobs are requeued only once it has missed its heartbeats and another
+server destroys it, or a server of the same name replaces it. Stop a container with `docker stop`,
+which lets the server shut down gracefully.
 
 ~~~bash
 # Open a bash shell in a fresh container
@@ -6058,8 +6141,9 @@ docker run -it --rm rocketjob_server bin/rails c
 docker ps
 docker exec -it <container_id> /bin/bash
 
-# Stop a running container
-docker kill <container_id>
+# Stop a running container gracefully: Docker sends SIGTERM, and the server stops once its workers
+# finish their jobs, or Docker sends SIGKILL once the timeout has passed (10 seconds by default)
+docker stop -t 60 <container_id>
 
 # Clean up dangling and untagged local images
 docker system prune -f
