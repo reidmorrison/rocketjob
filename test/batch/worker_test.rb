@@ -456,16 +456,25 @@ module Batch
           end
           worker = RocketJob::Worker.new
           job.start!
+          # A second worker's copy of the job, read while it was running.
+          other_job = ExceptionJob.find(job.id)
           # Do not raise exceptions, process all slices
           job.rocket_job_work(worker, false)
 
           assert_equal [:main], job.output_categories.collect(&:name)
           assert_predicate job, :failed?, -> { job.ai }
 
-          job.stub(:may_fail?, true) do
+          # As though the second worker had found the job still running, after the first one failed it.
+          other_job.stub(:may_fail?, true) do
             # Ensure second call sees the first as failed
-            assert job.send(:rocket_job_batch_complete?, "blah_worker")
+            assert other_job.send(:rocket_job_batch_complete?, "blah_worker")
           end
+
+          failed_job = ExceptionJob.find(job.id)
+
+          assert_predicate failed_job, :failed?
+          assert_equal 1, failed_job.failure_count
+          assert_equal worker.name, failed_job.exception.worker_name
 
           assert_equal 1, job.input.failed.count, job.input.to_a.inspect
           assert_equal record_count, job.record_count
@@ -865,9 +874,12 @@ module Batch
           job.upload do |records|
             (1..record_count).each { |i| records << i }
           end
-          assert_raises "ArgumentError" do
+          error = assert_raises(ArgumentError) do
             job.perform_now
           end
+
+          assert_equal "Unknown Output Category: :bad. Registered categories: main,odd,even", error.message
+
           # Since it ran inline above, the exception is re-raised preventing the job from completing
           # Complete remainder of job
           job.perform_now
@@ -884,7 +896,7 @@ module Batch
           # Validate exception model on slice
           assert exception = failed_slice.exception
           assert_equal "ArgumentError", exception.class_name, exception
-          assert "Invalid RocketJob Output Category: bad", exception.message
+          assert_equal "Unknown Output Category: :bad. Registered categories: main,odd,even", exception.message
           assert exception.worker_name
           assert exception.backtrace
         end
