@@ -4,7 +4,7 @@ module RocketJob
     # A slice is an Array of Records, along with meta-data that is used
     # or set during processing of the individual records
     #
-    # Note: Do _not_ create instances of this model directly, go via Slice#new
+    # Note: Do _not_ create instances of this model directly, go via Slices#new
     #       so that the correct collection name is used.
     #
     # Example:
