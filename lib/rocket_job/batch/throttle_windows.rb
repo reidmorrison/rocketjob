@@ -54,12 +54,12 @@ module RocketJob
 
       private
 
+      # Returns [true|false] whether it is outside every window that has a schedule and a duration, either one of which
+      # can be left out, or cleared, such as in Mission Control. Never without a window.
       def throttle_windows_exceeded?
-        exceeded = primary_schedule && primary_duration && throttle_outside_window?(primary_schedule, primary_duration)
-        if exceeded && secondary_schedule && secondary_duration
-          exceeded = throttle_outside_window?(secondary_schedule, secondary_duration)
-        end
-        exceeded
+        windows = [[primary_schedule, primary_duration], [secondary_schedule, secondary_duration]]
+        windows = windows.select { |schedule, duration| schedule && duration }
+        windows.any? && windows.all? { |schedule, duration| throttle_outside_window?(schedule, duration) }
       end
 
       def throttle_outside_window?(schedule, duration)
