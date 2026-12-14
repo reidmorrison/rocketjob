@@ -238,6 +238,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `messaging.process.duration` where it was `MyJob/perform`, with the class of the job as the dimension
   `rocket_job.job.class`, and are recorded through the `RocketJob` logger rather than the logger of each job class,
   see [Metrics follow the OpenTelemetry names](https://rocketjob.reidmorrison.com/upgrading.html#metrics-follow-the-opentelemetry-names).
+- `perform_now` runs a job that includes `RocketJob::Plugins::Cron` or `RocketJob::Plugins::ProcessingWindow` in
+  memory, without saving it, as it runs any other job. Run with `perform_now`, a Cron job no longer schedules its next
+  instance: rescheduling it, as it started, or once it completed, failed or was aborted, saved the job and created the
+  next scheduled instance. Use `create!` to schedule a Cron job. A ProcessingWindow job run with `perform_now` runs
+  now, also outside its processing window, where it was saved and queued instead.
 
 ### Security
 
@@ -466,6 +471,51 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixes
 
+- A job that includes `RocketJob::Plugins::ProcessingWindow`, and that a worker starts after its processing window has
+  closed, is requeued to run at the start of the next window, as the warning that it logs says. It was requeued with
+  the `run_at` that it had, nil or in the past, so every worker claimed, started and requeued it again at once, in a
+  loop that lasted until the window opened, and kept jobs of the same or a lower priority from running. The first
+  second of a window, such as 17:00:00 with `processing_schedule: "0 17 * * * UTC"`, is now inside it, where a job
+  created or started in that second waited for the next window, a day later with a daily schedule.
+- A job that includes `RocketJob::Plugins::ProcessingWindow` runs at the later of its `run_at` and now when that time
+  is inside a processing window, and otherwise at the start of the next window after it. When the window was closed,
+  creating or retrying the job set its `run_at` to the start of the next window also when it was later, such as one
+  set days ahead, or the delay before a retry of `RocketJob::Plugins::Retry`, so the job ran sooner than it was asked
+  to; while the window was open, a later `run_at` outside a window was kept, so the job started outside its window,
+  only to be requeued. A job that a worker starts after its window has closed is requeued by the same rule.
+  `#rocket_job_processing_window_active?` takes the time to check, by default now.
+- A job that includes `RocketJob::Plugins::Cron`, and whose next scheduled instance cannot be created, such as when
+  that instance is not valid after a change to the job class, keeps its `cron_schedule`, which it clears in the
+  database before it creates the next instance, so that the chain of scheduled jobs no longer ends without a word.
+  With the default `cron_after_start`, such a job fails as it starts, and once it is retried, such as from Mission
+  Control, schedules the next instance as it starts again.
+- `RocketJob::Plugins::Retry` leaves a job failed, and logs an error that says what is not valid, when it cannot retry
+  the job since it is not valid, such as when `#perform` set a value that is not valid and then raised, or while
+  another instance of a `RocketJob::Plugins::Singleton` job is queued. The retry raised `Mongoid::Errors::Validations`
+  before the failure was saved, so the job stayed `running` in MongoDB under the name of its worker, whose thread
+  ended, and `perform_now` raised the validation error rather than the job's own exception.
+- A job's exception is saved with the state of the transition that sets or clears it, rather than as soon as it is
+  assigned. So a `retry!` that is refused, such as while another instance of a `RocketJob::Plugins::Singleton` job is
+  queued, no longer removes the exception of the failed job from the database, and `fail`, which does not save the
+  job, or a `fail!` whose save fails, no longer saves the exception of a job that is still `running` in MongoDB.
+- `RocketJob::Job.pause_all` pauses each running job that can be paused, and leaves the others running. It raised
+  `AASM::InvalidTransition` at the first running job that cannot be paused, such as a simple job, which is not
+  `pausable` by default, so the running jobs after it were not paused.
+- `field` of a job class defines a field without options, such as `field :notes`, as Mongoid's does, where it raised
+  `ArgumentError`, and leaves the options that it is given unchanged. It removed those that Rocket Job handles, such
+  as `class_attribute:`, and replaced the `default:`, so a Hash of options shared by two fields defined the second one
+  without them, and with the default of the first, and a frozen Hash raised `FrozenError`.
+- A field defined with `class_attribute: true` and a Proc default, such as
+  `field :report_date, type: Date, default: -> { Date.today }, class_attribute: true`, evaluates the Proc in each job,
+  as Mongoid evaluates the Proc default of any other field, also when a job class sets one, such as
+  `self.report_date = -> { Date.today }`. A job got the Proc itself, which a String field held as `"#<Proc:...>"`,
+  and a Date field as nil.
+- A job's `as_json` takes the options that `to_json` and Rails' `render json:` pass it, such as `only:`, where
+  `job.to_json(only: ["state"])` raised `ArgumentError`. It adds `seconds` and `duration`, which it always includes,
+  to the `methods:` that it is given.
+- `counts_by_state` of a job class, such as `MyJob.counts_by_state`, counts only the jobs of that class and of its
+  subclasses, also in its `:scheduled` and `:queued_now` counts, where it counted every job.
+  `RocketJob::Job.counts_by_state`, which Mission Control shows, still counts every job.
 - A continuable Active Job job (`ActiveJob::Continuable`, Active Job 8.1) runs all of its steps in one run where the
   application assigns the adapter as a class, as in
   `config.active_job.queue_adapter = ActiveJob::QueueAdapters::RocketJobAdapter`. Previously the class did not answer
