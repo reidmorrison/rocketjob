@@ -584,7 +584,7 @@ Input category options:
 | Option             | Default     | Description
 |:-------------------|:------------|:------------
 | `name`             | `:main`     | Name of the category. Use additional names for secondary input collections.
-| `slice_size`       | `100`       | Number of records per slice, an Integer greater than 0.
+| `slice_size`       | `100`       | Number of records per slice, an Integer greater than 0. Saving the job rejects any other value, and an upload raises for `nil`, `0` or a negative number, before anything is uploaded.
 | `serializer`       | `:compress` | Slice serialization: `:none`, `:compress`, or `:encrypt`. See [Compression and encryption](#compression-and-encryption).
 | `format`           | `nil`       | Parse each record before `perform`: `nil` (raw line), `:auto`, or a tabular format such as `:csv`. See [Reading tabular files](#reading-tabular-files).
 | `schema`           | `nil`       | The fields of each record and their types, and which columns a file can and must have. Also gives the position of each field of a `:fixed` file. See [Typed values with a schema](#typed-values-with-a-schema) and [Validating columns](#validating-columns).
