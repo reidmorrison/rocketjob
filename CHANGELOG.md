@@ -473,12 +473,15 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   application assigns the adapter as a class, as in
   `config.active_job.queue_adapter = ActiveJob::QueueAdapters::RocketJobAdapter`. Previously the class did not answer
   `stopping?`, which Active Job asks the adapter at each checkpoint, such as before each step after the first, so each
-  run did one step, or advanced a step's cursor once, and queued a new job for the rest.
+  run did one step, or advanced a step's cursor once, and queued a new job for the rest, and a step that called
+  `checkpoint!` before it advanced its cursor failed with `NoMethodError` (undefined method `stopping?`).
 - The example in `RocketJob::Railtie` sets `include_filter` and `exclude_filter` to regular expressions, and
   `where_filter` to a Hash, from the Strings that Secret Config holds, as `RocketJob::Config` expects them and as the
-  `rocketjob` command builds them. Previously it assigned the Strings: copied as written, a String `include_filter`
-  matched only a job class named exactly as the setting, so the server ran no jobs, and a String `where_filter` raised
-  `ArgumentError` ("Argument must be a Hash") at the first poll of each worker, which stopped every worker thread.
+  `rocketjob` command builds them, and leaves a blank setting, such as an empty environment variable, unset.
+  Previously it assigned the Strings: copied as written, a String `include_filter` matched only a job class named
+  exactly as the setting, so the server ran no jobs, and a String `exclude_filter` or `where_filter` raised at the
+  first poll of each worker (`$not argument must be a regex or an object`, or `ArgumentError`: "Argument must be a
+  Hash"), which stopped every worker thread.
 - A job that ran before, such as one that failed and was retried, and that is then paused while queued, resumes to
   `queued`. It went straight to `running`, as a job paused while it ran does, with no worker to run it, and stayed
   there. Pausing a queued job now clears its `started_at`, as `requeue` does. A job that v7 paused this way still
