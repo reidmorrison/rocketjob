@@ -28,6 +28,57 @@ module Jobs
           refute_predicate job, :valid?
         end
 
+        it "before_code is parsable in the encoding that its magic comment names, as it runs" do
+          before_code = "# encoding: ascii-8bit\n@pattern = /\\xff/"
+          job         = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: before_code)
+
+          assert_predicate job, :valid?, -> { job.errors.messages.ai }
+          assert_equal Encoding::BINARY, Object.new.instance_eval(before_code).encoding
+        end
+
+        it "before_code is parsable after a byte order mark, which Ruby skips as it runs the code" do
+          before_code = "\uFEFFdef helper; end"
+          job         = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: before_code)
+
+          assert_predicate job, :valid?, -> { job.errors.messages.ai }
+          assert_equal :helper, Object.new.instance_eval(before_code)
+          assert_nil RocketJob::Jobs::RubySyntax.error(before_code)
+        end
+
+        it "checks the before_code in UTF-8, as the server runs it once MongoDB returns it, also when it was read as binary" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: "@pattern = /[\\x80-\\xff]/".b)
+
+          refute_predicate job, :valid?
+          assert_match(/\AFailed to parse :before_code, .*invalid multibyte escape/, job.errors[:before_code].first)
+        end
+
+        it "names a before_code that cannot be converted to UTF-8, as MongoDB stores it, rather than raise" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: "name = 'caf\xC3\xA9'".b)
+
+          refute_predicate job, :valid?
+          assert_equal ["Failed to parse :before_code, \"\\xC3\" from ASCII-8BIT to UTF-8"], job.errors[:before_code]
+        end
+
+        it "names a before_code that is not valid UTF-8, also only in a comment, as MongoDB stores it, rather than raise" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: "# R\xE9cup\xE8re les lignes\ntrue")
+
+          refute_predicate job, :valid?
+          assert_equal ["Failed to parse :before_code, invalid byte sequence in UTF-8"], job.errors[:before_code]
+        end
+
+        it "checks code in another encoding once converted to UTF-8, as MongoDB stores it, rather than raise" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row".encode(Encoding::UTF_16LE))
+
+          assert_predicate job, :valid?, -> { job.errors.messages.ai }
+        end
+
+        it "names an encoding that Ruby does not know, in the magic comment of the before_code, rather than raise" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: "# encoding: foo\ntrue")
+
+          refute_predicate job, :valid?
+          assert_match(/\AFailed to parse :before_code, unknown encoding name: foo/, job.errors[:before_code].first)
+        end
+
         it "after_code is parsable" do
           job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", after_code: "true")
 
@@ -60,6 +111,19 @@ module Jobs
           assert_empty job.errors[:after_code]
           assert_equal 1, job.errors[:before_code].size
           assert_match(/\AFailed to parse :before_code, syntax error, unexpected .end' \(line 1\)\z/, job.errors[:before_code].first)
+        end
+
+        it "names a next in the before_code, outside of a block, which cannot run" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: "next")
+
+          refute_predicate job, :valid?
+          assert_match(/\AFailed to parse :before_code, /, job.errors[:before_code].first)
+        end
+
+        it "accepts code that calls a method with the name of a local variable of the validation, such as `code /2/`" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: "code /2/\nsource /2/", after_code: "e /2/")
+
+          assert_predicate job, :valid?, -> { job.errors.messages.ai }
         end
 
         it "names the syntax error in the code and its line" do
@@ -134,6 +198,34 @@ module Jobs
           job.cleanup!
 
           assert_equal 413, job.statistics["after"]
+        end
+
+        it "runs the before code and the after code as it checked them, in UTF-8, also when assigned in another encoding" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(
+            before_code: "upload do |stream|\n  stream << 1\nend".encode(Encoding::UTF_16LE),
+            after_code:  "statistics['after'] = 413".encode(Encoding::UTF_16LE),
+            code:        "row + 1"
+          )
+          job.add_output_category
+          job.perform_now
+
+          assert_predicate job, :completed?, -> { job.ai }
+          assert_equal [2], job.output.first.to_a
+          assert_equal 413, job.statistics["after"]
+          job.cleanup!
+        end
+
+        it "runs code that starts with a byte order mark, which would otherwise start the first name in the method" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "\uFEFFrow + 1")
+          job.add_output_category
+          job.upload do |stream|
+            stream << 1
+          end
+          job.perform_now
+
+          assert_predicate job, :completed?, -> { job.ai }
+          assert_equal [2], job.output.first.to_a
+          job.cleanup!
         end
       end
 

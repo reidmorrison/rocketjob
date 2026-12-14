@@ -7,6 +7,25 @@ module Jobs
       end
     end
 
+    # Keeps each command that the MongoDB client sends, see #commands_sent.
+    class CommandRecorder
+      attr_reader :commands
+
+      def initialize
+        @commands = []
+      end
+
+      def started(event)
+        @commands << event.command
+      end
+
+      def succeeded(_event)
+      end
+
+      def failed(_event)
+      end
+    end
+
     describe RocketJob::Jobs::HousekeepingJob do
       include SemanticLogger::Test::Minitest
 
@@ -14,6 +33,17 @@ module Jobs
         HousekeepingJobTest::TestJob.delete_all
         RocketJob::Jobs::HousekeepingJob.delete_all
         RocketJob::Server.delete_all
+      end
+
+      # Returns [Array<BSON::Document>] the commands that the block sends to MongoDB.
+      def commands_sent
+        recorder = CommandRecorder.new
+        client   = RocketJob::Job.collection.client
+        client.subscribe(Mongo::Monitoring::COMMAND, recorder)
+        yield
+        recorder.commands
+      ensure
+        client.unsubscribe(Mongo::Monitoring::COMMAND, recorder)
       end
 
       describe "job retention" do
@@ -71,6 +101,16 @@ module Jobs
             assert_equal 2, HousekeepingJobTest::TestJob.paused.count, -> { HousekeepingJobTest::TestJob.paused.to_a.ai }
             assert_equal 2, HousekeepingJobTest::TestJob.queued.count, -> { HousekeepingJobTest::TestJob.queued.to_a.ai }
           end
+
+          it "reads the jobs that a retention destroys in one query, rather than each again by its id" do
+            commands = commands_sent { RocketJob::Jobs::HousekeepingJob.new(destroy_zombies: false).perform_now }
+            reads    = commands.select do |command|
+              command["find"] == RocketJob::Job.collection.name && command["filter"]["state"] == "completed"
+            end
+
+            assert_equal 1, HousekeepingJobTest::TestJob.completed.count
+            assert_equal 1, reads.size, -> { reads.ai }
+          end
         end
       end
 
@@ -102,6 +142,26 @@ module Jobs
           job.perform_now
 
           assert_equal 1, RocketJob::Server.count, -> { RocketJob::Server.all.to_a.ai }
+        end
+
+        it "keeps a job that it requeues, though it was created before the queued_retention" do
+          # A job that the zombie server was running, which keeps its created_at once it is requeued.
+          job = HousekeepingJobTest::TestJob.create!(
+            state: :running, created_at: 3.days.ago, started_at: 3.days.ago, worker_name: "#{RocketJob::Server.first.name}:1"
+          )
+          RocketJob::Jobs::HousekeepingJob.new(queued_retention: 1.day).perform_now
+
+          assert_equal 0, RocketJob::Server.count, -> { RocketJob::Server.all.to_a.ai }
+          assert_equal [job.id], HousekeepingJobTest::TestJob.queued.pluck(:id)
+        end
+
+        it "destroys zombies when a retention fails" do
+          failure = RocketJob::Job.stub(:aborted, -> { raise(Mongo::Error::SocketError, "Connection reset") }) do
+            assert_raises(Mongo::Error::SocketError) { RocketJob::Jobs::HousekeepingJob.new.perform_now }
+          end
+
+          assert_equal "Connection reset", failure.message
+          assert_equal 0, RocketJob::Server.count, -> { RocketJob::Server.all.to_a.ai }
         end
 
         describe "with a job whose class this process does not load" do

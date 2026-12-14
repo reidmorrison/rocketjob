@@ -47,14 +47,6 @@ module RocketJob
       field :queued_retention, type: Integer, user_editable: true, copy_on_restart: true
 
       def perform
-        # First, so that the retentions cannot prevent the only automatic recovery of the jobs of a server that died.
-        if destroy_zombies
-          # Cleanup zombie servers
-          RocketJob::Server.destroy_zombies
-          # Requeue jobs where the worker is in the zombie state and its server has gone away
-          RocketJob::ActiveWorker.requeue_zombies
-        end
-
         destroy_jobs(RocketJob::Job.aborted.where(completed_at: {"$lte" => aborted_retention.seconds.ago})) if aborted_retention
         if completed_retention
           destroy_jobs(RocketJob::Job.completed.where(completed_at: {"$lte" => completed_retention.seconds.ago}))
@@ -62,6 +54,16 @@ module RocketJob
         destroy_jobs(RocketJob::Job.failed.where(completed_at: {"$lte" => failed_retention.seconds.ago})) if failed_retention
         destroy_jobs(RocketJob::Job.paused.where(completed_at: {"$lte" => paused_retention.seconds.ago})) if paused_retention
         destroy_jobs(overdue_queued_jobs(queued_retention.seconds.ago)) if queued_retention
+      ensure
+        # Also when a retention fails, since this is the only automatic recovery of the jobs of a server that died. After
+        # the retentions, since a job that it requeues keeps its created_at and run_at, so that the queued_retention
+        # would otherwise destroy it before a worker could start it.
+        if destroy_zombies
+          # Cleanup zombie servers
+          RocketJob::Server.destroy_zombies
+          # Requeue jobs where the worker is in the zombie state and its server has gone away
+          RocketJob::ActiveWorker.requeue_zombies
+        end
       end
 
       private
@@ -75,15 +77,10 @@ module RocketJob
 
       # Destroys each job that the supplied query finds, with its slices, see RocketJob::Batch::StateMachine#cleanup!.
       #
-      # One at a time, so that a job whose class this process does not load is skipped, and logged, rather than ending
-      # the destruction of every job after it: it is kept, since its slices cannot be found without its class.
+      # A job whose class this process does not load is skipped, and logged, see RocketJob::Job.each_loadable, rather
+      # than ending the destruction of every job after it: it is kept, since its slices cannot be found without its class.
       def destroy_jobs(query)
-        query.pluck(:id, :_type).each do |id, class_name|
-          query.where(id: id).first&.destroy
-        rescue Mongoid::Errors::UnknownModel
-          logger.warn("Keeping job #{id}, since its class #{class_name} is not loaded, without which its slices " \
-                      "cannot be found to destroy them too")
-        end
+        query.each_loadable(&:destroy)
       end
     end
   end

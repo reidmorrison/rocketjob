@@ -25,6 +25,51 @@ module Jobs
           assert_equal 1, job.errors[:code].size
           assert_match(/\AFailed to parse :code, syntax error, unexpected ','.* \(line 2\)\z/, job.errors[:code].first)
         end
+
+        %w[break next retry].each do |statement|
+          it "names a #{statement} outside of a block or a rescue, which cannot run" do
+            job = RocketJob::Jobs::OnDemandJob.new(code: "x = 1\n#{statement}")
+
+            refute_predicate job, :valid?
+            assert_match(/\AFailed to parse :code, Invalid #{statement}/, job.errors[:code].first)
+          end
+        end
+
+        it "names an error that only compiling the code finds, such as a break that JRuby's Ripper accepts" do
+          job = RocketJob::Jobs::OnDemandJob.new(code: "x = 1\nbreak")
+          # As JRuby's Ripper parses it.
+          RocketJob::Jobs::RubySyntax.stub_any_instance(:error?, false) do
+            refute_predicate job, :valid?
+          end
+
+          assert_equal 1, job.errors[:code].size
+          assert_match(/\AFailed to parse :code, \S.* \(line 2\)\z/, job.errors[:code].first)
+        end
+
+        it "names code that cannot be converted to UTF-8, as MongoDB stores it, rather than raise once it is saved" do
+          job = RocketJob::Jobs::OnDemandJob.new(code: "name = 'caf\xC3\xA9'".b)
+
+          refute_predicate job, :valid?
+          assert_equal ["Failed to parse :code, \"\\xC3\" from ASCII-8BIT to UTF-8"], job.errors[:code]
+        end
+
+        it "checks code in another encoding once converted to UTF-8, as MongoDB stores it, and runs it" do
+          job = RocketJob::Jobs::OnDemandJob.new(code: "data['result'] = 1".encode(Encoding::UTF_16LE))
+
+          assert_predicate job, :valid?, -> { job.errors.messages.ai }
+          job.perform_now
+
+          assert_equal 1, job.data["result"]
+        end
+
+        it "runs code that starts with a byte order mark, which would otherwise start the first name in the method" do
+          job = RocketJob::Jobs::OnDemandJob.new(code: "\uFEFFdata['result'] = 1")
+
+          assert_predicate job, :valid?, -> { job.errors.messages.ai }
+          job.perform_now
+
+          assert_equal 1, job.data["result"]
+        end
       end
 
       describe "#perform" do

@@ -192,7 +192,8 @@ module RocketJob
 
           # Security check?
           unless whitelisted?(path)
-            logger.warn "Skipping file: #{RocketJob.path_display_name(path)} since it is not in any of the whitelisted paths: #{whitelist_paths.join(', ')}"
+            whitelist = whitelist_paths.map { |whitepath| RocketJob.path_display_name(whitepath) }.join(", ")
+            logger.warn "Skipping file: #{RocketJob.path_display_name(path)} since it is not in any of the whitelisted paths: #{whitelist}"
             next
           end
 
@@ -428,23 +429,20 @@ module RocketJob
       (archive_directory || self.class.default_archive_directory).delete_prefix("./").delete_suffix("/")
     end
 
-    # Returns [true|false] whether the supplied path is the supplied directory, or is within it, rather than within a
-    # directory whose name only starts with the same characters, such as `/data/inbox` for `/data/in`.
-    def within?(path, directory)
-      name      = path.to_s
-      directory = directory.to_s.delete_suffix("/")
-      name == directory || name.start_with?("#{directory}/")
-    end
-
     # Returns [true|false] whether the supplied file, found by its real path, is within one of the whitelisted paths,
-    # or no path is whitelisted. A file whose name has a `.` or `..` directory never is, since its name can start with a
-    # whitelisted path and still name a file elsewhere, such as `sftp://host/allowed/../secret/a.csv`: a store other
-    # than a local disk, such as SFTP, has no real paths, so its files keep the names that the pattern gave them.
+    # or no path is whitelisted. IOStreams compares them, see #name_within, so that a file is within a whitelisted url
+    # with a user name, such as `sftp://user@host/in`, which IOStreams lists without it, and not within a directory
+    # whose name only starts with the same characters, such as `/data/inbox` for `/data/in`.
+    #
+    # A file whose name has a `.` or `..` directory never is, since its name can start with a whitelisted path and still
+    # name a file elsewhere, such as `sftp://host/allowed/../secret/a.csv`: a store other than a local disk, such as
+    # SFTP, has no real paths, so its files keep the names that the pattern gave them. Its name is split with each byte
+    # that is not valid UTF-8 replaced, such as the Latin-1 `é` of `café.csv`, which could not be split otherwise.
     def whitelisted?(path)
       return true if whitelist_paths.empty?
-      return false if dot_directory?(path.to_s.split("/"))
+      return false if dot_directory?(path.to_s.scrub.split("/"))
 
-      whitelist_paths.any? { |whitepath| within?(path, whitepath) }
+      whitelist_paths.any? { |whitepath| name_within(path, whitepath) }
     end
 
     # The names of a path that do not name a directory of their own: the directory itself, and the one above it.
@@ -458,12 +456,14 @@ module RocketJob
 
     # Validates that a url pattern, such as `sftp://host/in/*.csv`, has no `.` or `..` directory, such as
     # `sftp://host/allowed/../secret/*.csv`, also percent-encoded, since its store has no real paths that resolve them,
-    # see #whitelisted?. A local pattern can, since the files that it finds are compared by their real paths. A pattern
-    # that IOStreams cannot split is left for the scan to fail.
+    # see #whitelisted?. Decoded before it is split into names, since IOStreams decodes an encoded `/` into a separator,
+    # such as that of `..%2Fsecret`, and split with each byte that is not valid UTF-8 replaced, such as the Latin-1 `é`
+    # of `caf%E9`. A local pattern can, since the files that it finds are compared by their real paths. A pattern that
+    # IOStreams cannot split is left for the scan to fail.
     def url_pattern_without_dot_directories
       return unless pattern.to_s.include?("://")
 
-      names = IOStreams.display_name(pattern).split("/").map { |name| URI.decode_uri_component(name) }
+      names = URI.decode_uri_component(IOStreams.display_name(pattern)).scrub.split("/")
       errors.add(:pattern, "cannot have a `.` or `..` directory in a url") if dot_directory?(names)
     rescue ArgumentError
       nil

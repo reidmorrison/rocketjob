@@ -139,15 +139,29 @@ if defined?(ActiveRecord)
           # Writes the supplied changes to the row with the supplied id: each `[column, value, new_value]`, quoted, sets
           # the column to its new value only while it still holds the value that was read, so that a value that the
           # application wrote since then is kept, rather than overwritten, since the job runs against a live database.
+          #
+          # Every column in one update, which changes none of them when the application wrote any one of them since
+          # then: each column is then updated on its own, as is a single column, so that each of the others is still
+          # encrypted again with the current key, and each column whose value the application changed is logged and kept.
           def update_row(connection, id, changes)
+            return if changes.size > 1 && update_columns(connection, id, changes).positive?
+
+            changes.each do |change|
+              next if update_columns(connection, id, [change]).positive?
+
+              logger.warn("Skipping #{change.first} of #{table_name}:#{id}, whose encrypted value changed after it " \
+                          "was read, keeping its new value")
+            end
+          end
+
+          # Returns [Integer] the number of rows updated: 1 when each of the supplied columns of the row with the supplied
+          # id still holds the value that was read, see #update_row, which sets each to its new value, otherwise 0.
+          def update_columns(connection, id, changes)
             assignments = changes.map { |column, _value, new_value| "#{column} = #{new_value}" }.join(", ")
             conditions  = changes.map { |column, value, _new_value| "#{column} = #{value}" }.join(" and ")
             update      = "update #{quoted_table_name} set #{assignments} where id=#{connection.quote(id)} and #{conditions}"
             logger.trace { update }
-            return unless connection.update(update).zero?
-
-            logger.warn("Skipping #{table_name}:#{id}, whose encrypted values changed after they were read, " \
-                        "keeping its new values")
+            connection.update(update)
           end
 
           # Returns [String] the supplied value encrypted again with the current key, with a random IV and compressed when

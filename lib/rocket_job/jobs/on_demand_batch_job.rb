@@ -61,7 +61,7 @@
 #     code:        code,
 #     description: 'cleanse users'
 #   )
-require "rocket_job/jobs/ruby_syntax"
+require "rocket_job/jobs/stored_code"
 
 module RocketJob
   module Jobs
@@ -70,6 +70,7 @@ module RocketJob
       include RocketJob::Plugins::Retry
       include RocketJob::Batch
       include RocketJob::Batch::Statistics
+      include StoredCode
 
       self.priority            = 90
       self.description         = "On Demand Batch Job"
@@ -115,43 +116,37 @@ module RocketJob
         instance_eval(perform_source, __FILE__, __LINE__)
       end
 
-      # Returns [String] the source of the method #perform that #load_perform_code defines: the code as its body.
+      # Returns [String] the source of the method #perform that #load_perform_code defines: the code as its body, as
+      # the job runs it, see StoredCode#code_to_run.
       def perform_source
-        "def perform(row)\n#{code}\nend"
+        "def perform(row)\n#{code_to_run(code)}\nend"
       end
 
       def run_before_code
-        instance_eval(before_code) if before_code
+        instance_eval(code_to_run(before_code)) if before_code
       end
 
       def run_after_code
-        instance_eval(after_code) if after_code
+        instance_eval(code_to_run(after_code)) if after_code
       end
 
       def validate_code
         return if code.nil?
 
-        validate_field(:code, perform_source, line: 0)
+        validate_code_to_run(:code, line: 0) { perform_source }
       end
 
       # The before_code and the after_code are checked as they run, without a method around them, see #run_before_code.
       def validate_before_code
         return if before_code.nil?
 
-        validate_field(:before_code, before_code)
+        validate_code_to_run(:before_code) { code_to_run(before_code) }
       end
 
       def validate_after_code
         return if after_code.nil?
 
-        validate_field(:after_code, after_code)
-      end
-
-      # Checks the syntax of the supplied source of the field without running it, see RubySyntax, since validating the
-      # job must not run code that ends a method that it is loaded into, which loading it would.
-      def validate_field(field, source, line: 1)
-        error = RubySyntax.error(source, line: line)
-        errors.add(field, "Failed to parse :#{field}, #{error}") if error
+        validate_code_to_run(:after_code) { code_to_run(after_code) }
       end
 
       # Allow multiple instances of this job to run with the same cron schedule

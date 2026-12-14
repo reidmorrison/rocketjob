@@ -498,6 +498,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixes
 
+- A Dirmon whitelist path that is an SFTP url with a user name, such as `sftp://acme@sftp.example.org/in`, or with a
+  percent-encoded character, such as `my%20in`, admits the files within it. It compared the names as written with those
+  of the files that IOStreams lists, without the user name and decoded, so Dirmon skipped every file that an entry found
+  in it, with a warning that the file was not in any of the whitelisted paths. That warning shows each whitelisted path
+  without its credentials, rather than with the password of a url. The user name of a whitelisted url is not compared,
+  since the files that IOStreams lists have none: on a server that gives each user a root directory of its own,
+  `sftp://acme@sftp.example.org/in` also admits the files in the `/in` of another user.
 - An `UploadFileJob` that runs again for the same `job_id`, which Dirmon always sets, uploads its file only once. A
   run whose server was killed during the upload left the slices that it had written in the job's input, and the
   requeued run uploaded the whole file on top of them, so their records were processed twice: it now removes them
@@ -511,11 +518,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - An `UploadFileJob` for a job class that its server does not load fails with an `ArgumentError` that names the class,
   such as `Job MyJob must be defined and inherit from RocketJob::Job`, rather than with
   `undefined method 'from_properties' for nil`.
-- `RocketJob::Jobs::HousekeepingJob` destroys zombie servers before it applies the retentions, and a retention keeps a
-  job whose class its server does not load, with a warning, since the slices of such a job cannot be found without its
-  class. Such a job, such as one of another application in the same database, raised `Mongoid::Errors::UnknownModel`,
-  which stopped the remaining retentions and the zombie cleanup, the only automatic recovery of the jobs of a server
-  that died, on every run.
+- `RocketJob::Jobs::HousekeepingJob` destroys zombie servers, and requeues their jobs, also when a retention fails, and
+  a retention keeps a job whose class its server does not load, with a warning, since the slices of such a job cannot
+  be found without its class. Such a job, such as one of another application in the same database, raised
+  `Mongoid::Errors::UnknownModel`, which stopped the remaining retentions and the zombie cleanup, the only automatic
+  recovery of the jobs of a server that died, on every run.
 - The `queued_retention` of `RocketJob::Jobs::HousekeepingJob` destroys only the queued jobs that have been due for
   longer than the retention: a job without a `run_at` that was created before then, or one whose `run_at` is before
   then. It destroyed every queued job created before then, also a job that was not due yet, such as one waiting to be
@@ -527,7 +534,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   scanned.
 - `RocketJob::Jobs::ReEncrypt::RelationalJob` keeps a value that the application writes to a row after the job read
   it, rather than overwriting it with the old value, encrypted again: it updates each column only while it still holds
-  the value that the job read, and logs a row that changed in between, which it skips.
+  the value that the job read, and logs each column whose value changed in between, which it skips, while it still
+  encrypts the other columns of the row again. The database must be able to compare the column with that value:
+  Oracle cannot for a `CLOB` or `NCLOB` column, nor SQL Server for a `text` or `ntext` column, so the job now fails
+  its slices on such a column.
 - `RocketJob::Jobs::ReEncrypt::RelationalJob` encrypts each value again with a random IV, and compressed, when its
   Symmetric Encryption header says that it was, rather than as `SymmetricEncryption.encrypt` does by default, which
   lost them: a value that was encrypted with a random IV, so that equal values differ, was encrypted again with the
@@ -617,7 +627,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   them, and `rocketjob` exited with status 0, so a process manager that restarts only a failed server, such as systemd
   with `Restart=on-failure`, left it down.
 - A server is destroyed when it stops, which requeues its jobs, also while a job of a class that its process cannot
-  load exists, such as a failed job of a removed class, which the housekeeping job keeps for 14 days by default.
+  load exists, such as a failed job of a removed class, which the housekeeping job keeps.
   `RocketJob::Job.requeue_dead_server` read every running, paused and failed job, and raised
   `Mongoid::Errors::UnknownModel` for such a job, so every graceful stop raised and left the server's document behind
   as a zombie, and the housekeeping job could not destroy zombie servers either. It now reads only the running jobs,

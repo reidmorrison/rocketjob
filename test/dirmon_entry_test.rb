@@ -480,7 +480,12 @@ class DirmonEntryTest < Minitest::Test
           "sftp://user:secret@sftp.example.org/allowed/%2e%2E/secret/*.csv",
           "sftp://sftp.example.org/allowed/./in/*.csv",
           "sftp://sftp.example.org/allowed/*/../../secret/*.csv",
-          "s3://bucket/allowed/../secret/*.csv"
+          "s3://bucket/allowed/../secret/*.csv",
+          # IOStreams decodes an encoded `/` into a separator, so that these list `/allowed/../secret`.
+          "sftp://sftp.example.org/allowed/..%2Fsecret/*.csv",
+          "sftp://sftp.example.org/allowed/%2E%2E%2Fsecret/*.csv",
+          # A name that decodes to a byte that is not valid UTF-8, such as the Latin-1 `é` of `caf%E9`.
+          "sftp://sftp.example.org/allowed/caf%E9/../../secret/*.csv"
         ].each do |pattern|
           it "rejects a url with a `.` or `..` directory, which its store does not resolve to a real path: #{pattern}" do
             dirmon_entry.pattern = pattern
@@ -741,6 +746,17 @@ class DirmonEntryTest < Minitest::Test
           end
         end
 
+        it "checks a file whose name is not valid UTF-8, such as one with a Latin-1 `é`, against the whitelist" do
+          path = IOStreams.path("/data/in/caf\xE9.csv".dup.force_encoding(Encoding::UTF_8))
+
+          dirmon_entry.stub(:whitelist_paths, ["/data/in"]) do
+            assert dirmon_entry.send(:whitelisted?, path)
+          end
+          dirmon_entry.stub(:whitelist_paths, ["/data/out"]) do
+            refute dirmon_entry.send(:whitelisted?, path)
+          end
+        end
+
         it "skips a file that was removed after it was found" do
           removed = IOStreams.path("test/files/removed.txt")
           files   = []
@@ -881,6 +897,29 @@ class DirmonEntryTest < Minitest::Test
             dirmon_entry.archive_directory = "sftp://acme@sftp.example.org/in/done"
 
             assert_equal ["/in/orders.csv"], files_of("/in/orders.csv", "/in/done/1_orders.csv")
+          end
+
+          it "reads the files within a whitelisted url with the user name, but not those in a directory that only starts with its name" do
+            dirmon_entry.pattern           = "sftp://acme@sftp.example.org/**/*.csv"
+            dirmon_entry.archive_directory = "archive"
+            files                          = dirmon_entry.stub(:whitelist_paths, ["sftp://acme@sftp.example.org/in"]) do
+              files_of("/in/orders.csv", "/in/east/orders.csv", "/inbox/orders.csv")
+            end
+
+            assert_equal ["/in/orders.csv", "/in/east/orders.csv"], files
+          end
+
+          it "logs a file outside of the whitelist without the credentials of the whitelisted urls" do
+            dirmon_entry.pattern = "sftp://acme@sftp.example.org/out/*.csv"
+            events               = semantic_logger_events do
+              dirmon_entry.stub(:whitelist_paths, ["sftp://acme:secret@sftp.example.org/in"]) do
+                assert_empty files_of("/out/orders.csv")
+              end
+            end
+
+            assert(events.any? { |event| event.message.include?("whitelisted paths: sftp://sftp.example.org/in") },
+                   -> { events.map(&:message).ai })
+            refute(events.any? { |event| "#{event.message}#{event.payload}".include?("secret") })
           end
         end
 

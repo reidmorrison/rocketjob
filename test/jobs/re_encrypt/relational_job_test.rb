@@ -8,6 +8,7 @@ ActiveRecord::Base.establish_connection(:test)
 ActiveRecord::Schema.define version: 0 do
   create_table :relational_job_users, force: true do |t|
     t.string :encrypted_name
+    t.string :encrypted_email
   end
 
   create_table :relational_job_empties, force: true do |t|
@@ -105,7 +106,7 @@ module Jobs
           it "finds the encrypted columns of each table" do
             columns = RangesJob.encrypted_columns
 
-            assert_equal ["encrypted_name"], columns["relational_job_users"]
+            assert_equal %w[encrypted_name encrypted_email], columns["relational_job_users"]
             assert_equal ["encrypted_name"], columns["relational_job_empties"]
             refute_includes columns.keys, "users"
           end
@@ -118,7 +119,7 @@ module Jobs
               end
             end
 
-            assert_equal ["encrypted_name"], RangesJob.encrypted_columns["relational_job_users"]
+            assert_equal %w[encrypted_name encrypted_email], RangesJob.encrypted_columns["relational_job_users"]
           end
 
           it "finds them again after finding them was interrupted" do
@@ -130,7 +131,7 @@ module Jobs
               end
             end
 
-            assert_equal ["encrypted_name"], RangesJob.encrypted_columns["relational_job_users"]
+            assert_equal %w[encrypted_name encrypted_email], RangesJob.encrypted_columns["relational_job_users"]
           end
 
           it "finds them with the connection of each job class" do
@@ -170,6 +171,33 @@ module Jobs
           assert_equal %w[one two changed four five], names
           assert(events.any? { |event| event.message.include?("relational_job_users") && event.message.include?("3") },
                  -> { events.map(&:message).inspect })
+        ensure
+          job&.cleanup!
+        end
+
+        it "encrypts the other values of a row again, though the application wrote one of them after the job read it" do
+          emails = {2 => "two@example.org", 3 => "three@example.org"}.transform_values do |email|
+            SymmetricEncryption.encrypt(email, random_iv: true)
+          end
+          emails.each_pair do |id, email|
+            connection.execute("update relational_job_users set encrypted_email = '#{email}' where id = #{id}")
+          end
+
+          job    = ApplicationWritesJob.create!(table_name: "relational_job_users")
+          events = semantic_logger_events { job.perform_now }
+
+          assert_predicate job, :completed?, -> { job.input.failed.first&.exception&.message }
+          rows = connection.select_rows("select encrypted_name, encrypted_email from relational_job_users where id in (2, 3) order by id")
+
+          assert_equal([%w[two two@example.org], %w[changed three@example.org]],
+                       rows.map { |row| row.map { |value| SymmetricEncryption.decrypt(value) } })
+          rows.zip(emails.values).each do |(_name, email), old_email|
+            refute_equal old_email, email, "Must encrypt each email again, with a new random IV"
+          end
+          warnings = events.select { |event| event.level == :warn }.map(&:message)
+
+          assert_equal 1, warnings.size, -> { warnings.inspect }
+          assert_includes warnings.first, "encrypted_name"
         ensure
           job&.cleanup!
         end
