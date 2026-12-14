@@ -326,12 +326,14 @@ module Jobs
           end
 
           assert_equal 0, result.count, result
-          assert 2, count
+          assert_equal 2, count
         end
 
         it "skip files in archive directory" do
           dirmon_entry.archive_directory = "archive"
           dirmon_entry.pattern           = "#{directory}/abc/**/*"
+          # Saved, since the scan reads the enabled entries from the database.
+          dirmon_entry.save!
 
           file_pathname = IOStreams.path(directory, "/abc/file1")
           create_file(file_pathname, 5)
