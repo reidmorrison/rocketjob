@@ -26,11 +26,15 @@ module RocketJob
       # Raises ArgumentError when this category was saved before Rocket Job v8 with an option that v8 removed, see
       # Category::Base#check_removed_options, and, for the results of a retry, see Sliced::Writer::Output, that the
       # supplied records that an earlier attempt wrote are of another format, or, as the first result is written,
-      # another header row, so that the retry fails at its first record, rather than once each record has run.
+      # another header row, so that the retry fails at its first record, rather than once each record has run. The
+      # records of a binary slice, see Sliced::Slice.binary_format, such as those of the :bz2 serializer, are not
+      # checked, since they are its compressed text, after which the slice compresses the rows of the retry, see
+      # Sliced::BZip2OutputSlice#append_records.
       def output_writer(append_to: nil)
         return ResultsWriter.new unless tabular?
 
         check_removed_options
+        append_to = nil if serializer_class.binary_format
         # Any record, also nil, such as the nil result of a category that keeps nils.
         if append_to.is_a?(Array) && !append_to.empty?
           raise(ArgumentError, "Output category #{name}: cannot append rows in the #{output_format.inspect} format to " \
