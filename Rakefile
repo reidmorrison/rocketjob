@@ -9,14 +9,16 @@ require_relative "lib/rocket_job/version"
 RuboCop::RakeTask.new
 
 task :gem do
-  system "gem build rocketjob.gemspec"
+  sh "gem build rocketjob.gemspec"
 end
 
+# Each step stops the task when it fails. The release is tagged once its gem is published, so that a failed
+# `gem push`, such as for a wrong one-time password, leaves no tag behind, and the task can be run again.
 task publish: :gem do
-  system "git tag -a v#{RocketJob::VERSION} -m 'Tagging #{RocketJob::VERSION}'"
-  system "git push --tags"
-  system "gem push rocketjob-#{RocketJob::VERSION}.gem"
-  system "rm rocketjob-#{RocketJob::VERSION}.gem"
+  sh "gem push rocketjob-#{RocketJob::VERSION}.gem"
+  sh "git tag -a v#{RocketJob::VERSION} -m 'Tagging #{RocketJob::VERSION}'"
+  sh "git push origin v#{RocketJob::VERSION}"
+  sh "rm rocketjob-#{RocketJob::VERSION}.gem"
 end
 
 desc "Regenerate docs/llms-full.txt from the docs markdown pages"
