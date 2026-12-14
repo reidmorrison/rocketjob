@@ -7,8 +7,9 @@ module RocketJob
       extend ActiveSupport::Concern
 
       included do
-        # Replace existing event and all callbacks for that event
-        aasm.state_machine.add_event(:retry, {}) do
+        # Replaces the transitions of the retry and requeue events, keeping the callbacks that they already have, such as
+        # those of a parent class, or of a plugin included before this module.
+        aasm.state_machine.add_event(:retry, aasm.state_machine.events[:retry].options.dup) do
           # Retry before_batch
           transitions from:  :failed, to: :queued,
                       if:    -> { (sub_state == :before) || sub_state.nil? },
@@ -19,8 +20,7 @@ module RocketJob
                       after: :rocket_job_requeue_sub_state_after
         end
 
-        # Replace existing event and all callbacks for that event
-        aasm.state_machine.add_event(:requeue, {}) do
+        aasm.state_machine.add_event(:requeue, aasm.state_machine.events[:requeue].options.dup) do
           # Requeue perform
           transitions from:  :running, to: :running,
                       if:    ->(_server_name) { sub_state == :processing },
@@ -34,9 +34,6 @@ module RocketJob
                       if:    ->(server_name) { worker_on_server?(server_name) && (sub_state == :before) },
                       after: :rocket_job_requeue_sub_state_before
         end
-
-        # Needed again here since the events have been overwritten above
-        before_retry :rocket_job_clear_exception
 
         before_start :rocket_job_sub_state_before
         before_complete :rocket_job_clear_sub_state
