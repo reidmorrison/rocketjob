@@ -481,17 +481,17 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 - When the output of a slice cannot be stored, such as output too large for a MongoDB document, or when the connection
   to MongoDB is lost, the retry of the slice processes again the records whose output was lost. Previously it resumed
-  at the end of the slice, so the job could complete without their output. With several output categories, a retry
-  that adds to the output of an earlier attempt adds those results a second time to each category that was stored
-  before the one that failed.
+  after them, at the record that raised, or once every record was processed, at the end of the slice, so the job could
+  complete without their output. With several output categories, a retry that adds to the output of an earlier attempt
+  adds those results a second time to each category that was stored before the one that failed.
 - A slice that is processed again from its first record, such as after its server stopped, or lost its connection to
   MongoDB, before it saved the failure of the slice, replaces the output that the earlier attempt stored, and logs a
   warning. Previously the output of the retry was dropped, since the slice already had output, and the job lost the
   output of the records after those that the earlier attempt stored.
 - A slice that fails saves only its failure, such as its state, exception, failure count and the record that failed,
   rather than its records too, which `#perform` may have changed in place, so its retry processes the records as they
-  were uploaded. A record changed so that MongoDB cannot store it, such as text made binary, raised as the failure was
-  saved, leaving the slice running, without its exception.
+  were uploaded. A record changed so that MongoDB cannot store it, such as text made binary, raised its encoding error
+  as the failure was saved, which stopped that worker thread, and left the slice running, without its failure count.
 - An upload that raises, such as when the block of `upload` raises, raises that error, rather than an error from
   storing the records written before it, such as one that MongoDB cannot store: it no longer stores those that it had
   not stored yet, which it removes anyway. The records written before the block breaks out early are still uploaded.

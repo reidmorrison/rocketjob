@@ -33,6 +33,21 @@ module Sliced
         end
       end
 
+      describe "#create_indexes" do
+        it "creates the indexes once, until the collection is dropped, rather than for each slice that is uploaded" do
+          input.upload_slice(%w[hello])
+          input.collection.indexes.drop_one("state_1__id_1")
+          input.upload_slice(%w[world])
+
+          refute input.collection.indexes.any? { |i| i["name"] == "state_1__id_1" }, "must not look for the index again"
+
+          input.drop
+          input.upload_slice(%w[again])
+
+          assert input.collection.indexes.any? { |i| i["name"] == "state_1__id_1" }, "must create it again once dropped"
+        end
+      end
+
       describe "#upload with a block" do
         it "slice size 1" do
           input.slice_size = 1
