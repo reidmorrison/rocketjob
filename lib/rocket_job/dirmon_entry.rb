@@ -356,16 +356,28 @@ module RocketJob
     # Returns [true|false] whether the supplied file, found by its real path, is in an archive directory, which a file
     # is moved to when its job is queued, see #archive_iopath, or in a directory within it: within the supplied
     # absolute ones, see #absolute_archive_directories, otherwise within a directory named as the relative
-    # `archive_directory` below the directory that the pattern starts in, one of the supplied ones, see
-    # #pattern_directories. A directory above it with the same name, such as `archive` in the pattern
-    # `/srv/archive/incoming/*.csv`, does not make its files archived, nor does a file or directory whose name only
-    # starts with the same characters, such as `archived_orders.csv` or `archive_2026`.
+    # `archive_directory`, see #archive_directory_names, below the directory that the pattern starts in, one of the
+    # supplied ones, see #pattern_directories. A directory above it with the same name, such as `archive` in the
+    # pattern `/srv/archive/incoming/*.csv`, does not make its files archived, nor does a file or directory whose name
+    # only starts with the same characters, such as `archived_orders.csv` or `archive_2026`.
     def archived?(path, archives, starts)
       return archives.any? { |archive| name_within(path, archive) } if archives
 
+      archive = archive_directory_names
+      return false unless archive
+
       directory = path.directory
       names     = starts.lazy.filter_map { |start| name_within(directory, start) }.first || directory.to_s
-      "/#{names}/".include?("/#{archive_name}/")
+      "/#{names}/".include?("/#{archive}/")
+    end
+
+    # Returns [String] the names of the directories of the relative `archive_directory` that a recursive pattern finds
+    # the archived files in: without its `.` directories, and the `..` directories that it starts with, which name a
+    # directory above that of each file, such as `archive` for `../archive`, which archives the file
+    # `/in/east/orders.csv` in `/in/archive`. Nil when it names no directory of its own, such as `.` or `..`.
+    def archive_directory_names
+      names = IOStreams.path(archive_name).cleanpath.to_s.split("/").drop_while { |name| name == ".." }
+      names.join("/") unless names.empty? || names == ["."]
     end
 
     # Returns [String] the name of the supplied path relative to the supplied directory, such as `archive` for

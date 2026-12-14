@@ -809,6 +809,36 @@ class DirmonEntryTest < Minitest::Test
           end
         end
 
+        it "skips the files that it archived to a relative archive directory beside their own directory" do
+          Dir.mktmpdir do |dir|
+            FileUtils.mkdir_p(["#{dir}/in/east", "#{dir}/in/archive"])
+            # Where `../archive` puts the file `in/east/orders.csv` once it is archived: `in/east/../archive`.
+            %w[in/orders.csv in/east/orders.csv in/archive/1_orders.csv].each do |name|
+              File.write("#{dir}/#{name}", "Hello World")
+            end
+            dirmon_entry.pattern           = "#{dir}/in/**/*"
+            dirmon_entry.archive_directory = "../archive"
+            files                          = []
+            dirmon_entry.each { |file_name| files << file_name.to_s.delete_prefix("#{File.realpath(dir)}/") }
+
+            assert_equal %w[in/east/orders.csv in/orders.csv], files.sort
+          end
+        end
+
+        %w[. ..].each do |archive_directory|
+          it "reads the files of the directory that it starts in, when its archive directory names none: #{archive_directory}" do
+            Dir.mktmpdir do |dir|
+              File.write("#{dir}/orders.csv", "Hello World")
+              dirmon_entry.pattern           = "#{dir}/*"
+              dirmon_entry.archive_directory = archive_directory
+              files                          = []
+              dirmon_entry.each { |file_name| files << file_name.basename }
+
+              assert_equal %w[orders.csv], files
+            end
+          end
+        end
+
         it "reads the files below a directory with the name of its archive directory further up" do
           Dir.mktmpdir do |dir|
             FileUtils.mkdir_p("#{dir}/archive/incoming/archive")
