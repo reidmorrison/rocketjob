@@ -27,11 +27,19 @@ module RocketJob
         # iff job is collecting output
         # Notes:
         #   Partial slices are saved when an exception is raised inside the block
+        #   When the output cannot be stored, the input slice processes those records again when it is retried, see
+        #   #close.
         def self.collect(job, **args)
           writer = job.output_categories.present? ? new(job, **args) : Null.new(job, **args)
           yield(writer)
         ensure
           writer&.close
+        end
+
+        def initialize(job, input_slice: nil, append: false)
+          super
+          # The record that the input slice is processed from, see #close.
+          @resume_at = input_slice&.processing_at_record
         end
 
         # Writes the supplied result, RocketJob::Batch::Result or RocketJob::Batch::Results
@@ -54,12 +62,22 @@ module RocketJob
         # Write categorized results to their relevant collections
         # Stores the records that each output category wrote, see RocketJob::Category::Output#output_writer, in its
         # output slice.
+        #
+        # When they cannot be stored, such as an output too large for a document, or for a lost connection, the input
+        # slice is pointed back at the record that it was processing when this writer was created, see
+        # Slice#processing_at_record, so that its retry processes again the records whose output was lost, rather than
+        # resuming after them. With several output categories, when this attempt adds to the output of an earlier one,
+        # see #append, a category whose output was stored before the one that failed gets the results of those records
+        # again on the retry.
         def close
           categorized_records.each_pair do |name, writer|
             records    = writer.records
             collection = job.output(name)
             append ? collection.append(records, input_slice) : collection.insert(records, input_slice)
           end
+        rescue Exception
+          input_slice&.processing_at_record = @resume_at
+          raise
         end
 
         private
