@@ -42,6 +42,10 @@ A queued job is removed only once it has been due to run for longer than `queued
 whose `run_at` is still in the future, such as the next run of a
 [scheduled job](guide.html#scheduled-jobs), is never removed.
 
+A job whose class the server that runs the housekeeping job does not load, such as a class that a
+release removed, or a job of another application that shares the database, is kept, with a warning,
+since its slices cannot be found without its class.
+
 The job uses the [Cron](guide.html#scheduled-jobs) plugin and runs every 15 minutes. Rocket Job does
 not create it: create it once in each environment. Creating another while one with the same
 `cron_schedule` is queued, running, failed, or paused fails validation, but one with a different
