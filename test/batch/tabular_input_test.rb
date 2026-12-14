@@ -138,6 +138,18 @@ module Batch
           ], output_records
         end
 
+        it "processes the arrays that Rocket Job 7 uploaded into a category saved with the :array mode" do
+          job.input_category.columns = %w[name age extra]
+          saved_v7_mode(:array)
+          job.upload_slice([%w[Jack 21 x], %w[Jill 22 y]])
+
+          assert_equal "array", job.input_category.attributes["mode"]
+          assert_equal [
+            {"name" => "Jack", "age" => "21", "extra" => "x"},
+            {"name" => "Jill", "age" => "22", "extra" => "y"}
+          ], output_records
+        end
+
         it "parses each row with validate_rows, and uploads the lines, which the workers read into hashes" do
           job.input_category.validate_rows = true
 

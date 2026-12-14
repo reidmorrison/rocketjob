@@ -246,6 +246,23 @@ module Batch
           error = assert_raises(ArgumentError) { category.check_upload }
           assert_equal "Input category main: #{mode_message}", error.message
         end
+
+        it "reads the records of a category saved with the :array mode, since only an upload raises for it" do
+          category = saved("format" => "csv", "mode" => "array")
+          rows     = IOStreams::Slice.new(["Jack,21"], header: %w[name age], format: :csv, record_number: 1)
+          records  = []
+          category.parse_records(rows) { |record| records << record }
+
+          assert_equal [{"name" => "Jack", "age" => "21"}], records
+        end
+
+        it "still raises when it reads the records of a category saved with another option that v8 removed" do
+          category = saved("format" => "csv", "mode" => "array", "skip_unknown" => true)
+          rows     = IOStreams::Slice.new(["Jack,21"], header: %w[name age], format: :csv, record_number: 1)
+
+          error = assert_raises(ArgumentError) { category.parse_records(rows) { nil } }
+          assert_match(/\AInput category main: skip_unknown was removed in Rocket Job v8/, error.message)
+        end
       end
 
       describe "mode in the properties of a category" do
