@@ -449,6 +449,15 @@ one of them before `RocketJob::Batch`:
 * With `ThrottleDependentJobs`, the job's slices are not processed while one of its
   `dependent_jobs` is running, where v7 only kept the job from starting.
 
+In every batch job with `Transaction`, a slice whose transaction rolled back, because a record raised,
+or a slice callback that runs within the transaction, is now processed again from its first record
+when it is retried, see [Transactions](guide.html#transactions). v7 resumed at the record that failed,
+so the changes that the records before it made, which the transaction rolled back, were lost. The
+results of that attempt replace the output that the failed attempt stored, and with
+`RocketJob::Batch::Statistics`, the counts of the attempt that rolled back are not kept. What
+`perform` does outside the transaction, such as calling another service, is done again for the
+records before the one that failed, so make it safe to repeat.
+
 ### A job paused while queued resumes to queued
 
 A job that ran before, such as one that failed and was retried, and that is then paused while queued,

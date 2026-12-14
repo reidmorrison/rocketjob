@@ -1519,6 +1519,10 @@ retry processes again the records whose output was lost. A slice that is process
 first record, such as one whose server died during its first attempt, replaces the output that the
 earlier attempt stored.
 
+In a job that includes `RocketJob::Plugins::Transaction`, a slice whose transaction rolled back,
+because a record raised, or a slice callback that runs within the transaction, is processed again
+from its first record when it is retried, see [Transactions](guide.html#transactions).
+
 **Example: fix every record in a slice.**
 Assigning an Array to `records` replaces them all, and is persisted by `save!`. The rows of a file
 keep the header row of their file, but not the line and record number of each row, which then count
@@ -1625,7 +1629,10 @@ statistics_inc("invalid.bad_country")
 Statistics are committed per slice using an atomic MongoDB `$inc`, so thousands of workers can update
 the same counters concurrently. Counts are gathered while a slice is processed and only saved for
 records that complete successfully: if a `perform` raises an exception, the increments from that record
-are discarded, so retrying a failed slice does not double-count.
+are discarded, so retrying a failed slice does not double-count. In a job that includes
+`RocketJob::Plugins::Transaction`, a slice whose transaction rolled back is processed again from its
+first record when it is retried, and the increments of the attempt that rolled back are discarded
+too, so each record is counted once.
 
 The built-in [`OnDemandBatchJob`](jobs.html#on-demand-batch-job) already includes this plugin, so
 `statistics_inc` is available in its `code` without any extra setup.
