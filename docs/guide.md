@@ -123,6 +123,11 @@ job.perform_now
 first, and it does not need a running Rocket Job server. Validations are still run before `perform`
 is called. This approach is used heavily in tests so that a server is not needed to run them.
 
+A job that was not saved stays in memory, also one that includes the [Cron](#scheduled-jobs)
+plugin, which then does not schedule its next run, or the [ProcessingWindow](#processing-window)
+plugin, which then runs it now, also outside its processing window. Use `create!` to schedule a job,
+or to queue it for its processing window.
+
 ## The Job Lifecycle
 
 Every job moves through a set of states, driven by a state machine. Knowing the states makes the
