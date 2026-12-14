@@ -52,9 +52,8 @@ module RocketJob
         end
       end
 
-      # Returns [true|false] whether this job is currently inside its processing window
-      def rocket_job_processing_window_active?
-        time = Time.now.utc
+      # Returns [true|false] whether this job is inside its processing window at the supplied time, by default now.
+      def rocket_job_processing_window_active?(time = Time.now.utc)
         # Fugit's previous_time is before the second that it is given, so it is given the next second: otherwise the
         # first second of the window would be outside it, and a job would wait for the next window.
         previous_time = Fugit::Cron.new(processing_schedule).previous_time(time + 1).to_utc_time
@@ -69,14 +68,20 @@ module RocketJob
       def rocket_job_processing_window_check
         return if rocket_job_processing_window_active?
 
-        self.run_at = Fugit::Cron.new(processing_schedule).next_time.to_utc_time
+        rocket_job_processing_window_set_run_at
         logger.warn("Processing window closed before job was processed. Job is re-scheduled to run at: #{run_at}")
         self.worker_name ||= "inline"
         requeue!(worker_name)
       end
 
+      # Sets run_at to the start of the next processing window, unless the job is to run inside one: at run_at, when it
+      # is later than now, such as after the delay of the Retry plugin, otherwise now. The window that it sets is the
+      # next one after that time.
       def rocket_job_processing_window_set_run_at
-        self.run_at = Fugit::Cron.new(processing_schedule).next_time.to_utc_time unless rocket_job_processing_window_active?
+        time = [run_at, Time.now].compact.max
+        return if rocket_job_processing_window_active?(time)
+
+        self.run_at = Fugit::Cron.new(processing_schedule).next_time(time).to_utc_time
       end
     end
   end
