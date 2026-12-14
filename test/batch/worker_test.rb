@@ -202,6 +202,34 @@ module Batch
       end
     end
 
+    # Its first before_slice callback fires the event named by `stop_with` on the job, such as pause or fail.
+    class StopInBeforeSliceJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+
+      input_category slice_size: 1
+      output_category
+
+      field :stop_with, type: String
+      field :before_slice_calls, type: Integer, default: 0
+
+      before_slice :stop_job
+
+      def perform(record)
+        record
+      end
+
+      private
+
+      def stop_job
+        self.before_slice_calls += 1
+        event                    = stop_with
+        self.stop_with           = nil
+        public_send("#{event}!") if event
+      end
+    end
+
     class AfterBatchJob < RocketJob::Job
       include RocketJob::Batch
 
@@ -743,6 +771,65 @@ module Batch
             expected = (1..record_count).collect { |i| i unless i.even? }.compact.join("\n") + "\n"
 
             assert_equal expected, io.string
+          end
+        end
+
+        describe "a before_slice callback that stops the job" do
+          let(:job) do
+            job = StopInBeforeSliceJob.new
+            job.upload { |records| %w[a b c].each { |record| records << record } }
+            job.start!
+            job
+          end
+
+          let(:worker) { RocketJob::Worker.new }
+
+          # Asserts that every slice of the job is queued, without a worker, as before a worker claimed it.
+          def assert_slices_queued(job)
+            assert_equal({"queued" => 3}, job.slices_left)
+            job.input.each do |slice|
+              assert_nil slice.worker_name
+              assert_nil slice.started_at
+            end
+          end
+
+          it "gives the slice back when the job is paused, and stops working on the job, which completes once resumed" do
+            job.stop_with = "pause"
+
+            refute job.rocket_job_work(worker, false), "Looks for other work at once"
+            assert_predicate job, :paused?
+            assert_equal 1, job.before_slice_calls, "Claims no slice once the job is paused"
+            assert_slices_queued(job)
+            assert_nil job.rocket_job_slice
+
+            job.resume!
+            job.rocket_job_work(worker, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal %w[a b c], job.output.flat_map(&:to_a)
+          end
+
+          it "gives the slice back when the job fails, and stops working on the job, which completes once retried" do
+            job.stop_with = "fail"
+
+            refute job.rocket_job_work(worker, false), "Looks for other work at once"
+            assert_predicate job, :failed?
+            assert_equal 1, job.before_slice_calls, "Claims no slice once the job failed"
+            assert_slices_queued(job)
+
+            job.retry!
+            job.rocket_job_work(worker, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal %w[a b c], job.output.flat_map(&:to_a)
+          end
+
+          it "keeps no slice when the job is aborted" do
+            job.stop_with = "abort"
+
+            refute job.rocket_job_work(worker, false), "Looks for other work at once"
+            assert_predicate job, :aborted?
+            assert_equal 0, job.input.count
           end
         end
       end
