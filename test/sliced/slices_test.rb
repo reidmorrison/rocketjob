@@ -128,12 +128,13 @@ module Sliced
           assert_equal input_slice.id, slice.id
           assert_equal input_slice.id, slices.last.id
 
-          # Not throw exception on duplicate insert:
-          slices.insert(slice, input_slice)
+          # Not throw exception on duplicate insert, replacing the slice of the input slice:
+          replacement = slices.insert(slices.new(records: [5, 6]), input_slice)
 
           assert_equal count + 1, slices.count
-          assert_equal input_slice.id, slice.id
-          assert_equal input_slice.id, slices.last.id
+          assert_equal input_slice.id, replacement.id
+          assert_predicate replacement, :persisted?
+          assert_equal [5, 6], slices.last.to_a
         end
       end
 

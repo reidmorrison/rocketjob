@@ -686,6 +686,20 @@ module Batch
             assert_equal (1..5).to_a, job.output.flat_map(&:to_a)
           end
 
+          it "replaces the output that an earlier attempt stored, when the slice is processed again from its first record" do
+            WithOutputRetryJob.clear_processed_records
+            job = WithOutputRetryJob.new
+            job.upload { |records| (1..5).each { |i| records << i } }
+            # An earlier attempt stored the output of the records before the one that failed, and stopped before the
+            # slice was failed, such as when its server died, so that the slice is processed again from its first record.
+            job.output.insert([1, 2], job.input.first)
+            job.start
+            job.rocket_job_work(RocketJob::Worker.new, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal (1..5).to_a, job.output.flat_map(&:to_a)
+          end
+
           it "skips processed records in failed last slice of multiple categories" do
             MultipleOutputRetryJob.clear_processed_records
             job          = MultipleOutputRetryJob.new(exception_record: 24)
