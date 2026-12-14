@@ -7,6 +7,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Breaking changes
 
+- The cells of a spreadsheet, such as `.xlsx`, are uploaded into an input category without the cleaning of the text
+  of a file, since IOStreams makes their CSV text itself: a tab in a cell is kept, where Rocket Job 7 removed it, as
+  a category in a format such as CSV removes each non-printable character of the text of a file.
 - An output category with a format no longer renders each result itself: IOStreams writes the results of each slice
   in the format, by the category's schema, and the download writes the header row once. `#perform` returns a Hash, or
   an Array of the values of the fields in order, where a String now raises `ArgumentError`. A `nil` that the category
@@ -473,6 +476,36 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixes
 
+- A Parquet file can be uploaded into an input category in a format, such as `:auto`, and checked with
+  `input_contract_errors`. Previously IOStreams 3.0 raised `ArgumentError`, "#encoding cannot be used with the
+  :parquet format, whose rows are not text", before reading it, since `Category::Input#upload_path` set the
+  category's `encoding`, the cleaning of the text and the replacement of invalid characters on the path of every file,
+  also of one whose rows are not text.
+- A spreadsheet, such as `.xlsx`, is no longer read in the input category's `encoding`, nor written in the output
+  category's, since IOStreams makes the CSV text of its cells in UTF-8 itself: a cell holding `Café` uploaded into a
+  category with `encoding: "Windows-1252"` reached `#perform` as `CafÃ©`, without an error. `input_contract_errors`
+  also reads a spreadsheet, where it raised `ArgumentError` for every one.
+- A batch job that restarts, such as the next run of a scheduled job with `cron_after_start: false`, reads its own
+  file in the format of its file name when its job class defines its input category with `format: :auto`. Previously
+  it kept the format of the previous run's file, which an upload puts in place of `:auto`, so a `.json` file after a
+  `.csv` file was read as CSV. A format set in place of `:auto`, such as `:psv` for a `.csv` file, is kept.
+- A slice of an output category in a format, such as CSV, written by the `:bz2` or `:encrypted_bz2` serializer,
+  completes when it is retried after one of its records failed, such as with `requeue_failed` or `retry!`: the rows of
+  the retry are appended to those that the earlier attempt compressed. Previously every attempt raised
+  `ArgumentError`, "cannot append rows in the :csv format to the lines that Rocket Job 7 wrote", since the compressed
+  rows were taken for output that Rocket Job 7 wrote.
+- The retry of a slice whose output Rocket Job 7 wrote in a format, in an output category that keeps nils
+  (`nils: true`), raises `ArgumentError` at its first result, saying that its rows cannot be appended to the lines that
+  Rocket Job 7 wrote, also when every result so far was nil. Previously it raised `NoMethodError`.
+- A worker processes the records that Rocket Job 7 uploaded into an input category saved with `mode: :array`, such as
+  those of a job that was running when its servers were upgraded, as it processes those of any other category.
+  Previously each slice failed with `ArgumentError`, "mode: was removed in Rocket Job v8", for which only an upload is
+  meant to raise.
+- A worker reads the lines, Hashes and Arrays that Rocket Job 7 uploaded under a header row with a blank column, such
+  as `name,,age`, leaving out the blank column and its values, as Rocket Job 7 did. Previously each slice failed with
+  `ArgumentError`, saying that the input category holds columns that are not the header row of an uploaded file.
+- An input category's `slice_size` must be an Integer greater than 0. Previously 0, or a negative number, was
+  accepted, and then every upload of a file raised `ArgumentError`, while the upload of a `Range` never finished.
 - A job that includes `RocketJob::Plugins::ProcessingWindow`, and that a worker starts after its processing window has
   closed, is requeued to run at the start of the next window, as the warning that it logs says. It was requeued with
   the `run_at` that it had, nil or in the past, so every worker claimed, started and requeued it again at once, in a
