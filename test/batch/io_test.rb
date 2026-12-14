@@ -369,6 +369,18 @@ module Batch
 
             assert_equal 25, job.percent_complete
           end
+
+          it "raises for the :array mode that Rocket Job 7 saved in its input category, as a file upload does" do
+            job.save!
+            IOJob.collection.update_one({_id: job.id}, {"$set" => {"input_categories.0.mode" => "array"}})
+            job.reload
+
+            error = assert_raises(ArgumentError) { job.upload(1..10) }
+            assert_equal "Input category main: #{RocketJob::Category::Input.removed_options_message(%w[mode])}",
+                         error.message
+            assert_equal 0, job.input.count
+            assert_nil job.record_count
+          end
         end
 
         describe "Range in reverse" do

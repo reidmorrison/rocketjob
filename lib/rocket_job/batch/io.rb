@@ -209,6 +209,8 @@ module RocketJob
           when Range
             # A range rejects the columns of a query too.
             rocketjob_check_upload("a Range", ":category, or :slice_batch_size", file_options.merge(columns: columns).compact)
+            # Raises for an option that Rocket Job v8 removed, such as the :array mode, as for any other upload.
+            input_category(category).check_upload
             input_category(category).check_record_upload("a Range", input_collection.range_slice,
                                                          contract: input_contract_for(category))
             rocketjob_upload_integer_range(input_collection, object, slice_batch_size || 1_000, rocketjob_upload_id)
