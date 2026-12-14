@@ -78,8 +78,15 @@ copy_on_restart: true
         return if cron_schedule.nil? || new_record?
 
         current_cron_schedule = cron_schedule
+        # Cleared before the next instance is created, whose singleton check would otherwise find this one.
         update_attribute(:cron_schedule, nil)
-        create_restart!(cron_schedule: current_cron_schedule)
+        begin
+          create_restart!(cron_schedule: current_cron_schedule)
+        rescue Exception
+          # Put back, so that retrying this job, such as from Mission Control, schedules the next instance again.
+          set(cron_schedule: current_cron_schedule)
+          raise
+        end
       end
 
       # Returns [true|false] whether another instance of this job with the same cron schedule is already active
