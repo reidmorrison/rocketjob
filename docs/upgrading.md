@@ -470,6 +470,15 @@ if active.size > 1
 end
 ~~~
 
+### A slice whose callbacks halt fails
+
+A `before_slice` callback that halts the slice callbacks with `throw(:abort)`, or an `around_slice`
+callback that does not yield, now fails the slice with `RocketJob::Batch::Worker::SliceHalted`, so
+the job fails once only failed slices are left, and its retry processes the records of the slice. v7
+removed such a slice as though its records had been processed, so they were lost without a word, and
+the job could complete without them. A job that halted to skip a slice on purpose must skip its
+records in `perform` instead, see [Batch callbacks](batch.html#batch-callbacks).
+
 ### Transaction and ThrottleDependentJobs apply to the slices of a batch job
 
 `RocketJob::Plugins::Transaction` wraps each slice of a batch job in a transaction, and

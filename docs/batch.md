@@ -1568,6 +1568,13 @@ slice and batch level:
 A `before_slice` callback that stops the job, such as with `pause!` or `fail!`, gives its slice back
 to the queue, so that the slice is processed once the job is resumed or retried.
 
+A `before_slice` callback that halts the slice callbacks with `throw(:abort)`, or an `around_slice`
+callback that does not yield, keeps the records of the slice from being processed, so the slice fails
+with `RocketJob::Batch::Worker::SliceHalted`, as when a `before_slice` callback raises, and its
+records are processed once the job is retried. A halt in a `before_slice` callback also skips the
+`after_slice` callbacks, while an `around_slice` callback that does not yield skips only those
+registered after it. To skip records on purpose, skip them in `perform`, such as by returning `nil`.
+
 `before_batch` is the place to upload data, and `after_batch` the place to download results or do
 final bookkeeping, as shown in the [single output file](#single-output-file-via-after_batch) and
 [lower priority](#lowering-priority-for-large-jobs) examples.
