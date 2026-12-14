@@ -64,9 +64,10 @@ module RocketJob
       private
 
       # Only process this job if it is still in its processing window, otherwise requeue it to run at the start of the
-      # next window, rather than at once.
+      # next window, rather than at once. A job that is not saved, such as one run with `perform_now`, runs now, since
+      # requeueing it would save it.
       def rocket_job_processing_window_check
-        return if rocket_job_processing_window_active?
+        return if new_record? || rocket_job_processing_window_active?
 
         rocket_job_processing_window_set_run_at
         logger.warn("Processing window closed before job was processed. Job is re-scheduled to run at: #{run_at}")

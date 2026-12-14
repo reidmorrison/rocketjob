@@ -137,6 +137,36 @@ module Plugins
         end
       end
 
+      describe "#perform_now" do
+        it "neither saves the job nor schedules the next instance, when it schedules it as it starts" do
+          @job = CronJob.new(cron_schedule: "0 1 * * *")
+
+          assert_equal "DONE", @job.perform_now
+          assert_predicate @job, :completed?
+          assert_predicate @job, :new_record?
+          assert_equal "0 1 * * *", @job.cron_schedule
+          assert_equal 0, CronJob.count
+        end
+
+        it "neither saves the job nor schedules the next instance, when it schedules it once the job completes" do
+          @job = CronJob.new(cron_schedule: "0 1 * * *", cron_after_start: false)
+
+          assert_equal "DONE", @job.perform_now
+          assert_predicate @job, :completed?
+          assert_predicate @job, :new_record?
+          assert_equal 0, CronJob.count
+        end
+
+        it "neither saves a job that fails nor schedules the next instance" do
+          @job = FailOnceCronJob.new(cron_schedule: "0 1 * * *", cron_after_start: false)
+
+          assert_raises(RuntimeError) { @job.perform_now }
+          assert_predicate @job, :failed?
+          assert_predicate @job, :new_record?
+          assert_equal 0, FailOnceCronJob.count
+        end
+      end
+
       describe "#abort" do
         it "schedules new instance after abort" do
           job = CronJob.create!(cron_schedule: "0 1 * * *", cron_after_start: false)
