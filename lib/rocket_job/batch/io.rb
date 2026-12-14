@@ -333,6 +333,9 @@ module RocketJob
       # Notes:
       # - The records are returned in '_id' order. Usually this is the order in
       #   which the records were originally loaded.
+      # - The rows of an output category with a format are downloaded as they were written, so a download raises
+      #   ArgumentError when they were written in another format than the category's now, such as for `format: :auto`
+      #   when the file downloaded into is of another format than the category's file_name was while the job ran.
       def download(stream = nil, category: :main, header_line: nil, **args, &block)
         raise "Cannot download incomplete job: #{id}. Currently in state: #{state}-#{sub_state}" if rocket_job_processing?
 
@@ -341,6 +344,7 @@ module RocketJob
 
         # Store the output file name in the category
         category.file_name = stream if !block && (stream.is_a?(String) || stream.is_a?(IOStreams::Path))
+        rocketjob_check_download_format(category, output_collection)
 
         header_line ||= category.header_line
 
@@ -529,6 +533,27 @@ module RocketJob
                                                                               upload_id:        upload_id)
         end
         (last - first).abs + 1
+      end
+
+      # Raises ArgumentError when the rows of the supplied output collection were written in another format than the
+      # supplied output category writes now, see Category::Output#output_format, since its rows are downloaded as they
+      # were written, after the header row of the category's format. Such as for `format: :auto`, whose rows are
+      # written in the format of the category's file name while the job runs, otherwise CSV, when a download names a
+      # file of another format. Each slice of rows knows its format, see IOStreams::Slice#format: the first slice with
+      # records is asked, which holds lines rather than rows when Rocket Job 7 wrote it, or when it is binary.
+      def rocketjob_check_download_format(category, output_collection)
+        return unless category.tabular?
+
+        rows = output_collection.find { |slice| slice.size.positive? }&.records
+        return unless rows.is_a?(IOStreams::Slice)
+
+        written = rows.format.to_s
+        format  = category.output_format.to_s
+        return if written == format
+
+        raise(ArgumentError, "Output category #{category.name}: its rows were written in the #{written} format, so they " \
+                             "cannot be downloaded in the #{format} format: set the output category's file_name before " \
+                             "the job runs, or download into a #{written} file")
       end
 
       # Raises ArgumentError when an option that only applies to a file is supplied to upload the supplied kind of

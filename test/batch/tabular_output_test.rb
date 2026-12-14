@@ -17,6 +17,56 @@ module Batch
       end
     end
 
+    # Writes its rows in the format of the output category's file name, otherwise CSV.
+    class AutoJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+
+      output_category format: :auto,
+                      schema: {"fields" => [{"name" => "name"}, {"name" => "age", "type" => "integer"}]}
+
+      def perform(record)
+        record
+      end
+    end
+
+    describe "Tabular output in the format of its file name" do
+      let(:job) { AutoJob.new }
+
+      after do
+        job.cleanup!
+      end
+
+      def run_job
+        job.upload_slice([{"name" => "Jack", "age" => 21}])
+        job.save!
+        job.perform_now
+      end
+
+      it "downloads into a file of the format of the file_name that it had while the job ran" do
+        IOStreams.temp_file("people", ".psv") do |path|
+          job.output_category.file_name = path.to_s
+          run_job
+          job.download
+
+          assert_equal "name|age\nJack|21\n", path.read
+        end
+      end
+
+      it "raises when downloading into a file of another format than its rows were written in, before writing it" do
+        run_job
+
+        IOStreams.temp_file("people", ".psv") do |path|
+          error = assert_raises(ArgumentError) { job.download(path.to_s) }
+          assert_equal "Output category main: its rows were written in the csv format, so they cannot be downloaded in " \
+                       "the psv format: set the output category's file_name before the job runs, or download into a csv " \
+                       "file", error.message
+          refute_path_exists path.to_s
+        end
+      end
+    end
+
     describe "Tabular output" do
       let(:job) { CsvJob.new }
 
