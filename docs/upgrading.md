@@ -393,6 +393,18 @@ the archive directory anywhere, such as `archived_orders.csv`, the files in `/da
 every file that a pattern such as `/srv/archive/incoming/*.csv` matched. So v8 starts a job for each of
 those files: move them elsewhere before upgrading if they must not be processed.
 
+Dirmon skips a local file that is a symbolic link, with a warning that names it, where v7 moved and
+processed the file that it refers to, which can be outside the directories that the entry watches.
+Move or copy each file into a watched directory, rather than linking it there. The files of a
+directory that is reached through a symbolic link are still processed.
+
+A Dirmon entry whose pattern is a url with a `.` or `..` directory, also percent-encoded, such as
+`sftp://sftp.example.org/in/../secret/*.csv`, is not valid, since a store such as SFTP has no real
+paths that resolve them. When
+[whitelist paths](dirmon.html#security-restricting-which-paths-may-be-read) are registered, Dirmon
+skips each file that such an entry, saved by v7, finds. Write the pattern without them: the listing
+below names each entry that is not valid. A local pattern can still have them.
+
 A Dirmon entry, and an `UploadFileJob`, check the category properties that they hold for a batch job
 when they are saved: the value of each one, such as an `encoding` that is not valid, or an
 `invalid_characters` that is not one of its values, the name of each one, and that the job defines
