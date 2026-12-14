@@ -130,6 +130,24 @@ module Batch
         end
       end
 
+      describe "#slice_size" do
+        it "must be an Integer greater than 0, since every upload into the category fills slices of that many records" do
+          assert_predicate RocketJob::Category::Input.new(slice_size: 1), :valid?
+
+          {0 => "must be greater than 0", -10 => "must be greater than 0", nil => "can't be blank"}.each_pair do |size, error|
+            category = RocketJob::Category::Input.new(slice_size: size)
+
+            refute_predicate category, :valid?
+            assert_equal ["Slice size #{error}"], category.errors.full_messages
+          end
+        end
+
+        it "is reported in the properties of a Dirmon entry or an UploadFileJob" do
+          assert_equal ["Slice size must be greater than 0"], RocketJob::Category::Input.new.property_errors("slice_size" => 0)
+          assert_equal ["Slice size must be an integer"], RocketJob::Category::Input.new.property_errors("slice_size" => 1.5)
+        end
+      end
+
       describe "#validate_rows" do
         it "is false by default" do
           refute RocketJob::Category::Input.new.validate_rows
