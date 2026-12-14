@@ -17,7 +17,7 @@ module RocketJob
     class_attribute :heartbeat_seconds
     self.heartbeat_seconds = 15.0
 
-    # [Integer] Maximum number of seconds a Worker will wait before checking for new jobs
+    # [Float] Maximum number of seconds a Worker will wait before checking for new jobs
     class_attribute :max_poll_seconds
     self.max_poll_seconds = 5.0
 
