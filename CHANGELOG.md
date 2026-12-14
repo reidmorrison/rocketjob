@@ -259,6 +259,17 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Security
 
+- Dirmon skips a local file that is a symbolic link, with a warning that names it, rather than moving and processing
+  the file that it refers to, which can be in a directory that the entry does not watch: anyone who could create a
+  link in a watched directory could make Dirmon move and process another file. Move or copy a file into a watched
+  directory, rather than linking it there. The files of a directory that is reached through a symbolic link, such as a
+  watched directory that is itself a link, are still processed.
+- A Dirmon entry whose pattern is a url with a `.` or `..` directory, also percent-encoded, such as
+  `sftp://host/allowed/../secret/*.csv`, is not valid, and a file whose name has such a directory, such as one that an
+  entry saved before this release finds, is never within a whitelisted path. A store such as SFTP has no real paths
+  that resolve them, so such a pattern passed the whitelisted path `sftp://host/allowed`, and its files, in `/secret`,
+  were moved and uploaded. Write the pattern without them. A local pattern can still have them, since its files are
+  compared by their real paths.
 - A Dirmon whitelist path only admits the files within that directory. Previously it admitted any path that started
   with the same characters, so the whitelisted `/data/in` also admitted the files of `/data/inbox` and
   `/data/in_other`.
@@ -487,6 +498,60 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixes
 
+- An `UploadFileJob` that runs again for the same `job_id`, which Dirmon always sets, uploads its file only once. A
+  run whose server was killed during the upload left the slices that it had written in the job's input, and the
+  requeued run uploaded the whole file on top of them, so their records were processed twice: it now removes them
+  first. A run after the job was saved, such as a retry from Mission Control, failed to save the job again on its
+  duplicate id, and then dropped the input and output of the job that was already queued: it now completes, with a
+  warning, without uploading the file again.
+- An `UploadFileJob`, such as one that Dirmon queues for a file, passes the original file name to the `#upload` of the
+  job only when it takes the `file_name:` keyword argument, as that of a batch job does, or any keyword argument.
+  Dirmon always sets the original file name, so a job that is not a batch job, with `def upload(file_name)`, failed
+  with `ArgumentError` for every file, after the file had been archived.
+- An `UploadFileJob` for a job class that its server does not load fails with an `ArgumentError` that names the class,
+  such as `Job MyJob must be defined and inherit from RocketJob::Job`, rather than with
+  `undefined method 'from_properties' for nil`.
+- `RocketJob::Jobs::HousekeepingJob` destroys zombie servers before it applies the retentions, and a retention keeps a
+  job whose class its server does not load, with a warning, since the slices of such a job cannot be found without its
+  class. Such a job, such as one of another application in the same database, raised `Mongoid::Errors::UnknownModel`,
+  which stopped the remaining retentions and the zombie cleanup, the only automatic recovery of the jobs of a server
+  that died, on every run.
+- The `queued_retention` of `RocketJob::Jobs::HousekeepingJob` destroys only the queued jobs that have been due for
+  longer than the retention: a job without a `run_at` that was created before then, or one whose `run_at` is before
+  then. It destroyed every queued job created before then, also a job that was not due yet, such as one waiting to be
+  retried, or the next run of a monthly cron job, which ended its schedule.
+- `RocketJob::Jobs::DirmonJob` fails a Dirmon entry whose storage cannot list its files, such as an `https://`
+  pattern, or needs a gem that is not installed, such as `aws-sdk-s3` for an `s3://` pattern, and scans the other
+  entries, as it does for any other error. It did not rescue the `NotImplementedError` and `LoadError` that IOStreams
+  raises for them, so every run failed at that entry, which stayed enabled, and the entries after it were never
+  scanned.
+- `RocketJob::Jobs::ReEncrypt::RelationalJob` keeps a value that the application writes to a row after the job read
+  it, rather than overwriting it with the old value, encrypted again: it updates each column only while it still holds
+  the value that the job read, and logs a row that changed in between, which it skips.
+- `RocketJob::Jobs::ReEncrypt::RelationalJob` encrypts each value again with a random IV, and compressed, when its
+  Symmetric Encryption header says that it was, rather than as `SymmetricEncryption.encrypt` does by default, which
+  lost them: a value that was encrypted with a random IV, so that equal values differ, was encrypted again with the
+  fixed IV of the cipher, and a compressed value was no longer compressed.
+- Any number of Dirmon entries can leave their name out, or blank, as Mission Control's form submits it: only a name
+  that is set must be unique. A second entry without a name failed validation with "Name has already been taken".
+- A Dirmon entry whose pattern is a url with a user name, such as `sftp://acme@host/archive/in/*.csv`, or with a
+  percent-encoded character, such as `my%20in`, finds its files, and skips those in an absolute archive directory with
+  a user name, such as `sftp://acme@host/in/done`. It compared the names as written with those of the files that
+  IOStreams lists, without the user name and decoded, so it skipped every file of a pattern that starts within a
+  directory named as its relative archive directory, such as `archive`, without a word, and started the job of each
+  file in such an absolute archive directory again on every scan.
+- A Dirmon entry with a relative archive directory that starts with `..`, such as `../archive`, and a recursive
+  pattern, such as `in/**/*`, skips the files that it archived. It archives the file `in/east/orders.csv` in
+  `in/archive`, where the pattern found it on the next scan, started its job again, and archived it again, forever.
+- `RocketJob::Jobs::OnDemandJob` and `RocketJob::Jobs::OnDemandBatchJob` validate their code without running it, and
+  name the syntax error and its line. They loaded the code to validate it, so code that ends the method that it is
+  loaded into, such as `end; File.delete(name); def again`, ran wherever the job was validated, such as when it was
+  created or edited in Mission Control. An `OnDemandBatchJob` checks its `before_code` and `after_code` as they run,
+  without a method around them, so code that only fails within a method, such as a class definition, is valid, and
+  code that closes a method is not, as running it fails.
+- `provider_job_id` returns the id of the Rocket Job job within the `perform` of an Active Job job that Rocket Job
+  runs, as it does once the job is queued, and as Sidekiq and Solid Queue give it, rather than `nil`, since the
+  adapter serializes the Active Job job before the Rocket Job job has an id.
 - A slice whose `before_slice` callback fails, pauses or aborts its batch job, such as with `pause!`, goes back to
   the queue, so that the job processes it once it is resumed or retried. The slice stayed `running` under the name of
   its worker, which went on to claim each other queued slice of the job the same way, running their `before_slice`
