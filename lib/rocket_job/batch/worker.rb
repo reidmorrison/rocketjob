@@ -45,7 +45,9 @@ module RocketJob
               return true if slice.fail_on_exception!(re_raise_exceptions) { rocket_job_batch_throttled?(slice, worker) }
               next if slice.failed?
 
-              slice.fail_on_exception!(re_raise_exceptions) { rocket_job_process_slice(slice) }
+              slice.fail_on_exception!(re_raise_exceptions) { rocket_job_process_slice(slice, worker.name) }
+              # A slice callback, or `#perform`, can fail, pause or abort the job.
+              break unless running?
             elsif record_count && fail_on_exception!(re_raise_exceptions) { rocket_job_batch_complete?(worker.name) }
               return false
             else
@@ -131,25 +133,37 @@ module RocketJob
       # Once the slice has been successfully processed it will be removed from the input collection
       # Returns [Integer] the number of records successfully processed
       #
-      # Records how long the slice took, see RocketJob::Metrics.slice.
-      def rocket_job_process_slice(slice, &block)
+      # A before_slice callback can fail, pause or abort the job, which leaves the slice unprocessed: the input requeues
+      # it, as the slice of the named worker, which claimed it, to be processed once the job runs again, such as after
+      # it is retried or resumed.
+      #
+      # Records how long the slice took, see RocketJob::Metrics.slice, unless it was given back.
+      def rocket_job_process_slice(slice, worker_name, &block)
         @rocket_job_slice = slice
         count             = 0
 
-        RocketJob::Metrics.slice(rocket_job_class_name) do
-          run_callbacks(:slice) do
-            # Allow before_slice callbacks to fail, complete or abort this slice.
-            return 0 unless running?
+        processed =
+          RocketJob::Metrics.slice(rocket_job_class_name) do
+            run_callbacks(:slice) do
+              # Skips the after_slice callbacks too.
+              throw(RocketJob::Metrics::SLICE_NOT_PROCESSED) unless running?
 
-            count = rocket_job_perform_slice(slice, &block)
+              count = rocket_job_perform_slice(slice, &block)
+            end
+            true
           end
-        end
-        @rocket_job_slice = nil
 
-        # On successful completion remove the slice from the input queue
-        # TODO: Add option to complete slice instead of destroying it to retain input data.
-        slice.destroy
+        if processed
+          # On successful completion remove the slice from the input queue
+          # TODO: Add option to complete slice instead of destroying it to retain input data.
+          slice.destroy
+        else
+          # As it was before this worker claimed it, see Sliced::Input#next_slice.
+          input.requeue_running(worker_name)
+        end
         count
+      ensure
+        @rocket_job_slice = nil
       end
 
       # Perform individual slice without callbacks

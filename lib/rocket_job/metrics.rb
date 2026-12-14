@@ -66,6 +66,9 @@ module RocketJob
     # OpenTelemetry's value for an error.type that is not known, such as the class of an anonymous exception.
     OTHER = "_OTHER".freeze
 
+    # Thrown by the block of .slice for a slice that was not processed after all, so that it is not recorded.
+    SLICE_NOT_PROCESSED = :rocket_job_slice_not_processed
+
     # Returns [SemanticLogger::Logger] the logger that records every metric of Rocket Job, whose name is their meter.
     def self.logger
       @logger ||= SemanticLogger["RocketJob"]
@@ -117,9 +120,24 @@ module RocketJob
       logger.time(JOB_DURATION, duration: milliseconds(ended_at - started_at), dimensions: dimensions)
     end
 
-    # Times the processing of one slice of a batch job of the supplied class, and returns what the block returns.
-    def self.slice(job_class, &)
-      logger.time(SLICE_DURATION, dimensions: ->(*) { job_dimensions(job_class) }, &)
+    # Times the processing of one slice of a batch job of the supplied class, and returns what the block returns. When
+    # the block raises, the class of the exception is added as error.type, see .class_name.
+    #
+    # Records nothing when the block throws SLICE_NOT_PROCESSED, and returns nil: for a slice that was not processed
+    # after all, such as one whose before_slice callback stopped its job, which its worker gives back to be processed
+    # once the job runs again. Semantic Logger's #time cannot leave it out, since it records however the block ends.
+    def self.slice(job_class)
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      catch(SLICE_NOT_PROCESSED) do
+        begin
+          result = yield
+        rescue Exception => e
+          slice_ended(job_class, started, e)
+          raise
+        end
+        slice_ended(job_class, started)
+        result
+      end
     end
 
     # Counts the records of a slice of a batch job of the supplied class that were processed.
@@ -196,10 +214,21 @@ module RocketJob
       {"messaging.system.name" => SYSTEM, "rocket_job.worker.state" => state}
     end
 
+    # Records how long a slice of a batch job of the supplied class took since `started`, a reading of the monotonic
+    # clock, see .slice, with the class of the exception that it raised, if any, as error.type.
+    def self.slice_ended(job_class, started, exception = nil)
+      return unless collecting?
+
+      dimensions               = job_dimensions(job_class)
+      dimensions["error.type"] = class_name(exception.class) if exception
+      seconds                  = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      logger.time(SLICE_DURATION, duration: milliseconds(seconds), dimensions: dimensions)
+    end
+
     def self.milliseconds(seconds)
       [seconds * 1000, 0].max
     end
 
-    private_class_method :process_dimensions, :worker_dimensions, :milliseconds
+    private_class_method :process_dimensions, :worker_dimensions, :slice_ended, :milliseconds
   end
 end

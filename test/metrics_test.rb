@@ -90,6 +90,32 @@ class MetricsTest < Minitest::Test
     end
   end
 
+  # Its first before_slice callback pauses the job.
+  class PausedInSliceJob < RocketJob::Job
+    include RocketJob::Batch
+
+    self.destroy_on_complete = false
+
+    input_category slice_size: 1
+
+    field :paused_once, type: Mongoid::Boolean, default: false
+
+    before_slice :pause_once
+
+    def perform(record)
+      record
+    end
+
+    private
+
+    def pause_once
+      return if paused_once
+
+      self.paused_once = true
+      pause!
+    end
+  end
+
   class WindowJob < RocketJob::Job
     include RocketJob::Plugins::ProcessingWindow
 
@@ -393,6 +419,24 @@ class MetricsTest < Minitest::Test
         assert_metric(metrics, name: "rocket_job.slice.records", value: 1)
         # The job fails once only failed slices are left, with the class name that its exception records.
         assert_metric(metrics, name: "rocket_job.job.duration", dimensions: ->(dimensions) { dimensions["error.type"] == "RocketJob::JobException" })
+      ensure
+        job&.cleanup!
+      end
+
+      it "records no slice that a before_slice callback gave back by pausing its job, until it is processed" do
+        job = PausedInSliceJob.new
+        job.upload { |records| %w[a b].each { |record| records << record } }
+        job.start!
+        metrics = semantic_logger_metrics { job.rocket_job_work(RocketJob::Worker.new, false) }
+
+        assert_predicate job, :paused?
+        refute(metrics.any? { |metric| metric.name.start_with?("rocket_job.slice.") }, -> { metrics.map(&:name).inspect })
+
+        job.resume!
+        metrics = semantic_logger_metrics { job.rocket_job_work(RocketJob::Worker.new, false) }
+
+        assert_predicate job, :completed?
+        assert_equal(2, metrics.count { |metric| metric.name == "rocket_job.slice.duration" })
       ensure
         job&.cleanup!
       end
