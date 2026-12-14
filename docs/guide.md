@@ -572,12 +572,15 @@ they fail and can be retried, and they can be run immediately with the `Run` but
 interface.
 
 Add the `RocketJob::Plugins::Cron` plugin and set a `cron_schedule`. When a scheduled job is
-created, it is queued to run at the next occurrence of the schedule. When that instance completes,
-or fails, a new instance is automatically scheduled for the following occurrence.
+created, it is queued to run at the next occurrence of the schedule. When that instance starts, a new
+instance is automatically scheduled for the following occurrence, so a long run does not delay the
+next one.
 
-The next instance is only created once the current one has finished, so the system never runs two
-instances of the same scheduled job at once. For example, a job that takes 10 minutes but is
-scheduled every 5 minutes runs every 10 minutes.
+A run that takes longer than the interval therefore overlaps the next one: a job that takes 10
+minutes but is scheduled every 5 minutes has two instances running at once. For runs that must not
+overlap, set `self.cron_after_start = false`. The next instance is then created only once the current
+one completes, fails, or is aborted, for the first occurrence after that, so the same job runs every
+15 minutes. See [Scheduling options](#scheduling-options).
 
 There is no centralized scheduler and no scheduler process to start. Any Rocket Job worker can run a
 scheduled job, so there is no single point of failure. With a Linux cron, if the server hosting the
@@ -670,7 +673,6 @@ The `cron_schedule` field has the following format:
 
 * When specifying day of week, both day 0 and day 7 are Sunday.
 * Ranges and lists of numbers are allowed.
-* Ranges or lists of names are not allowed.
 * Ranges can include steps, so `1-9/2` is the same as `1,3,5,7,9`.
 * Months and days of the week can be specified by name, using the first three letters (case does
   not matter).
@@ -689,13 +691,13 @@ The `cron_schedule` field has the following format:
 | Every hour on the hour                                                                        |`0 * * * *`
 | Every day at 2am                                                                              |`0 2 * * *`
 | 5am and 5pm daily                                                                             |`0 5,17 * * *`
-| Every 4 hours                                                                                 |`* */4 * * *`
+| Every 4 hours                                                                                 |`0 */4 * * *`
 | Every month                                                                                   |`0 0 1 * *`
 | On the 5th and the 6th of every month                                                         |`0 0 5,6 * *`
 | Last day of the month                                                                         |`0 12 L * *`
 | 5 days before the end of the month                                                            |`0 0 -5 * *`
-| Every January                                                                                 |`0 0 * Jan *`
-| Every January, May and August                                                                 |`0 0 * Jan,May,Aug *`
+| Every day in January                                                                          |`0 0 * Jan *`
+| Every day in January, May and August                                                          |`0 0 * Jan,May,Aug *`
 | Quarterly                                                                                     |`0 0 1 */3 *`
 | Annually                                                                                      |`0 0 1 1 *`
 | Every Sunday and Friday at 5pm                                                                 |`0 17 * * Sun,Fri`
@@ -706,7 +708,7 @@ The `cron_schedule` field has the following format:
 | 4am and 5pm on Sunday and Monday only                                                          |`0 4,17 * * Sun,Mon`
 | Every night from the 5th to the 12th                                                           |`30 0 5-12 * *`
 | 10 days before the end of the month to 5 days before the end of the month                      |`0 0 -10--5 * *`
-| Every second day, 10 days before the end of the month to 5 days before the end of the month    |`0 0 -10--2/2 * *`
+| Every second day, 10 days before the end of the month to 5 days before the end of the month    |`0 0 -10--5/2 * *`
 
 To try out a cron entry and see when it would next run:
 
@@ -733,7 +735,7 @@ Change the schedule of an existing scheduled job:
 
 ~~~ruby
 job               = MyCronJob.queued.first
-job.cron_schedule = "* 1 * * * America/New_York"
+job.cron_schedule = "0 1 * * * America/New_York"
 job.save!
 ~~~
 
@@ -746,10 +748,13 @@ The Cron plugin adds two further fields:
 
 * `cron_singleton` (default `true`): prevent another instance of this job from being queued, running,
   failed, or paused with the _same_ `cron_schedule`. An instance with a different schedule string is
-  still allowed.
+  still allowed. An instance clears its own `cron_schedule` once it has created its next instance,
+  which by default is when it starts, so a running instance does not count, and this check does not
+  stop runs from overlapping: see `cron_after_start`.
 * `cron_after_start` (default `true`): when `true`, the next instance is scheduled as soon as the
-  current one starts, so a long-running instance does not delay the next occurrence. When `false`,
-  the next instance is only scheduled once the current one completes, fails, or is aborted.
+  current one starts, so a long-running instance does not delay the next occurrence, but can overlap
+  it. When `false`, the next instance is only scheduled once the current one completes, fails, or is
+  aborted, so runs never overlap.
 
 ### Carrying field values across runs
 
@@ -797,8 +802,9 @@ end
   with higher priority jobs, it runs once those finish, or once their priority is lowered.
 * A scheduled job is not rescheduled if it has passed its `expires_at`. This lets a scheduled job
   destroy itself at a future date by setting `expires_at`.
-* When a scheduled job fails, it creates a new scheduled instance and clears the `cron_schedule` on
-  the failed instance, so that retrying the failed instance does not create yet another schedule.
+* A scheduled job creates its next instance when it starts, or, with `cron_after_start = false`, when
+  it completes, fails, or is aborted. At the same time it clears its own `cron_schedule`, so that
+  retrying a failed instance does not create yet another schedule.
 
 ## Processing Window
 
@@ -830,6 +836,11 @@ class BusinessHoursJob < RocketJob::Job
   end
 end
 ~~~
+
+A job created, or retried, outside its window gets a `run_at` of the start of the next window, so it
+can run as soon as that window opens. A later `run_at`, such as one supplied when the job is
+created, or the back-off of the [Retry](#automatic-retry) plugin, is kept: the job runs then if that
+time is within a window, and otherwise at the start of the next window after it.
 
 **Note:** if a job is created during the window but, due to busy or unavailable workers, is not
 processed before the window closes, it is re-queued for the beginning of the next window.
@@ -881,7 +892,8 @@ ReportJob.create!(retry_limit: 0)
   a failed resource. While waiting to retry, the job appears as `queued` (or `running`), not
   `failed`, in [Mission Control](mission_control.html).
 * A job is not retried if it has expired, if it exceeds its `retry_limit`, or if it fails
-  validations when the retry is attempted (an error is logged and the job is not retried).
+  validations when the retry is attempted (an error is logged, and the job stays `failed`, with its
+  exception).
 * While a job waits to be retried, its `exception` attribute keeps the exception that it failed with.
   Retrying a job by hand, such as from Mission Control, clears it, as for any job.
 
