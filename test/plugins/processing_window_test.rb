@@ -187,17 +187,21 @@ module Plugins
         end
       end
 
-      describe "re-queue" do
-        it "if outside processing window" do
-          time = Time.parse("2015-12-09 16:50:05 UTC")
-          stub_time_now(time) do
+      describe "#perform_now" do
+        it "runs a job outside its processing window now, without saving it" do
+          stub_time_now(Time.parse("2015-12-09 16:50:05 UTC")) do
             @job = ProcessingWindowJob.new(processing_schedule: "0 17 * * * UTC", processing_duration: 1.hour)
-            @job.perform_now
+
+            assert_equal "DONE", @job.perform_now
           end
 
-          assert_predicate @job, :queued?, @job.attributes.ai
+          assert_predicate @job, :completed?, @job.attributes.ai
+          assert_predicate @job, :new_record?
+          assert_equal 0, ProcessingWindowJob.count
         end
+      end
 
+      describe "re-queue" do
         it "schedules a job started after its processing window closed for the start of the next window" do
           stub_time_now(Time.parse("2015-12-09 17:30:00 UTC")) do
             @job = ProcessingWindowJob.create!(processing_schedule: "0 17 * * * UTC", processing_duration: 1.hour)

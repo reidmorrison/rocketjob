@@ -72,9 +72,10 @@ copy_on_restart: true
       end
 
       # Schedules the next instance of this job with its cron schedule, which this instance no longer has, so that it
-      # does not schedule another.
+      # does not schedule another. Not for a job that is not saved, such as one run with `perform_now`, which saving
+      # its cron schedule would save.
       def rocket_job_cron_reschedule
-        return unless cron_schedule
+        return if cron_schedule.nil? || new_record?
 
         current_cron_schedule = cron_schedule
         update_attribute(:cron_schedule, nil)
