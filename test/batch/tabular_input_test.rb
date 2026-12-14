@@ -138,6 +138,14 @@ module Batch
           ], output_records
         end
 
+        it "processes the lines of a file that Rocket Job 7 uploaded under a header row with a blank column" do
+          # Rocket Job 7 kept the header row `Name,,Age` as these columns.
+          job.input_category.columns = ["name", "", "age"]
+          job.upload_slice(["Jack,x,21", "Jill,,22"])
+
+          assert_equal [{"name" => "Jack", "age" => "21"}, {"name" => "Jill", "age" => "22"}], output_records
+        end
+
         it "processes the arrays that Rocket Job 7 uploaded into a category saved with the :array mode" do
           job.input_category.columns = %w[name age extra]
           saved_v7_mode(:array)

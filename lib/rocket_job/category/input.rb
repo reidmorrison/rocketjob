@@ -670,8 +670,8 @@ module RocketJob
       # #parse_records reads the slices of a file. The kind of the first record that is not nil says how they are read:
       # - A Hash, such as one that Rocket Job 7 parsed in its :hash mode, by the keys of the columns, see #columns, which
       #   IOStreams matches to the keys of the Hash, narrowing it to them, or without columns, as it is.
-      # - An Array, such as one that Rocket Job 7 read in its :array mode, by the columns, or this category's schema, its
-      #   values in their order.
+      # - An Array, such as one that Rocket Job 7 read in its :array mode, by the columns, without the values of their
+      #   blank columns, see #saved_records_slice, or by this category's schema, its values in their order.
       # - A line of a file, in this category's format, by the columns as its header row, see #columns, and this
       #   category's schema, see #schema, as the slices of a file are read.
       def saved_records_stream(records, record_number)
@@ -689,12 +689,15 @@ module RocketJob
       # Returns [IOStreams::Slice] the supplied records, see #saved_records_stream, numbered from the supplied record
       # number, in the :hash format for Hashes, which keeps a Hash whose values are all blank, as Rocket Job 7 did, the
       # :array format for Arrays, otherwise in this category's format, see #records_format, after the columns as their
-      # header row.
+      # header row. Without a schema, an Array is read by the columns, so the value of each blank column is left out of
+      # it, see #without_blank_columns, as the blank column is left out of the schema of the columns, see #columns_schema,
+      # and as Rocket Job 7 left it out of the record, so that every other value stays in the column of its field.
       def saved_records_slice(records, record_number)
         case records.first
         when Hash
           IOStreams::Slice.new(records, format: :hash, blank_rows: false, record_number: record_number)
         when Array
+          records = without_blank_columns(records) if schema.blank?
           IOStreams::Slice.new(records, format: :array, record_number: record_number)
         else
           IOStreams::Slice.new(records, header: columns.presence, format: records_format, record_number: record_number)
@@ -716,9 +719,21 @@ module RocketJob
         raise(ArgumentError, "It reads the header row of a file. Upload it into a category without a format")
       end
 
-      # Returns [Hash] a schema whose fields are the columns, see #columns, without types, or nil without columns.
+      # Returns [Hash] a schema whose fields are the columns, see #columns, without types, or nil without columns. A
+      # blank column, of a header row in which a column had no name, or one that was cleansed away, such as `#`, is left
+      # out, as Rocket Job 7 left its values out of each record.
       def columns_schema
-        {"fields" => columns.map { |column| {"name" => column} }} if columns.present?
+        {"fields" => columns.reject(&:blank?).map { |column| {"name" => column} }} if columns.present?
+      end
+
+      # Returns [Array] the supplied records, see #saved_records_slice, with the value of each blank column, see
+      # #columns_schema, left out of each Array, so that a value after it, or more values than the columns, stay in
+      # their place.
+      def without_blank_columns(records)
+        blank = columns.to_a.each_index.select { |index| columns[index].blank? }
+        return records if blank.empty?
+
+        records.map { |record| record.is_a?(Array) ? record.reject.with_index { |_, index| blank.include?(index) } : record }
       end
 
       # Returns [Symbol] the format of the records of this category: its format, or when it is :auto, that of its file
@@ -733,7 +748,8 @@ module RocketJob
       # when IOStreams, which cleanses a header row in a format that has one, as Rocket Job 7 cleansed it when the file was
       # uploaded, reads them as other names, since Rocket Job v8 cannot read the lines by them as Rocket Job 7 did:
       # columns that were not cleansed, which an application set before v8 for a file without a header row, see
-      # .removed_option_names.
+      # .removed_option_names. A blank column, which Rocket Job 7 cleansed to "", is not compared, since IOStreams leaves
+      # it out of the header row, as Rocket Job 7 left its values out of each record, see #columns_schema.
       #
       # Checked once for the columns and format, rather than for each slice.
       def check_header_row
@@ -742,7 +758,7 @@ module RocketJob
 
         header = IOStreams::Slice.new(header: columns, format: records_format)
         fields = IOStreams.stream(header).infer_schema.to_h[:fields]
-        if fields.map { |field| field[:name] } == columns
+        if fields.map { |field| field[:name] } == columns.reject(&:blank?)
           @header_row_checked = checked
           return
         end
