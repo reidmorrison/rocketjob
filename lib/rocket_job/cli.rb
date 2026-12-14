@@ -371,13 +371,13 @@ module RocketJob
         end
         o.on("-v", "--version", "Print the version information") do
           puts "Rocket Job v#{RocketJob::VERSION}"
-          exit 1
+          exit
         end
       end
       parser.banner = "rocketjob <options>"
       parser.on_tail "-h", "--help", "Show help" do
         puts parser
-        exit 1
+        exit
       end
       parser.parse! argv
     end

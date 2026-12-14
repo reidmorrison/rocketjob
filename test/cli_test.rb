@@ -151,6 +151,30 @@ class CLITest < Minitest::Test
       end
     end
 
+    describe "--version" do
+      it "prints the version of Rocket Job, and exits with a success status" do
+        error = nil
+        out,  = capture_io do
+          error = assert_raises(SystemExit) { RocketJob::CLI.new(["--version"]) }
+        end
+
+        assert_equal "Rocket Job v#{RocketJob::VERSION}\n", out
+        assert_predicate error, :success?
+      end
+    end
+
+    describe "--help" do
+      it "prints the options, and exits with a success status" do
+        error = nil
+        out,  = capture_io do
+          error = assert_raises(SystemExit) { RocketJob::CLI.new(["--help"]) }
+        end
+
+        assert_includes out, "--name NAME"
+        assert_predicate error, :success?
+      end
+    end
+
     describe "#boot_standalone" do
       it "logs the commands of the MongoDB driver at the server's log level, which Mongoid set to its own" do
         previous_level         = SemanticLogger.default_level
