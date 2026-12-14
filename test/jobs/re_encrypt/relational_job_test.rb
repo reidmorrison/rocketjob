@@ -1,5 +1,6 @@
 require_relative "../../test_helper"
 require "active_record"
+require "timeout"
 
 ActiveRecord::Base.configurations = YAML.safe_load(ERB.new(File.read("test/config/database.yml")).result)
 ActiveRecord::Base.establish_connection(:test)
@@ -77,6 +78,18 @@ module Jobs
             RangesJob.stub(:connection, down) do
               2.times do
                 assert_raises(ActiveRecord::ConnectionNotEstablished) { RangesJob.encrypted_columns }
+              end
+            end
+
+            assert_equal ["encrypted_name"], RangesJob.encrypted_columns["relational_job_users"]
+          end
+
+          it "finds them again after finding them was interrupted" do
+            slow = -> { sleep 5 }
+
+            RangesJob.stub(:connection, slow) do
+              assert_raises(Timeout::Error) do
+                Timeout.timeout(0.01) { RangesJob.encrypted_columns }
               end
             end
 

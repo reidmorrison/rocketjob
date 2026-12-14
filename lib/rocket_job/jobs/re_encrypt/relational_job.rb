@@ -39,15 +39,15 @@ if defined?(ActiveRecord)
           # of columns that start with encrypted_
           #
           # Each job class finds them once, with its own connection, the first time that they are needed, also when
-          # several threads need them at the same time. When finding them raises an exception, they are found again
-          # the next time.
+          # several threads need them at the same time. When finding them raises an exception, or is interrupted, they
+          # are found again the next time.
           def self.encrypted_columns
             delay = @encrypted_columns
             delay.value!
-          rescue StandardError
-            # A Delay keeps the exception that its block raised, and raises it again every time.
-            reset_encrypted_columns if delay.rejected? && delay.equal?(@encrypted_columns)
-            raise
+          ensure
+            # A Delay keeps the exception that its block raised, and one that was interrupted, such as by a Timeout or
+            # Thread#kill, stays unfinished: either would raise every time.
+            reset_encrypted_columns if !delay.fulfilled? && delay.equal?(@encrypted_columns)
           end
 
           # Forget the encrypted columns found, so that they are found again the next time that they are needed,
