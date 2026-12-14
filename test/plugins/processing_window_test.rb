@@ -62,6 +62,37 @@ module Plugins
 
           assert_nil @job.run_at
         end
+
+        describe "with a later run_at" do
+          # Returns [ProcessingWindowJob] a job created at the supplied time, to run at the supplied run_at.
+          def create_job(now, run_at)
+            stub_time_now(Time.parse(now)) do
+              ProcessingWindowJob.create!(
+                processing_schedule: "0 17 * * * UTC",
+                processing_duration: 1.hour,
+                run_at:              Time.parse(run_at)
+              )
+            end
+          end
+
+          it "keeps it when it is inside a processing window" do
+            @job = create_job("2015-12-09 16:50:05 UTC", "2015-12-11 17:30:00 UTC")
+
+            assert_equal Time.parse("2015-12-11 17:30:00 UTC"), @job.run_at
+          end
+
+          it "runs the job at the start of the next window after it, when it is outside a window" do
+            @job = create_job("2015-12-09 16:50:05 UTC", "2015-12-11 12:00:00 UTC")
+
+            assert_equal Time.parse("2015-12-11 17:00:00 UTC"), @job.run_at
+          end
+
+          it "runs the job at the start of the next window after it, also while the window is open" do
+            @job = create_job("2015-12-09 17:30:00 UTC", "2015-12-11 12:00:00 UTC")
+
+            assert_equal Time.parse("2015-12-11 17:00:00 UTC"), @job.run_at
+          end
+        end
       end
 
       describe "#rocket_job_processing_window_active?" do
@@ -129,6 +160,33 @@ module Plugins
         end
       end
 
+      describe "#retry!" do
+        before do
+          stub_time_now(Time.parse("2015-12-09 17:30:00 UTC")) do
+            @job = ProcessingWindowJob.create!(processing_schedule: "0 17 * * * UTC", processing_duration: 1.hour)
+            @job.start!("server:1")
+            @job.fail!("server:1", "Oh No")
+          end
+        end
+
+        it "runs a job retried after its window closed at the start of the next window" do
+          stub_time_now(Time.parse("2015-12-09 18:30:00 UTC")) do
+            @job.retry!
+          end
+
+          assert_equal Time.parse("2015-12-10 17:00:00 UTC"), @job.reload.run_at
+        end
+
+        it "keeps the later run_at of a retry, such as the delay of the Retry plugin, when it is inside a window" do
+          stub_time_now(Time.parse("2015-12-09 18:30:00 UTC")) do
+            @job.run_at = Time.parse("2015-12-12 17:15:00 UTC")
+            @job.retry!
+          end
+
+          assert_equal Time.parse("2015-12-12 17:15:00 UTC"), @job.reload.run_at
+        end
+      end
+
       describe "re-queue" do
         it "if outside processing window" do
           time = Time.parse("2015-12-09 16:50:05 UTC")
@@ -155,6 +213,20 @@ module Plugins
           assert_nil @job.worker_name
           assert_equal Time.parse("2015-12-10 17:00:00 UTC"), @job.run_at
           assert_equal Time.parse("2015-12-10 17:00:00 UTC"), @job.reload.run_at
+        end
+
+        it "keeps the later run_at of a job started before it, when it is inside a window" do
+          stub_time_now(Time.parse("2015-12-09 16:50:00 UTC")) do
+            @job = ProcessingWindowJob.create!(
+              processing_schedule: "0 17 * * * UTC",
+              processing_duration: 1.hour,
+              run_at:              Time.parse("2015-12-11 17:30:00 UTC")
+            )
+            @job.start!("server:1")
+          end
+
+          assert_predicate @job, :queued?, @job.attributes.ai
+          assert_equal Time.parse("2015-12-11 17:30:00 UTC"), @job.reload.run_at
         end
 
         it "runs a job started in the first second of its processing window" do
