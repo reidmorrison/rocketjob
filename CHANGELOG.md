@@ -705,8 +705,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   output of the records after those that the earlier attempt stored.
 - A slice that fails saves only its failure, such as its state, exception, failure count and the record that failed,
   rather than its records too, which `#perform` may have changed in place, so its retry processes the records as they
-  were uploaded. A record changed so that MongoDB cannot store it, such as text made binary, raised its encoding error
-  as the failure was saved, which stopped that worker thread, and left the slice running, without its failure count.
+  were uploaded, and a `before_slice` callback that removes records, such as a header line, removes the same records
+  again. Previously the failure saved the records without those that the callback removed, so on the retry a callback
+  that removes a record by its place removed another one, and a record was never processed. A record changed so that
+  MongoDB cannot store it, such as text made binary, raised its encoding error as the failure was saved, which stopped
+  that worker thread, and left the slice running, without its failure count.
 - An upload that raises, such as when the block of `upload` raises, raises that error, rather than an error from
   storing the records written before it, such as one that MongoDB cannot store: it no longer stores those that it had
   not stored yet, which it removes anyway. The records written before the block breaks out early are still uploaded.

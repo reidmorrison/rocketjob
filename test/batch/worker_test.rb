@@ -254,6 +254,88 @@ module Batch
       end
     end
 
+    # Its before_slice callback removes records from each slice that it processes, also again when it retries one,
+    # which still holds the records as they were uploaded: by their place, the first record of the first slice, such as
+    # a header line, also when it then assigns the records that are left, or by their content, each record "skip". Each
+    # of `failures`, the name of a record or of a slice callback, raises once, in turn.
+    class RemoveInBeforeSliceJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+
+      input_category slice_size: 10
+      output_category
+
+      before_slice :remove_records
+      after_slice :fail_after_slice
+
+      # Do not try this at home. For quick testing only.
+      class << self
+        attr_accessor :remove_by, :failures, :processed
+      end
+
+      def perform(record)
+        fail_once(record)
+        self.class.processed << record
+        record
+      end
+
+      private
+
+      def remove_records
+        slice = rocket_job_slice
+        case self.class.remove_by
+        when "place"
+          slice.delete_record(0) if slice.first_record_number == 1
+        when "place, then assignment"
+          slice.delete_record(0) if slice.first_record_number == 1
+          slice.records = slice.map(&:strip)
+        else
+          while (index = slice.find_index("skip"))
+            slice.delete_record(index)
+          end
+        end
+        fail_once("before_slice")
+      end
+
+      def fail_after_slice
+        fail_once("after_slice")
+      end
+
+      def fail_once(name)
+        return unless self.class.failures.first == name
+
+        self.class.failures.shift
+        raise(ArgumentError, "Failed at #{name}")
+      end
+    end
+
+    # Its input is the rows of a CSV file, which keep their record numbers in the slice as it is stored, see
+    # IOStreams::Slice. Its before_slice callback removes the first row of the first slice by its place, and then
+    # assigns the rows that are left in an Array, as lines, or as Hashes with `remove_by` "place, then Hashes", which
+    # numbers them by their place.
+    class AssignRowsInBeforeSliceJob < RemoveInBeforeSliceJob
+      input_category format: :csv, schema: {"fields" => [{"name" => "name"}]}
+
+      def perform(record)
+        super(record["name"])
+      end
+
+      private
+
+      def remove_records
+        slice = rocket_job_slice
+        slice.delete_record(0) if slice.first_record_number == 1
+        slice.records =
+          if self.class.remove_by == "place, then Hashes"
+            slice.map { |row| {"name" => row} }
+          else
+            slice.map(&:strip)
+          end
+        fail_once("before_slice")
+      end
+    end
+
     describe RocketJob::Batch::Worker do
       before do
         RocketJob::Job.destroy_all
@@ -872,6 +954,57 @@ module Batch
             refute job.rocket_job_work(worker, false), "Looks for other work at once"
             assert_predicate job, :aborted?
             assert_equal 0, job.input.count
+          end
+        end
+
+        describe "a before_slice callback that removes records, which it removes again when the slice is retried" do
+          # Works on the supplied job, which removes records the supplied way, retrying it after each of the supplied
+          # failures, and asserts that it processed each record that is left once, whose output holds each result once.
+          def assert_each_record_once(job, remove_by, failures)
+            job.class.remove_by = remove_by
+            job.class.failures  = failures.dup
+            job.class.processed = []
+            job.save!
+            job.start!
+            failures.size.succ.times do
+              job.retry! if job.failed?
+              job.rocket_job_work(RocketJob::Worker.new, false)
+            end
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_empty job.class.failures
+            assert_equal %w[a b c d], job.class.processed
+            assert_equal %w[a b c d], job.output.flat_map(&:to_a)
+          end
+
+          failure_sequences = [%w[a], %w[b], %w[c], %w[d], %w[after_slice], %w[before_slice], %w[c before_slice]]
+
+          {
+            "place"                  => %w[header a b c d],
+            "place, then assignment" => %w[header a b c d],
+            "content"                => %w[a skip b c skip d]
+          }.each_pair do |remove_by, records|
+            failure_sequences.each do |failures|
+              it "by #{remove_by}, processes each other record once, after failing at #{failures.join(', then at ')}" do
+                job = RemoveInBeforeSliceJob.new
+                job.upload { |writer| records.each { |record| writer << record } }
+
+                assert_each_record_once(job, remove_by, failures)
+              end
+            end
+          end
+
+          ["place, then lines", "place, then Hashes"].each do |remove_by|
+            failure_sequences.each do |failures|
+              it "from the rows of a file, by #{remove_by}, processes each other row once, after failing at " \
+                 "#{failures.join(', then at ')}" do
+                job = AssignRowsInBeforeSliceJob.new
+                job.upload(StringIO.new("name\nheader\na\nb\nc\nd\n"), file_name: "names.csv")
+
+                assert_kind_of IOStreams::Slice, job.input.first.records
+                assert_each_record_once(job, remove_by, failures)
+              end
+            end
           end
         end
       end
