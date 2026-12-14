@@ -1764,6 +1764,9 @@ bundle exec rocketjob --where '{"priority":{"$lte":25}}'
 
 **Note:** regular expressions and JSON must be quoted and escaped appropriately for the shell.
 
+A blank filter, such as `--exclude "$EXCLUDE"` with the variable unset, is ignored, as if it was not
+given.
+
 ### Server options
 
 | Option                          | Description
@@ -1787,7 +1790,15 @@ bundle exec rocketjob --where '{"priority":{"$lte":25}}'
 The option marked "Standalone only" applies to a server that runs without Rails: in a Rails
 application, Rails Semantic Logger chooses the log file. Mongoid and Symmetric Encryption load
 their own configuration files in a Rails application too, so a server reads the files of `-m` and
-`-s` without Rails, or when Rails configured no Mongoid client.
+`-s` without Rails, or when Rails configured no Mongoid client. In a Rails application, an option
+given on the command line, such as `--name` or `--workers`, takes the place of the same setting in
+`config.rocket_job`.
+
+Each server needs a name of its own. A server does not start while another server of the same name
+is running: it exits with an error that names that server. A server of the same name that has missed
+its last 4 heartbeats, 60 seconds by default, such as one that was killed, or that has not finished
+starting that long after it was created, is replaced, which requeues its jobs, see
+[Deploy with Docker](deployment.html#deploy-with-docker).
 
 ### Managing running servers
 

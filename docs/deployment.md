@@ -98,6 +98,19 @@ docker run -d --rm rocketjob_server
 Run that command once per server you want in the cluster, or let your orchestrator manage the
 replica count.
 
+In a container the server's process id is always 1, so a container that the platform restarts in
+place, such as after the out of memory killer killed its server, starts a server of the same name,
+its host name and process id, such as `a1b2c3d4e5f6:1`. A server that was killed could not remove
+itself from MongoDB: the new server replaces it once it has missed its last 4 heartbeats, 60 seconds
+by default, which requeues the jobs that it was running, and until then exits with an error that
+names it, so that the platform restarts the container again.
+
+A server that an unexpected error stops, such as a MongoDB error while it refreshes its heartbeat,
+lets its workers finish what they are working on and exits with a failure status, so it is also
+restarted by a platform that restarts only a container that failed, or by systemd with
+`Restart=on-failure`. A server that is stopped, such as with `bin/rocketjob --stop`, exits with
+success.
+
 ### Useful Docker commands
 
 ~~~bash
