@@ -123,7 +123,7 @@ module RocketJob
           # in case the upload takes a long time and the database connection expires.
           RocketJob.release_active_record_connections
 
-          if original_file_name
+          if original_file_name && upload_takes_file_name?(job)
             job.upload(upload_file_name, file_name: original_file_name)
           else
             job.upload(upload_file_name)
@@ -137,6 +137,15 @@ module RocketJob
             ArgumentError,
             "Model #{job_class_name} must implement '#upload', or have attribute 'upload_file_name' or 'full_file_name'"
           )
+        end
+      end
+
+      # Returns [true|false] whether the #upload of the supplied job takes the original file name, as the `file_name:`
+      # keyword argument, as RocketJob::Batch::IO#upload does, or any keyword argument, rather than only the file to
+      # upload, as the #upload of a job that is not a batch job can.
+      def upload_takes_file_name?(job)
+        job.method(:upload).parameters.any? do |type, name|
+          type == :keyrest || (%i[key keyreq].include?(type) && name == :file_name)
         end
       end
 

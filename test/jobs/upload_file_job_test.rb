@@ -49,6 +49,20 @@ module Jobs
       end
     end
 
+    # Takes any keyword arguments with the file to upload.
+    class KeywordsJob < RocketJob::Job
+      field :upload_file_name, type: String
+      field :original_file_name, type: String
+
+      def upload(file_name, **options)
+        self.upload_file_name   = file_name
+        self.original_file_name = options[:file_name]
+      end
+
+      def perform
+      end
+    end
+
     # Raises once it is saved, such as from a callback of the application.
     class SavedThenFailsJob < BatchTestJob
       after_create { raise(ArgumentError, "Failed after the job was saved") }
@@ -443,6 +457,24 @@ module Jobs
 
           assert job = UploadFileJobTest::TestJob.first
           assert_equal __FILE__, job.upload_file_name
+        end
+
+        it "calls upload without the original_file_name when its upload does not take it, as Dirmon always sets it" do
+          job.original_file_name = "file.rb"
+          job.perform_now
+
+          assert created_job = UploadFileJobTest::TestJob.first
+          assert_equal __FILE__, created_job.upload_file_name
+        end
+
+        it "calls upload with the original_file_name when its upload takes any keyword argument" do
+          job.job_class_name     = UploadFileJobTest::KeywordsJob.name
+          job.original_file_name = "file.rb"
+          job.perform_now
+
+          assert created_job = UploadFileJobTest::KeywordsJob.first
+          assert_equal __FILE__, created_job.upload_file_name
+          assert_equal "file.rb", created_job.original_file_name
         end
 
         it "calls upload with original_file_name" do
