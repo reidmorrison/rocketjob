@@ -233,6 +233,45 @@ class EventTest < Minitest::Test
             listener&.join
           end
         end
+
+        it "goes on listening, after poll_interval, once it can reach the database again, such as after a failover" do
+          RocketJob::Event.create_capped_collection
+          received    = Queue.new
+          calls       = Queue.new
+          database    = RocketJob::Event.method(:collection)
+          failures    = 2
+          unreachable = lambda do
+            calls << :collection
+            if failures.positive?
+              failures -= 1
+              # As in a failover that outlasts the server selection timeout.
+              raise(Mongo::Error::NoServerAvailable.new(Mongo::ServerSelector.primary, nil, "No server is available"))
+            end
+            database.call
+          end
+          pause = lambda do |seconds|
+            calls << :sleep
+            Kernel.sleep(seconds)
+          end
+          RocketJob::Event.stub(:poll_interval, 0.01) do
+            RocketJob::Event.stub(:sleep, pause) do
+              RocketJob::Event.stub(:collection, unreachable) do
+                listener = Thread.new do
+                  RocketJob::Event.tail_capped_collection(Time.now.utc - 1) { |event| received << event }
+                end
+
+                assert_equal %i[collection sleep collection sleep collection], Array.new(5) { calls.pop(timeout: 5) }
+
+                RocketJob::Event.create!(name: "EventTestRecorder", action: :hello)
+
+                assert_equal "EventTestRecorder", received.pop(timeout: 5)&.name
+              ensure
+                listener&.kill
+                listener&.join
+              end
+            end
+          end
+        end
       end
     end
 
@@ -357,6 +396,29 @@ class EventTest < Minitest::Test
             polled.call
 
             assert_equal [event.id], Array.new(received.size) { received.pop }
+          end
+        end
+
+        it "goes on polling once it can reach the database again, such as after a failover" do
+          received    = Queue.new
+          database    = RocketJob::Event.method(:collection)
+          failures    = 2
+          unreachable = lambda do
+            if failures.positive?
+              failures -= 1
+              # As in a failover that outlasts the server selection timeout.
+              raise(Mongo::Error::NoServerAvailable.new(Mongo::ServerSelector.primary, nil, "No server is available"))
+            end
+            database.call
+          end
+          event = RocketJob::Event.create!(name: "EventTestRecorder", action: :hello)
+          RocketJob::Event.stub(:collection, unreachable) do
+            poll_collection(Time.now.utc - 1, ->(polled_event) { received << polled_event.id }) do |polled|
+              polled.call
+              polled.call
+
+              assert_equal [event.id], Array.new(received.size) { received.pop }
+            end
           end
         end
       end

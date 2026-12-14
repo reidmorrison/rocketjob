@@ -44,8 +44,8 @@ module RocketJob
     self.listener_strategy = :capped
 
     # Polling strategy: seconds to wait between polls for new events.
-    # Also the seconds that the capped strategy waits before it tails the collection again while it holds no event,
-    # see .tail_capped_collection.
+    # Also the seconds that the capped strategy waits before it tails the collection again while it holds no event, or
+    # after an error, see .tail_capped_collection.
     class_attribute :poll_interval, instance_accessor: false
     self.poll_interval = 1
 
@@ -178,6 +178,12 @@ module RocketJob
       subscriber.object_id
     end
 
+    # Indefinitely tail the capped collection for new events.
+    #   time: the start time from which to start looking for new events.
+    #
+    # An error of the MongoDB driver, such as when no server is available in a failover, is logged, and the collection
+    # is tailed again after poll_interval, from after the last event read, so that an error that recurs, such as on a
+    # collection that is not capped, is not tried again at once, over and over.
     def self.tail_capped_collection(time)
       loop do
         with(socket_timeout: long_poll_seconds + 10) do
@@ -199,8 +205,9 @@ module RocketJob
         # event yet, such as on a new database. So tail the collection again, from after the last event read.
         sleep(poll_interval)
       end
-    rescue Mongo::Error::SocketError, Mongo::Error::SocketTimeoutError, Mongo::Error::OperationFailure, Timeout::Error => e
+    rescue Mongo::Error, Timeout::Error => e
       logger.info("Creating a new cursor and trying again: #{e.class.name} #{e.message}")
+      sleep(poll_interval)
       retry
     end
 
@@ -257,14 +264,15 @@ module RocketJob
     # Indefinitely poll a regular collection for new events, see Poller.
     #   time: the start time from which to start looking for new events.
     #
-    # A poll that fails, such as in a failover, is logged and tried again, and the poller keeps the events that it
-    # delivered, so that it delivers none of them again.
+    # A poll that fails with an error of the MongoDB driver, such as when no server is available in a failover, is
+    # logged and tried again after poll_interval, and the poller keeps the events that it delivered, so that it
+    # delivers none of them again.
     def self.poll_collection(time, &block)
       poller = Poller.new(time, poll_look_back_seconds)
       loop do
         begin
           poller.poll(&block)
-        rescue Mongo::Error::SocketError, Mongo::Error::SocketTimeoutError, Mongo::Error::OperationFailure, Timeout::Error => e
+        rescue Mongo::Error, Timeout::Error => e
           logger.info("Polling failed, retrying: #{e.class.name} #{e.message}")
         end
         sleep(poll_interval)

@@ -35,29 +35,29 @@ module RocketJob
 
         validates_presence_of :state, :name, :max_workers
 
-        # Requeue any jobs being worked by this server when it is destroyed
+        # Requeue any jobs being worked by this server when it is destroyed, see #destroy_zombie for a zombie server.
         before_destroy :requeue_jobs
 
         # Returns [RocketJob::Server] a new server, as .create! does, after destroying the zombie server of the same
-        # name, see #zombie?, if there is one, which requeues its jobs.
+        # name, see #zombie?, if there is one, which requeues its jobs, see #destroy_zombie.
         #
         # A server that is killed, such as by the out of memory killer, leaves its server behind, and one restarted
         # under the same name, such as in a container with the same host name whose process is PID 1 again, or with
         # the same `--name`, could not start while it is there, since the name of each server is unique.
         #
         # Raises [ArgumentError] when a server of the same name is running, since that is another server, such as one
-        # in another container with the same host name, which is never destroyed.
+        # in another container with the same host name, which is never destroyed, or is a zombie server that another
+        # process is destroying, which keeps its name until it has requeued its jobs, see #destroy_zombie.
         def self.create_replacing_zombie!(attributes = {})
           server = new(attributes)
-          in_use = "Another server named #{server.name.inspect} is running. Give each server a unique name, see " \
-                   "--name, or, if that server is no longer running, start this one once it has missed its heartbeats " \
-                   "for #{zombie_seconds.round} seconds."
+          in_use = "Another server named #{server.name.inspect} is running, or is a zombie server that another " \
+                   "process is destroying. Give each server a unique name, see --name, or, if that server is no longer " \
+                   "running, start this one once it has missed its heartbeats for #{zombie_seconds.round} seconds."
           existing = where(name: server.name).first
           if existing
             raise(ArgumentError, in_use) unless existing.zombie?
 
-            logger.warn "Destroying zombie server #{existing.name}, and requeueing its jobs"
-            existing.destroy
+            existing.destroy_zombie
           end
           server.save!
           server
@@ -69,14 +69,13 @@ module RocketJob
         end
 
         # Destroy's all instances of zombie servers and requeues any jobs still "running"
-        # on those servers.
+        # on those servers, see #destroy_zombie.
+        # Returns [Integer] the number of zombie servers that it destroyed.
         def self.destroy_zombies
           count = 0
           each do |server|
-            next unless server.zombie?
+            next unless server.zombie? && server.destroy_zombie
 
-            logger.warn "Destroying zombie server #{server.name}, and requeueing its jobs"
-            server.destroy
             count += 1
           end
           count
@@ -98,8 +97,9 @@ module RocketJob
                 {"heartbeat.updated_at" => {"$lte" => last_heartbeat_time}}
               ]
             },
-            # A server that never finished starting, see #zombie?.
-            {:state => :starting, :_id.lte => BSON::ObjectId.from_time(last_heartbeat_time)}
+            # A server that never finished starting, see #zombie?, which compares the whole seconds of the time in its
+            # id: an id holds more than its time, so it is compared with the first id of the next second.
+            {:state => :starting, :_id.lt => BSON::ObjectId.from_time(Time.at(last_heartbeat_time.to_i + 1))}
           )
         end
       end
@@ -120,6 +120,29 @@ module RocketJob
         return true if heartbeat.nil? || heartbeat.updated_at.nil?
 
         (Time.now - heartbeat.updated_at) >= self.class.zombie_seconds(missed)
+      end
+
+      # Destroys this zombie server, see #zombie?, and requeues its jobs, as #destroy does, but only when this process
+      # claims it, and only while it is still a zombie: another process can hold a copy of this server too, such as the
+      # housekeeping job of another server, see .destroy_zombies, or another server of the same name that starts at the
+      # same time, see .create_replacing_zombie!, and a server that missed its heartbeats can refresh its heartbeat
+      # again once this process read it, such as once it reaches the database again, while its workers are still
+      # running its jobs. The claim marks the server as stopping, with a heartbeat, so that it is no longer a zombie
+      # while this process requeues its jobs. They are requeued by its name, see RocketJob::Job.requeue_dead_server, so
+      # its document keeps that name from a new server until they are requeued, and is removed after. When the requeue
+      # fails, or this process dies, the server is a zombie again once it has missed its heartbeats, so that another
+      # process requeues its jobs later.
+      #
+      # Returns [true|false] whether it destroyed this server.
+      def destroy_zombie
+        claimed = self.class.zombies.where(_id: id).
+                  find_one_and_update({"$set" => {state: "stopping", "heartbeat.updated_at" => Time.now}})
+        return false unless claimed
+
+        logger.warn "Destroying zombie server #{name}, and requeueing its jobs"
+        requeue_jobs
+        self.class.where(_id: id).delete
+        true
       end
 
       # Updates the heartbeat and returns a refreshed server instance.

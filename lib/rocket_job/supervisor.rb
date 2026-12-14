@@ -40,17 +40,22 @@ module RocketJob
           Subscribers::Logger.subscribe do
             supervise_pool
             stop!
+          rescue ::Mongoid::Errors::DocumentNotFound
+            # Another server destroyed this one, which requeued its jobs: go down hard, without waiting for the workers.
+            raise
+          rescue Exception => e
+            logger.error("RocketJob::Server is stopping due to an exception", e)
+            # Let the workers finish their jobs before .run destroys the server, which requeues them, here, where the
+            # server still acts on the events for it, its workers and the log level, such as kill and thread dump,
+            # rather than once the blocks of the subscribers have unsubscribed them. Then raise the exception so that
+            # the rocketjob command exits with a failure status.
+            stop_after_exception
+            raise
           end
         end
       end
     rescue ::Mongoid::Errors::DocumentNotFound
       logger.info("Server has been destroyed. Going down hard!")
-    rescue Exception => e
-      logger.error("RocketJob::Server is stopping due to an exception", e)
-      # Let the workers finish their jobs before .run destroys the server, which requeues them, and raise the exception
-      # so that the rocketjob command exits with a failure status.
-      stop!
-      raise
     ensure
       observers&.each(&:remove)
       event_listener&.kill
@@ -78,6 +83,34 @@ module RocketJob
         logger.info "Waiting for workers to finish processing ..."
         # One or more workers still running so update heartbeat so that server reports "alive".
         server.refresh(worker_pool.living_count)
+      end
+    end
+
+    # Stops the workers after an unexpected exception, see #run, and waits for them to finish their jobs, as #stop!
+    # does, but stops them before it stops the server, and only logs an exception raised while it updates the server:
+    # the exception that stopped the server can come from MongoDB, such as a lost connection, and the next one would
+    # otherwise keep the workers from stopping, and replace it. It stops waiting once another server destroyed this
+    # one, as #run does.
+    def stop_after_exception
+      synchronize do
+        worker_pool.stop
+      end
+      begin
+        server.stop! if server.may_stop?
+      rescue StandardError => e
+        logger.warn("Could not save the server as stopping", e)
+      end
+      until worker_pool.join
+        logger.info "Waiting for workers to finish processing ..."
+        begin
+          server.refresh(worker_pool.living_count)
+        rescue ::Mongoid::Errors::DocumentNotFound
+          # Destroyed by another server, which requeued its jobs, as when it is destroyed while it runs.
+          logger.info("Server has been destroyed. Going down hard!")
+          return
+        rescue StandardError => e
+          logger.warn("Could not refresh the heartbeat of the server", e)
+        end
       end
     end
 

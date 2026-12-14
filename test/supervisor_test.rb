@@ -233,13 +233,18 @@ class SupervisorTest < Minitest::Test
       describe "when an unexpected exception occurs" do
         include SemanticLogger::Test::Minitest
 
+        # Returns [Mongo::Error::NoServerAvailable] the error that MongoDB raises when it cannot be reached.
+        def unreachable
+          Mongo::Error::NoServerAvailable.new(Mongo::ServerSelector.primary, nil, "No server is available")
+        end
+
         it "stops the workers as a shutdown does, logs the exception and raises it" do
-          stop_called = false
-          error       = nil
-          events      = semantic_logger_events(silence: :error) do
+          stopped = false
+          error   = nil
+          events  = semantic_logger_events(silence: :error) do
             stub_run_environment do
               supervisor.stub(:supervise_pool, -> { raise "boom" }) do
-                supervisor.stub(:stop!, -> { stop_called = true }) do
+                supervisor.worker_pool.stub(:stop, -> { stopped = true }) do
                   # So that the rocketjob command exits with a failure status.
                   error = assert_raises(RuntimeError) { supervisor.run }
                 end
@@ -248,11 +253,91 @@ class SupervisorTest < Minitest::Test
           end
 
           assert_equal "boom", error.message
-          assert stop_called, "Expected stop! to stop the workers"
+          assert stopped, "Expected the workers to be stopped"
+          assert_predicate server.reload, :stopping?
           logged = events.find { |event| event.level == :error }
 
           assert_equal "RocketJob::Server is stopping due to an exception", logged.message
           assert_same error, logged.exception
+        end
+
+        it "keeps its subscribers to the events of its server, workers and log level while its workers finish" do
+          names      = [RocketJob::Subscribers::Server, RocketJob::Subscribers::Worker, RocketJob::Subscribers::Logger].
+                       collect(&:event_name)
+          subscribed = nil
+          original   = RocketJob::Event.instance_variable_get(:@subscribers)
+          RocketJob::Event.instance_variable_set(:@subscribers, Concurrent::Map.new { Concurrent::Array.new })
+          # The workers finish their jobs while the supervisor waits for them.
+          finished = lambda do |*|
+            subscribers = RocketJob::Event.instance_variable_get(:@subscribers)
+            subscribed  = names.select { |name| subscribers[name].any? }
+            true
+          end
+          semantic_logger_events(silence: :error) do
+            RocketJob::Event.stub(:listener, nil) do
+              supervisor.stub(:supervise_pool, -> { raise "boom" }) do
+                supervisor.worker_pool.stub(:join, finished) do
+                  assert_raises(RuntimeError) { supervisor.run }
+                end
+              end
+            end
+          end
+
+          assert_equal names, subscribed
+        ensure
+          RocketJob::Event.instance_variable_set(:@subscribers, original)
+        end
+
+        it "stops the workers, and raises its exception, also when MongoDB cannot be reached to update the server" do
+          failure = unreachable
+          stopped = false
+          joins   = [false, true]
+          error   = nil
+          events  = semantic_logger_events do
+            stub_run_environment do
+              supervisor.stub(:supervise_pool, -> { raise failure }) do
+                server.stub(:stop!, -> { raise unreachable }) do
+                  server.stub(:refresh, ->(_count) { raise unreachable }) do
+                    supervisor.worker_pool.stub(:stop, -> { stopped = true }) do
+                      supervisor.worker_pool.stub(:join, ->(*) { joins.shift }) do
+                        error = assert_raises(Mongo::Error::NoServerAvailable) { supervisor.run }
+                      end
+                    end
+                  end
+                end
+              end
+            end
+          end
+
+          assert_same failure, error
+          assert stopped, "Expected the workers to be stopped"
+          assert_empty joins, "Expected it to wait until the workers finished"
+          failures = events.select { |event| event.exception.is_a?(Mongo::Error::NoServerAvailable) }
+
+          assert_equal 3, failures.size, "Expected the exception, and the failure to stop and to refresh the server"
+        end
+
+        it "goes down hard, raising its exception, when its server is destroyed while its workers finish their jobs" do
+          joins  = 0
+          error  = nil
+          events = semantic_logger_events do
+            stub_run_environment do
+              # An exception stops the server after another server destroyed it as a zombie, which requeued its jobs.
+              destroyed = lambda do
+                RocketJob::Server.where(id: server.id).delete
+                raise "boom"
+              end
+              supervisor.stub(:supervise_pool, destroyed) do
+                supervisor.worker_pool.stub(:join, ->(*) { (joins += 1) > 1 }) do
+                  error = assert_raises(RuntimeError) { supervisor.run }
+                end
+              end
+            end
+          end
+
+          assert_equal "boom", error.message
+          assert_equal 1, joins, "Expected no further wait for the workers, whose jobs the other server requeued"
+          assert(events.any? { |event| event.message == "Server has been destroyed. Going down hard!" })
         end
       end
     end
