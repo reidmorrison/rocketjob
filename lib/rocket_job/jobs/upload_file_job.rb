@@ -80,8 +80,7 @@ module RocketJob
           return
         end
 
-        job    = job_class.from_properties(properties)
-        job.id = job_id if job_id
+        job = build_job
         job.cleanup! if job_id && job.respond_to?(:cleanup!)
         upload_file(job)
         job.save!
@@ -115,6 +114,20 @@ module RocketJob
       # the jobs that a run of this job creates, see #perform.
       def job_saved?(id)
         RocketJob::Job.with(read: {mode: :primary}) { |jobs| jobs.where(id: id).exists? }
+      end
+
+      # Returns [RocketJob::Job] the job to upload the file into, built from the properties, with the job id when it is
+      # set.
+      #
+      # Raises ArgumentError, naming the job class, when this job cannot start it, see .job_class_errors, such as a class
+      # that this process does not load, which #job_class_can_be_started accepts.
+      def build_job
+        messages = self.class.job_class_errors(job_class_name)
+        raise(ArgumentError, messages.join(", ")) if messages.any?
+
+        job    = job_class.from_properties(properties)
+        job.id = job_id if job_id
+        job
       end
 
       def upload_file(job)
@@ -151,8 +164,8 @@ module RocketJob
 
       # Validates that an UploadFileJob can start a job of the class, see .job_class_errors. A class that is not
       # defined is accepted, since the server that creates this job, such as Dirmon's, may not load every job class:
-      # this job then fails when it runs, and can be retried once the class is deployed, while the file that it
-      # uploads is kept in the archive.
+      # this job then fails when it runs, naming the class, see #build_job, and can be retried once the class is
+      # deployed, while the file that it uploads is kept in the archive.
       def job_class_can_be_started
         return unless job_class
 

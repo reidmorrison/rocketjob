@@ -477,6 +477,13 @@ module Jobs
           assert_equal "file.rb", created_job.original_file_name
         end
 
+        it "names the job class when this process does not define it" do
+          job.job_class_name = "Not::Loaded::Here"
+          error = assert_raises(ArgumentError) { job.perform_now }
+
+          assert_equal "Job Not::Loaded::Here must be defined and inherit from RocketJob::Job", error.message
+        end
+
         it "calls upload with original_file_name" do
           batch_job.perform_now
 
