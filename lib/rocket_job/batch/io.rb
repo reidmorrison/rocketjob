@@ -332,7 +332,8 @@ module RocketJob
       #   which the records were originally loaded.
       # - The rows of an output category with a format are downloaded as they were written, so a download raises
       #   ArgumentError when they were written in another format than the category's now, such as for `format: :auto`
-      #   when the file downloaded into is of another format than the category's file_name was while the job ran.
+      #   when the file downloaded into is of another format than the category's file_name was while the job ran. The
+      #   category then keeps the file_name it had.
       def download(stream = nil, category: :main, header_line: nil, **args, &block)
         raise "Cannot download incomplete job: #{id}. Currently in state: #{state}-#{sub_state}" if rocket_job_processing?
 
@@ -340,8 +341,15 @@ module RocketJob
         output_collection  = output(category)
 
         # Store the output file name in the category
+        file_name          = category.file_name
         category.file_name = stream if !block && (stream.is_a?(String) || stream.is_a?(IOStreams::Path))
-        rocketjob_check_download_format(category, output_collection)
+        begin
+          rocketjob_check_download_format(category, output_collection)
+        rescue ArgumentError
+          # Nothing was downloaded, so the category keeps the file name it had.
+          category.file_name = file_name
+          raise
+        end
 
         header_line ||= category.header_line
 

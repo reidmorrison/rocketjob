@@ -65,6 +65,36 @@ module Batch
           refute_path_exists path.to_s
         end
       end
+
+      it "keeps the file_name it had when a download raises for the format of its file" do
+        IOStreams.temp_file("people", ".csv") do |csv_path|
+          job.output_category.file_name = csv_path.to_s
+          run_job
+
+          IOStreams.temp_file("people", ".psv") do |psv_path|
+            assert_raises(ArgumentError) { job.download(psv_path.to_s) }
+          end
+
+          assert_equal csv_path.to_s, job.output_category.file_name.to_s
+          job.download
+
+          assert_equal "name,age\nJack,21\n", csv_path.read
+        end
+      end
+
+      it "keeps no file_name when a download raises for the format of its file" do
+        run_job
+
+        IOStreams.temp_file("people", ".psv") do |path|
+          assert_raises(ArgumentError) { job.download(path.to_s) }
+        end
+
+        assert_nil job.output_category.file_name
+        io = StringIO.new
+        job.download(io)
+
+        assert_equal "name,age\nJack,21\n", io.string
+      end
     end
 
     describe "Tabular output" do
