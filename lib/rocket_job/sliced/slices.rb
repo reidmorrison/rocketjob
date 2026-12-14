@@ -50,7 +50,7 @@ module RocketJob
 
       # Insert a new slice into the collection
       #
-      # Returns [Integer] the number of records uploaded
+      # Returns [RocketJob::Sliced::Slice] the slice inserted
       #
       # Parameters
       #   slice [RocketJob::Sliced::Slice | Array]
@@ -61,9 +61,11 @@ module RocketJob
       #   input_slice [RocketJob::Sliced::Slice]
       #     The input slice to which this slice corresponds
       #     The id of the input slice is copied across
-      #     If the insert results in a duplicate record it is ignored, to support
-      #     restarting of jobs that failed in the middle of processing.
-      #     A warning is logged that the slice has already been processed.
+      #     When the collection already holds a slice of that id, this slice replaces it, since it holds the output of
+      #     every record of the input slice, which was processed again from its first record, such as after an earlier
+      #     attempt that stored the output of some of its records, and stopped before the input slice failed. An attempt
+      #     that adds to the output of an earlier one appends to it instead, see #append.
+      #     A warning is logged that the slice was replaced.
       #
       # Note:
       #   `slice_size` is not enforced.
@@ -82,10 +84,15 @@ module RocketJob
         begin
           slice.save!
         rescue Mongo::Error::OperationFailure => e
-          # Ignore duplicates since it means the job was restarted
           raise(e) unless e.message.include?("E11000")
 
-          logger.warn "Skipped already processed slice# #{slice.id}"
+          if input_slice
+            logger.warn "Replaced the output that an earlier attempt stored for slice# #{slice.id}"
+            slice.upsert(replace: true)
+          else
+            # Ignore duplicates since it means the job was restarted
+            logger.warn "Skipped already processed slice# #{slice.id}"
+          end
         end
         slice
       end
