@@ -60,6 +60,8 @@ module RocketJob
       @re_check_start = Time.now
       @current_filter = Config.filter || {}
       @busy           = false
+      # The classes of the jobs that this worker skipped and logged, since this process cannot load them.
+      @unknown_classes = Set.new
     end
 
     def alive?
@@ -252,17 +254,12 @@ module RocketJob
     #   what makes a large batch job slow down as workers are added.
     # - Only a queued job is claimed with a write, transitioning it to running.
     #   That write is naturally distributed: each queued job is claimed once.
+    # - Skips the jobs of a class that this process cannot load, see #first_job.
     def find_and_assign_job
       SemanticLogger.silence(:info) do
-        scheduled = RocketJob::Job.where(run_at: nil).or(:run_at.lte => Time.now)
-        working   = RocketJob::Job.queued.or(state: "running", sub_state: "processing")
-        query     = RocketJob::Job.and(working, scheduled)
-        query     = query.and(current_filter) unless current_filter.blank?
-        query     = query.sort(priority: 1, _id: 1)
-
         # Retry only when a queued job was claimed by another worker first.
         loop do
-          job = query.first
+          job = first_job
           return nil unless job
 
           # Already running batch job: join it without writing to the job document.
@@ -282,6 +279,48 @@ module RocketJob
           return claimed if claimed
         end
       end
+    end
+
+    # Returns [Mongoid::Criteria] the jobs that this worker can work on, in the order in which it works on them: the
+    # queued jobs whose time to run has come and the batch jobs that are processing their slices, less those that its
+    # current filter leaves out, see #current_filter.
+    def job_query
+      scheduled = RocketJob::Job.where(run_at: nil).or(:run_at.lte => Time.now)
+      working   = RocketJob::Job.queued.or(state: "running", sub_state: "processing")
+      query     = RocketJob::Job.and(working, scheduled)
+      query     = query.and(current_filter) unless current_filter.blank?
+      query.order_by(priority: 1, _id: 1)
+    end
+
+    # Returns [RocketJob::Job] the first job that this worker can work on, see #job_query, or nil when there is none.
+    #
+    # Skips the jobs of a class that this process cannot load, see #skip_unknown_class, for which Mongoid raises
+    # UnknownModel, rather than end the worker. So it reads the document of the job, which it then instantiates, as
+    # Mongoid::Criteria#first does, and needs no other query to find which job it could not load.
+    def first_job
+      loop do
+        query    = job_query
+        document = query.view.limit(1).first
+        return unless document
+
+        return Mongoid::Factory.from_db(RocketJob::Job, document, query)
+      rescue Mongoid::Errors::UnknownModel
+        skip_unknown_class(document)
+      end
+    end
+
+    # Leaves the jobs of the class of the supplied job document out of this worker's queries, see #current_filter, until
+    # the filter is reset, see #reset_filter_if_expired, since this process cannot load that class, such as one that a
+    # release removed or renamed. So the worker goes on with the other jobs, while those of the class wait for a server
+    # that has it. Logs the first job of each class that it skips.
+    def skip_unknown_class(document)
+      job_class = document["_type"]
+      add_to_current_filter(:_type.nin => [job_class])
+      return unless @unknown_classes.add?(job_class)
+
+      logger.error(
+        "Skipping the jobs of class #{job_class}, which this process cannot load, starting with job #{document['_id']}"
+      )
     end
 
     # Add the supplied filter to the current filter.
