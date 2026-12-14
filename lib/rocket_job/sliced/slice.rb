@@ -229,6 +229,13 @@ module RocketJob
         !processing_at_record.nil?
       end
 
+      # Points this slice back at its first record, as before any attempt processed it, so that the next attempt
+      # processes every record again, and the results that it stores replace those that an earlier attempt stored, see
+      # #partly_processed?. Such as when what the records changed was rolled back, see RocketJob::Plugins::Transaction.
+      def rewind
+        self.processing_at_record = nil
+      end
+
       def_instance_delegators :records, :size
 
       # Appends the supplied record after the records of this slice. A row added to the rows of a file is numbered as

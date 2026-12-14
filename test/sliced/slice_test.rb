@@ -354,6 +354,16 @@ module Sliced
           assert_equal [["b", nil, 52, 52], ["c", nil, 53, 53]], unprocessed(slice)
         end
 
+        it "yields each record again from the first once it is rewound" do
+          slice.first_record_number  = 51
+          slice.records              = %w[a b c]
+          slice.processing_at_record = 52
+          slice.rewind
+
+          refute_predicate slice, :partly_processed?
+          assert_equal [["a", nil, 51, 51], ["b", nil, 52, 52], ["c", nil, 53, 53]], unprocessed(slice)
+        end
+
         it "stays on a record removed before it, as it is numbered by its place" do
           slice.records              = %w[a b c]
           slice.processing_at_record = 2

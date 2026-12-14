@@ -56,6 +56,24 @@ module Plugins
       end
     end
 
+    class TransactionSliceJob < RocketJob::Job
+      include RocketJob::Batch
+      include RocketJob::Plugins::Transaction
+
+      self.destroy_on_complete = false
+      output_category
+
+      # The login whose record raises after it created its user.
+      field :fail_on, type: String
+
+      def perform(login)
+        User.create!(login: login)
+        raise(ArgumentError, "Failed on #{login}") if login == fail_on
+
+        login
+      end
+    end
+
     class TransactionSubclassBatchJob < CommitTransactionJob
       include RocketJob::Batch
 
@@ -84,7 +102,7 @@ module Plugins
 
         it "wraps each slice of a batch job, whether it is included before or after RocketJob::Batch" do
           [TransactionBeforeBatchJob, TransactionAfterBatchJob, TransactionSubclassBatchJob].each do |klass|
-            assert(klass.send(:get_callbacks, :slice).find { |c| c.filter == :rocket_job_transaction }, klass.name)
+            assert(klass.send(:get_callbacks, :slice).find { |c| c.filter == :rocket_job_slice_transaction }, klass.name)
             refute(klass.send(:get_callbacks, :perform).find { |c| c.filter == :rocket_job_transaction }, klass.name)
           end
         end
@@ -113,6 +131,33 @@ module Plugins
           end
           assert_predicate job, :failed?
           assert_equal 0, User.count
+        end
+      end
+
+      describe "a slice of a batch job" do
+        after do
+          TransactionSliceJob.delete_all
+        end
+
+        it "is processed again from its first record once it failed, since its transaction rolled back every record" do
+          @job = TransactionSliceJob.new(fail_on: "b")
+          @job.upload do |records|
+            %w[a b c].each { |login| records << login }
+          end
+          @job.start
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :failed?
+          assert_equal 0, User.count
+          assert_equal "b", @job.input.first.failed_record
+
+          @job.fail_on = nil
+          @job.retry!
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :completed?, -> { @job.as_document.ai }
+          assert_equal %w[a b c], User.order(:id).pluck(:login)
+          assert_equal %w[a b c], @job.output.flat_map(&:to_a)
         end
       end
     end
