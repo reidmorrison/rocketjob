@@ -829,6 +829,9 @@ end
 * A scheduled job creates its next instance when it starts, or, with `cron_after_start = false`, when
   it completes, fails, or is aborted. At the same time it clears its own `cron_schedule`, so that
   retrying a failed instance does not create yet another schedule.
+* If the next instance cannot be created, such as when it is not valid after a change to the job
+  class, the job keeps its `cron_schedule`: by default it then fails as it starts, and retrying it,
+  such as from Mission Control, schedules the next instance.
 
 ## Processing Window
 
