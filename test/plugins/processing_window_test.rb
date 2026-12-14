@@ -54,6 +54,14 @@ module Plugins
             assert_equal Time.parse("2015-12-10 06:00:00 UTC"), @job.run_at
           end
         end
+
+        it "runs a job created in the first second of its processing window now" do
+          stub_time_now(Time.parse("2015-12-09 17:00:00.25 UTC")) do
+            @job = ProcessingWindowJob.create!(processing_schedule: "0 17 * * * UTC", processing_duration: 1.hour)
+          end
+
+          assert_nil @job.run_at
+        end
       end
 
       describe "#rocket_job_processing_window_active?" do
@@ -69,6 +77,26 @@ module Plugins
 
         it "returns false when not in the processing window" do
           time   = Time.parse("2015-12-09 16:50:05 UTC")
+          @job   = ProcessingWindowJob.new(processing_schedule: "0 17 * * * UTC", processing_duration: 1.hour)
+          result = stub_time_now(time) do
+            @job.rocket_job_processing_window_active?
+          end
+
+          refute result, @job.attributes.ai
+        end
+
+        it "returns true in the first second of the processing window" do
+          time   = Time.parse("2015-12-09 17:00:00.25 UTC")
+          @job   = ProcessingWindowJob.new(processing_schedule: "0 17 * * * UTC", processing_duration: 1.hour)
+          result = stub_time_now(time) do
+            @job.rocket_job_processing_window_active?
+          end
+
+          assert result, @job.attributes.ai
+        end
+
+        it "returns false once the processing window has ended" do
+          time   = Time.parse("2015-12-09 18:00:00 UTC")
           @job   = ProcessingWindowJob.new(processing_schedule: "0 17 * * * UTC", processing_duration: 1.hour)
           result = stub_time_now(time) do
             @job.rocket_job_processing_window_active?
@@ -110,6 +138,38 @@ module Plugins
           end
 
           assert_predicate @job, :queued?, @job.attributes.ai
+        end
+
+        it "schedules a job started after its processing window closed for the start of the next window" do
+          stub_time_now(Time.parse("2015-12-09 17:30:00 UTC")) do
+            @job = ProcessingWindowJob.create!(processing_schedule: "0 17 * * * UTC", processing_duration: 1.hour)
+          end
+
+          assert_nil @job.run_at
+
+          stub_time_now(Time.parse("2015-12-09 18:10:00 UTC")) do
+            @job.start!("server:1")
+          end
+
+          assert_predicate @job, :queued?, @job.attributes.ai
+          assert_nil @job.worker_name
+          assert_equal Time.parse("2015-12-10 17:00:00 UTC"), @job.run_at
+          assert_equal Time.parse("2015-12-10 17:00:00 UTC"), @job.reload.run_at
+        end
+
+        it "runs a job started in the first second of its processing window" do
+          stub_time_now(Time.parse("2015-12-09 16:50:00 UTC")) do
+            @job = ProcessingWindowJob.create!(processing_schedule: "0 17 * * * UTC", processing_duration: 1.hour)
+          end
+
+          assert_equal Time.parse("2015-12-09 17:00:00 UTC"), @job.run_at
+
+          stub_time_now(Time.parse("2015-12-09 17:00:00.25 UTC")) do
+            @job.start!("server:1")
+          end
+
+          assert_predicate @job, :running?, @job.attributes.ai
+          assert_equal Time.parse("2015-12-09 17:00:00 UTC"), @job.reload.run_at
         end
       end
     end
