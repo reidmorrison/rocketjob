@@ -128,8 +128,8 @@ module RocketJob
       # job, so on the last retry none are left, as for a job whose retries have run out.
       def rocket_job_clear_exception
         self.completed_at = nil
-        self.exception    = nil unless @rocket_job_retrying
-        self.worker_name  = nil
+        rocket_job_assign_exception(nil) unless @rocket_job_retrying
+        self.worker_name = nil
       end
 
       # Returns [Integer] the number of seconds after which to retry this failed job.

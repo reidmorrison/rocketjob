@@ -104,6 +104,35 @@ module Plugins
             assert_equal exception.message, exc.message
             assert_equal [], exc.backtrace
           end
+
+          it "does not save the exception when the job cannot be saved" do
+            job.start!
+            job.priority = 500
+
+            assert_raises(Mongoid::Errors::Validations) { job.fail!("myworker:2323", "oh no") }
+
+            saved = StateMachineJob.find(job.id)
+
+            assert_predicate saved, :running?
+            assert_nil saved.exception
+          end
+        end
+
+        describe "#fail" do
+          it "saves the exception with the job, rather than at once" do
+            job.start!
+            job.fail("myworker:2323", "oh no")
+            saved = StateMachineJob.find(job.id)
+
+            assert_predicate saved, :running?
+            assert_nil saved.exception
+
+            job.save!
+            saved = StateMachineJob.find(job.id)
+
+            assert_predicate saved, :failed?
+            assert_equal "oh no", saved.exception.message
+          end
         end
 
         describe "#retry!" do
@@ -125,6 +154,20 @@ module Plugins
             assert_predicate job, :queued?
             assert_nil job.worker_name
             assert_nil job.exception
+            assert_nil StateMachineJob.find(job.id).exception
+          end
+
+          it "keeps the exception of a job whose retry is refused" do
+            job.start!
+            job.fail!("server:12345", "oh no")
+            job.priority = 500
+
+            assert_raises(Mongoid::Errors::Validations) { job.retry! }
+
+            saved = StateMachineJob.find(job.id)
+
+            assert_predicate saved, :failed?
+            assert_equal "oh no", saved.exception&.message
           end
         end
 

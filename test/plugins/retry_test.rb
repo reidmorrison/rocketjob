@@ -162,6 +162,18 @@ module Plugins
           assert_predicate @job, :queued?, -> { @job.attributes.ai }
           assert_nil @job.exception
         end
+
+        it "keeps the exception of a job whose retry asked for is refused" do
+          @job = RetryJob.create!(retry_limit: 0)
+
+          assert_raises(RuntimeError) { @job.perform_now }
+          assert_predicate @job, :failed?, -> { @job.attributes.ai }
+
+          @job.priority = 500
+
+          assert_raises(Mongoid::Errors::Validations) { @job.retry! }
+          assert_equal "RuntimeError", RetryJob.find(@job.id).exception&.class_name
+        end
       end
 
       describe "a retry that is not valid" do
