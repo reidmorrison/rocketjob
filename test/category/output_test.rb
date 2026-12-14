@@ -101,6 +101,20 @@ module Batch
         end
       end
 
+      describe "#download_path" do
+        it "writes the text of a file in the category's encoding" do
+          category = RocketJob::Category::Output.new(format: :csv, encoding: "ISO-8859-1")
+
+          assert_equal({encoding: "ISO-8859-1:UTF-8"}, category.download_path("people.csv").setting(:encode))
+        end
+
+        it "does not write a spreadsheet in the category's encoding, since IOStreams writes its cells from UTF-8 text" do
+          category = RocketJob::Category::Output.new(format: :csv, encoding: "ISO-8859-1")
+
+          assert_nil category.download_path("people.xlsx").setting(:encode)
+        end
+      end
+
       describe "columns, which v8 removed" do
         it "is not a field" do
           refute_respond_to RocketJob::Category::Output.new, :columns

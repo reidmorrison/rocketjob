@@ -80,11 +80,13 @@ module RocketJob
 
       # Returns [IOStreams::Path] of the file to download into, in this category's encoding, see #encoding, and in
       # its format when it is tabular, so that IOStreams writes it in that format's encoding when this category has
-      # none, such as ASCII for fixed width. An encoding set on the supplied path is kept.
+      # none, such as ASCII for fixed width. An encoding set on the supplied path is kept. A file whose text the
+      # stream of the file makes itself, such as a spreadsheet, is not written in this category's encoding, see
+      # Category::Base#text_of_file?.
       def download_path(stream = nil)
         path = IOStreams.new(stream || file_name)
-        apply_encoding(path)
         path.format(output_format) if tabular?
+        apply_encoding(path)
         path
       end
 

@@ -77,9 +77,11 @@ module RocketJob
       #   nil
       #     The format's own: tabular formats, such as CSV, remove it, while fixed width files and lines raise.
       #
-      # A `replace:` set on the path supplied to `#upload` is used instead. The records that the block of an upload
-      # writes into a category without a format, or in a format whose rows are not lines, such as :hash, are uploaded as
-      # they are, see Sliced::Writer::Input, so text in them that is not valid UTF-8 raises.
+      # A `replace:` set on the path supplied to `#upload` is used instead. It applies only to the text of a file, see
+      # #upload_path: not to the rows of Parquet, which are not text, nor to the CSV text that IOStreams makes of the
+      # cells of a spreadsheet. The records that the block of an upload writes into a category without a format, or in
+      # a format whose rows are not lines, such as :hash, are uploaded as they are, see Sliced::Writer::Input, so text
+      # in them that is not valid UTF-8 raises.
       # Default: nil
       field :invalid_characters, type: ::Mongoid::StringifiedSymbol
       validates_inclusion_of :invalid_characters, in: [nil, :remove, :replace, :raise]
@@ -252,9 +254,6 @@ module RocketJob
 
         detect_format(path)
 
-        # Read the file in this category's encoding, unless the caller set one on the path, see #encoding.
-        apply_encoding(path)
-
         # Read tabular input in its format, so that IOStreams reads it in the format's encoding, such as ASCII for
         # fixed width, and splits its lines where the format expects. An encoding set on the supplied path is kept,
         # since only the caller knows how the file was written.
@@ -266,8 +265,15 @@ module RocketJob
           # another schema cannot be set on the supplied path, also when this category has none.
           check_path_schema(path)
           path.schema(schema_descriptor) if schema.present?
-          path.encoding(cleaner: upload_cleaner)
         end
+
+        # Only the text of a file has an encoding, and is cleaned, see Category::Base#text_of_file?: not the rows of
+        # Parquet, which are not text, nor the CSV text that IOStreams makes of the cells of a spreadsheet.
+        return path unless text_of_file?(path)
+
+        # Read the file in this category's encoding, unless the caller set one on the path, see #encoding.
+        apply_encoding(path)
+        path.encoding(cleaner: upload_cleaner) if tabular?
         apply_invalid_characters(path)
         path
       end

@@ -280,6 +280,14 @@ module Batch
             assert_empty ContractJob.input_contract_errors(path, original_file_name: "orders.json")
           end
         end
+
+        it "reads the columns of a spreadsheet from its cells" do
+          spreadsheet = File.join(File.dirname(__FILE__), "files", "multiline_cell.xlsx")
+          errors      = ContractJob.input_contract_errors(spreadsheet)
+
+          assert_equal [IOStreams::Errors::InvalidHeader], errors.map(&:class).uniq
+          assert_includes errors.map(&:message), 'The header row does not match the schema: missing the required field "id"'
+        end
       end
 
       describe "an UploadFileJob" do
