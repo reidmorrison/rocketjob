@@ -566,9 +566,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   not start.
 - `rocketjob --version` and `rocketjob --help` exit with status 0, where they exited with status 1.
 - `rocketjob` without Rails stops as it starts when a gem of the Gemfile that it requires cannot be loaded, such as one
-  whose native extension is missing. It ignored the `LoadError`, which Bundler 2.5, the version that Ruby 3.3 ships
-  with, raises as the gem raised it, so the server started without that gem, and without the gems after it in the
-  Gemfile, and its jobs failed later, when they used one of them.
+  whose native extension is missing. It ignored the `LoadError`, which Bundler versions before 2.6 raise as the gem
+  raised it, so the server started without that gem, and without the gems after it in the Gemfile, and its jobs failed
+  later, when they used one of them.
 - When the output of a slice cannot be stored, such as output too large for a MongoDB document, or when the connection
   to MongoDB is lost, the retry of the slice processes again the records whose output was lost. Previously it resumed
   after them, at the record that raised, or once every record was processed, at the end of the slice, so the job could

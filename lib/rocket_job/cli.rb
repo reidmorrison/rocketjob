@@ -141,8 +141,8 @@ module RocketJob
         nil
       else
         # As a Rails application does, see Rails.groups. Outside of the rescue, so that a gem that cannot be loaded
-        # stops the server as it starts, since Bundler 2.5 raises the LoadError of such a gem as it is, rather than
-        # starting the server without that gem, and without the gems after it.
+        # stops the server as it starts, since Bundler versions before 2.6 raise the LoadError of such a gem as it is,
+        # rather than starting the server without that gem, and without the gems after it.
         Bundler.require(:default, environment)
       end
 
