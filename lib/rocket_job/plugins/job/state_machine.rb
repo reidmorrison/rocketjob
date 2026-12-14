@@ -8,8 +8,8 @@ module RocketJob
         extend ActiveSupport::Concern
 
         class_methods do
-          # Returns [Hash<Symbol:Integer>] the number of jobs in each state, see RocketJob::Plugins::StateMachine,
-          # with the queued jobs also separated into:
+          # Returns [Hash<Symbol:Integer>] the number of jobs of this class in each state, those of its subclasses
+          # included, see RocketJob::Plugins::StateMachine, with the queued jobs also separated into:
           #   :queued_now are jobs that are awaiting processing and can be processed now.
           #   :scheduled are jobs scheduled to run in the future.
           #
@@ -31,7 +31,7 @@ module RocketJob
             counts = super
             # Calculate :queued_now and :scheduled if there are queued jobs
             if (queued_count = counts[:queued])
-              scheduled_count = RocketJob::Job.scheduled.count
+              scheduled_count = scheduled.count
               if scheduled_count.positive?
                 queued_now_count    = queued_count - scheduled_count
                 counts[:queued_now] = queued_now_count if queued_now_count.positive?

@@ -12,6 +12,11 @@ module Plugins
         end
       end
 
+      class OtherPersistJob < RocketJob::Job
+        def perform
+        end
+      end
+
       class PersistBatchJob < RocketJob::Job
         include RocketJob::Batch
 
@@ -113,6 +118,16 @@ module Plugins
 
           it "returns an empty hash when there are no jobs" do
             assert_equal({}, RocketJob::Job.counts_by_state)
+          end
+
+          it "counts only the jobs of the class that it is called on" do
+            @job.start!
+            @job2 = PersistJob.create!(data: {key: "value"}, run_at: 1.day.from_now)
+            @job3 = OtherPersistJob.create!
+
+            assert_equal({running: 1, queued: 1, scheduled: 1}, PersistJob.counts_by_state)
+            assert_equal({queued: 1, queued_now: 1}, OtherPersistJob.counts_by_state)
+            assert_equal({running: 1, queued: 2, queued_now: 1, scheduled: 1}, RocketJob::Job.counts_by_state)
           end
         end
 

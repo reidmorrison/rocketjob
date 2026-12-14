@@ -28,14 +28,20 @@ module RocketJob
       extend ActiveSupport::Concern
 
       class_methods do
-        # Returns [Hash<Symbol:Integer>] the number of documents in each state. A state without any documents is left
-        # out.
+        # Returns [Hash<Symbol:Integer>] the number of documents of this class in each state, those of its subclasses
+        # included. A state without any documents is left out.
         #
         # Example:
         #   RocketJob::DirmonEntry.counts_by_state
         #   # => {pending: 1, enabled: 37, failed: 1, disabled: 3}
         def counts_by_state
-          collection.aggregate([{"$group" => {_id: "$state", count: {"$sum" => 1}}}]).to_h do |result|
+          pipeline = [
+            # The documents of this class, rather than every document in its collection, which the other classes of its
+            # hierarchy share, such as each job class. The filter of its view selects them, which its selector does not.
+            {"$match" => criteria.view.filter},
+            {"$group" => {_id: "$state", count: {"$sum" => 1}}}
+          ]
+          collection.aggregate(pipeline).to_h do |result|
             [result["_id"].to_sym, result["count"]]
           end
         end
