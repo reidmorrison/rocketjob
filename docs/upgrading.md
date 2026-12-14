@@ -405,6 +405,13 @@ paths that resolve them. When
 skips each file that such an entry, saved by v7, finds. Write the pattern without them: the listing
 below names each entry that is not valid. A local pattern can still have them.
 
+A whitelist path admits only the files within that directory, where v7 admitted every path that
+started with the same characters: the whitelisted `/data/in` also admitted the files of `/data/inbox`
+and `/data/in_other`. Whitelist each such directory too if Dirmon must still process its files. A
+whitelist path that is an SFTP url with a user name, such as `sftp://acme@sftp.example.org/in`, or with
+a percent-encoded character, such as `my%20in`, now admits the files within it, where v7 skipped every
+one of them, so Dirmon starts processing the files of an entry that watches it.
+
 A Dirmon entry, and an `UploadFileJob`, check the category properties that they hold for a batch job
 when they are saved: the value of each one, such as an `encoding` that is not valid, or an
 `invalid_characters` that is not one of its values, the name of each one, and that the job defines
@@ -470,6 +477,20 @@ results of that attempt replace the output that the failed attempt stored, and w
 `RocketJob::Batch::Statistics`, the counts of the attempt that rolled back are not kept. What
 `perform` does outside the transaction, such as calling another service, is done again for the
 records before the one that failed, so make it safe to repeat.
+
+A slice that v7 failed still resumes at the record that failed when it is retried on v8, since v7 did
+not save whether its transaction rolled back. When v7 put the transaction around each slice, because
+the job included `Transaction` after `RocketJob::Batch`, the changes of the records before the one
+that failed were rolled back: before you retry such a job, have its failed slices processed again
+from their first record, by removing the record that v7 saved for them to resume at:
+
+~~~ruby
+job.input.failed.update_all("$unset" => {processing_record_number: true})
+~~~
+
+When v7 put the transaction around each record instead, because the job included `Transaction`
+before `RocketJob::Batch`, the records before the one that failed were committed, so retry the job as
+it is.
 
 ### A job paused while queued resumes to queued
 
