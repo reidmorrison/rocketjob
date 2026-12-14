@@ -120,7 +120,7 @@
           "links": [
             {
               "title": "Show the logs of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -165,7 +165,7 @@
           "links": [
             {
               "title": "Show the errors of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}&var-level=error"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}&var-level=error"
             }
           ]
         },
@@ -210,7 +210,7 @@
           "links": [
             {
               "title": "Show the logs of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -255,7 +255,7 @@
           "links": [
             {
               "title": "Show the logs of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -300,7 +300,7 @@
           "links": [
             {
               "title": "Show the logs of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -345,7 +345,7 @@
           "links": [
             {
               "title": "Show the logs of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -403,7 +403,7 @@
           "links": [
             {
               "title": "Show the logs of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -448,7 +448,7 @@
           "links": [
             {
               "title": "Show the logs of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -493,7 +493,7 @@
           "links": [
             {
               "title": "Show the logs of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -583,7 +583,7 @@
           "links": [
             {
               "title": "Show the logs of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -628,7 +628,7 @@
           "links": [
             {
               "title": "Show the logs of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -725,7 +725,7 @@
           "links": [
             {
               "title": "Show the logs of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -770,7 +770,7 @@
           "links": [
             {
               "title": "Show the logs of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -815,7 +815,7 @@
           "links": [
             {
               "title": "Show the errors of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}&var-level=error"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}&var-level=error"
             }
           ]
         },
@@ -965,7 +965,7 @@
           "links": [
             {
               "title": "Show the logs of this job class",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },

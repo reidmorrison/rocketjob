@@ -29,6 +29,21 @@ class ObservabilityDashboardTest < Minitest::Test
       collect.call(dashboard)
     end
 
+    # The links of each panel, and of its fields, such as each job class of a chart.
+    let(:links) do
+      collect = lambda do |value|
+        case value
+        when Hash
+          value.flat_map { |key, item| key == "links" ? item : collect.call(item) }
+        when Array
+          value.flat_map { |item| collect.call(item) }
+        else
+          []
+        end
+      end
+      collect.call(dashboard["panels"])
+    end
+
     let(:metric_names) do
       RocketJob::Metrics.constants.
         map { |name| RocketJob::Metrics.const_get(name) }.
@@ -54,6 +69,19 @@ class ObservabilityDashboardTest < Minitest::Test
 
       assert_equal [RocketJob::Metrics.logger.name], scopes
       assert_equal [RocketJob::Metrics::SYSTEM], systems
+    end
+
+    # Rails Semantic Logger's Logs dashboard matches its `job` variable to the `job_class` named tag, which Rocket Job
+    # puts on every entry logged while a job runs, see RocketJob::Job#rocket_job_log_tags, and its `logger` variable
+    # only to the name of the logger of an entry.
+    it "links each job class to the entries logged while its jobs run" do
+      urls = links.map { |link| link["url"] }.grep(/__field\.labels\.job\b/)
+
+      refute_empty urls
+      urls.each do |url|
+        assert_match(/&var-job=\$\{__field\.labels\.job:percentencode\}(&|\z)/, url)
+        refute_match(/var-logger=/, url)
+      end
     end
 
     it "is listed with the dashboards of Semantic Logger, and lists them" do
