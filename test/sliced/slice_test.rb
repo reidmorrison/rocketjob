@@ -364,6 +364,80 @@ module Sliced
           assert_equal [["a", nil, 51, 51], ["b", nil, 52, 52], ["c", nil, 53, 53]], unprocessed(slice)
         end
 
+        it "yields each record again from the first once an attempt that held its changes did not commit them" do
+          slice.records = %w[a b c]
+          slice.hold_changes
+          slice.processing_at_record = 2
+
+          assert_predicate slice, :uncommitted?
+
+          slice.hold_changes
+
+          assert_equal [["a", nil, 1, 1], ["b", nil, 2, 2], ["c", nil, 3, 3]], unprocessed(slice)
+        end
+
+        it "runs a block once the changes of its attempt are committed" do
+          slice.records = %w[a b c]
+          ran           = []
+          slice.once_committed { ran << :at_once }
+
+          assert_equal [:at_once], ran
+
+          slice.hold_changes
+          slice.once_committed { ran << :held }
+
+          assert_equal [:at_once], ran
+
+          slice.commit_changes
+
+          assert_equal %i[at_once held], ran
+
+          slice.once_committed { ran << :after_commit }
+
+          assert_equal %i[at_once held after_commit], ran
+        end
+
+        it "never runs a block that waited for the commit of an attempt that did not commit" do
+          slice.records = %w[a b c]
+          ran           = []
+          slice.hold_changes
+          slice.once_committed { ran << :held }
+          slice.hold_changes
+          slice.commit_changes
+
+          assert_empty ran
+        end
+
+        it "holds no changes for an attempt without a record left to process, whose failure leaves it after its last" do
+          slice.records              = %w[a b c]
+          slice.processing_at_record = 4
+          slice.hold_changes
+
+          refute_predicate slice, :uncommitted?
+
+          ran = []
+          slice.once_committed { ran << :at_once }
+
+          assert_equal [:at_once], ran
+
+          slice.hold_changes
+
+          assert_empty unprocessed(slice)
+        end
+
+        it "resumes after the records that an attempt processed once it committed their changes" do
+          slice.records = %w[a b c]
+          slice.hold_changes
+          slice.processing_at_record = 2
+          slice.commit_changes
+
+          refute_predicate slice, :uncommitted?
+
+          slice.hold_changes
+
+          assert_equal [["b", nil, 2, 2], ["c", nil, 3, 3]], unprocessed(slice)
+        end
+
         it "stays on a record removed before it, as it is numbered by its place" do
           slice.records              = %w[a b c]
           slice.processing_at_record = 2

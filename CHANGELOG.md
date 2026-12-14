@@ -498,11 +498,16 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixes
 
-- A slice of a batch job that includes `RocketJob::Plugins::Transaction`, which processes each slice in one
-  transaction, is processed again from its first record once it failed, and the results of that attempt replace those
-  of the attempt that failed. Its retry resumed at the record that failed, although the transaction had rolled back
-  what the records before it changed, so their changes were lost. A slice whose server died during its transaction
-  is processed again from its first record too.
+- A slice of a batch job that includes `RocketJob::Plugins::Transaction`, which processes each slice in one transaction,
+  is processed again from its first record once its transaction rolled back, such as when a record raised, and the
+  results of that attempt replace those of the attempt that failed. Its retry resumed at the record that failed,
+  although the transaction had rolled back what the records before it changed, so their changes were lost. A slice whose
+  server died during its transaction is processed again from its first record too, while a slice that failed once its
+  transaction committed, such as in an `after_slice` callback that runs outside the transaction, is not, also once a
+  retry with no record left to process rolled back. With `RocketJob::Batch::Statistics`, the statistics of an attempt
+  whose transaction rolled back are not counted, so that its retry does not count them twice. A slice that Rocket Job 7
+  failed still resumes at the record that failed, since Rocket Job 7 did not save whether its transaction rolled back:
+  see the upgrade guide.
 - A Dirmon whitelist path that is an SFTP url with a user name, such as `sftp://acme@sftp.example.org/in`, or with a
   percent-encoded character, such as `my%20in`, admits the files within it. It compared the names as written with those
   of the files that IOStreams lists, without the user name and decoded, so Dirmon skipped every file that an entry found

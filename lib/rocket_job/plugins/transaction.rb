@@ -7,9 +7,10 @@ module RocketJob
     # If the perform raises an exception it will cause any database changes to be rolled back.
     #
     # For Batch Jobs the transaction is at the slice level so that the entire slice succeeds,
-    # or is rolled back. A slice that failed is therefore processed again from its first record,
-    # rather than from the record that failed, and the results of that attempt replace those of
-    # the attempt that failed.
+    # or is rolled back. A slice whose transaction rolled back is therefore processed again from
+    # its first record, rather than from the record that failed, and the results of that attempt
+    # replace those of the attempt that failed. A slice that fails once its transaction committed,
+    # such as in an after_slice callback that runs outside the transaction, is not processed again.
     #
     # Example:
     #   # Update User and create an Audit entry as a single database transaction.
@@ -53,12 +54,14 @@ module RocketJob
         ActiveRecord::Base.transaction(&)
       end
 
-      # An attempt that did not complete the slice, such as one whose record raised, or whose server died, left none of
-      # what its records changed behind, since its transaction rolled back, so every record of the slice is processed
-      # again, rather than only those after the records that it processed, see Sliced::Slice#rewind.
+      # Processes the slice within a transaction, whose changes last only once it commits, see
+      # Sliced::Slice#hold_changes: an attempt whose transaction rolled back, such as one whose record raised, or whose
+      # server died, left none of what its records changed behind, so the next attempt processes every record of the
+      # slice again, rather than only those after the records that it processed.
       def rocket_job_slice_transaction(&)
-        rocket_job_slice.rewind
+        rocket_job_slice.hold_changes
         rocket_job_transaction(&)
+        rocket_job_slice.commit_changes
       end
     end
   end

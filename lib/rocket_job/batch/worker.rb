@@ -180,7 +180,8 @@ module RocketJob
       # skipped, rather than passed to `#perform` as nil.
       #
       # Counts the records that it processed, see RocketJob::Metrics.slice_records, also when a record raises, since
-      # the results of those before it are kept, and its retry resumes after them.
+      # the results of those before it are kept, and its retry resumes after them, unless what they changed did not
+      # last, see Sliced::Slice#hold_changes: the retry then processes them again, which counts them again.
       def rocket_job_perform_slice(slice, &block)
         append = slice.partly_processed?
         record_number = slice.current_record_number if append

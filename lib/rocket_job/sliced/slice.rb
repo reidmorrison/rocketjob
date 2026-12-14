@@ -58,6 +58,13 @@ module RocketJob
       # This name of the worker that this job is being processed by, or was processed by
       field :worker_name, type: String
 
+      # Whether what the records of this slice changed, as an attempt processed them, lasts only once that attempt
+      # commits it, see #hold_changes: true from the start of such an attempt with a record left to process, such as one
+      # within a transaction, see RocketJob::Plugins::Transaction, until it commits, see #commit_changes, and saved with
+      # the failure of the slice when it did not, such as when its transaction rolled back, so that the next attempt
+      # processes every record again. nil otherwise.
+      field :uncommitted, type: Mongoid::Boolean
+
       # The id of the upload that inserted this slice, when its uploader named one, so that the slices of that upload
       # can be removed again, see RocketJob::Sliced::Input#delete_upload.
       field :upload_id, type: String
@@ -231,9 +238,46 @@ module RocketJob
 
       # Points this slice back at its first record, as before any attempt processed it, so that the next attempt
       # processes every record again, and the results that it stores replace those that an earlier attempt stored, see
-      # #partly_processed?. Such as when what the records changed was rolled back, see RocketJob::Plugins::Transaction.
+      # #partly_processed?. Such as when what the records changed did not last, see #hold_changes.
       def rewind
         self.processing_at_record = nil
+      end
+
+      # Starts an attempt whose changes last only once it commits them, see #commit_changes, such as one within a
+      # transaction, see RocketJob::Plugins::Transaction. When an earlier one did not commit, such as when its
+      # transaction rolled back, or its server died, nothing that its records changed is left, so this attempt processes
+      # every record again, from the first, see #rewind, rather than resuming after the records that it processed.
+      #
+      # An attempt without a record left to process holds no changes, such as the retry of a slice whose records an
+      # earlier attempt committed before it failed, such as in an after_slice callback outside the transaction: none of
+      # its records changes anything, so a failure within its transaction leaves the slice after its last record, rather
+      # than having the next attempt process every record again.
+      def hold_changes
+        rewind if uncommitted
+        self.uncommitted  = (true if current_index < size)
+        @committed_blocks = nil
+      end
+
+      # Ends the attempt that #hold_changes started, once what its records changed is committed, so that a failure after
+      # it, such as that of an after_slice callback that runs outside the transaction, processes none of them again.
+      # Then runs the blocks that waited for the commit, see #once_committed.
+      def commit_changes
+        self.uncommitted  = nil
+        blocks            = @committed_blocks
+        @committed_blocks = nil
+        blocks&.each(&:call)
+      end
+
+      # Runs the block once what the records of this attempt changed lasts: at once, unless the slice holds changes that
+      # are not committed, see #hold_changes, when #commit_changes runs it. An attempt that does not commit never runs
+      # it, since the next attempt processes the records again. Such as to add the statistics that the records gathered
+      # to those of the job, see RocketJob::Batch::Statistics. A slice saved with changes that were not committed holds
+      # them until an attempt commits, so an attempt that holds no changes of its own, such as once the job no longer
+      # includes RocketJob::Plugins::Transaction, never runs it either.
+      def once_committed(&block)
+        return yield unless uncommitted
+
+        (@committed_blocks ||= []) << block
       end
 
       def_instance_delegators :records, :size
