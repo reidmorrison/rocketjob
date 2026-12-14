@@ -517,6 +517,10 @@ job.upload do |writer|
 end
 ~~~
 
+A block that ends early with `break` keeps the records that it wrote, which are added to the job's
+`record_count` as when the block ends, and `upload` returns what `break` gives. When the block raises,
+`upload` removes the records that it wrote, and raises that error.
+
 Each record must serialize to BSON (`Hash`, `Array`, `String`, `Integer`, `Float`, `Regexp`,
 `Time`). In a category without a format it is read back as it is stored: a `Date` is stored as a
 `Time`, so it comes back as a `Time`. In the `:hash` and `:array` formats, and with a schema, a
