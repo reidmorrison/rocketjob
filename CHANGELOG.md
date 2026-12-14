@@ -275,7 +275,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   the previous one.
 - `bin/rails generate rocket_job:observability` adds a Rocket Job dashboard to the local observability stack that
   `bin/rails generate rails_semantic_logger:observability` writes, see
-  [Dashboard](https://rocketjob.reidmorrison.com/guide.html#dashboard).
+  [Dashboard](https://rocketjob.reidmorrison.com/guide.html#dashboard). Each job class on it links to the entries
+  logged while its jobs ran, by any logger, on the stack's Logs dashboard.
 - A batch job declares the contract of its main input category with `input_contract`, as a block of fields or an
   `IOStreams::Contract` class, and `#perform` receives a record of the contract for each record, such as
   `order.amount`, whatever the source: a file in any format, a query, a range, or the Hashes or Arrays of
@@ -465,6 +466,16 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixes
 
+- A continuable Active Job job (`ActiveJob::Continuable`, Active Job 8.1) runs all of its steps in one run where the
+  application assigns the adapter as a class, as in
+  `config.active_job.queue_adapter = ActiveJob::QueueAdapters::RocketJobAdapter`. Previously the class did not answer
+  `stopping?`, which Active Job asks the adapter at each checkpoint, such as before each step after the first, so each
+  run did one step, or advanced a step's cursor once, and queued a new job for the rest.
+- The example in `RocketJob::Railtie` sets `include_filter` and `exclude_filter` to regular expressions, and
+  `where_filter` to a Hash, from the Strings that Secret Config holds, as `RocketJob::Config` expects them and as the
+  `rocketjob` command builds them. Previously it assigned the Strings: copied as written, a String `include_filter`
+  matched only a job class named exactly as the setting, so the server ran no jobs, and a String `where_filter` raised
+  `ArgumentError` ("Argument must be a Hash") at the first poll of each worker, which stopped every worker thread.
 - A job that ran before, such as one that failed and was retried, and that is then paused while queued, resumes to
   `queued`. It went straight to `running`, as a job paused while it ran does, with no worker to run it, and stayed
   there. Pausing a queued job now clears its `started_at`, as `requeue` does. A job that v7 paused this way still
