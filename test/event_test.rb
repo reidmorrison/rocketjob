@@ -191,6 +191,48 @@ class EventTest < Minitest::Test
 
           assert_predicate RocketJob::Event.collection, :capped?
         end
+
+        # MongoDB raises NamespaceExists for a collection created at the same time with other options.
+        it "goes on when another server creates the collection at the same time" do
+          RocketJob::Event.create_capped_collection(size: 1024 * 1024)
+          # As though another server, of another size, created it after this one found that it did not exist.
+          RocketJob::Event.stub(:collection_exists?, false) do
+            RocketJob::Event.create_capped_collection
+          end
+
+          assert_predicate RocketJob::Event.collection, :capped?
+        end
+
+        it "converts the collection to capped when a published event creates it at the same time" do
+          # Inserting an event creates a collection that is not capped.
+          RocketJob::Event.create!(name: "/rocket_job/server", action: :seed)
+          RocketJob::Event.stub(:collection_exists?, false) do
+            RocketJob::Event.create_capped_collection
+          end
+
+          assert_predicate RocketJob::Event.collection, :capped?
+        end
+      end
+
+      describe ".tail_capped_collection" do
+        it "goes on listening on a collection that holds no event yet, as on a new database" do
+          RocketJob::Event.create_capped_collection
+          received = Queue.new
+          RocketJob::Event.stub(:poll_interval, 0.01) do
+            listener = Thread.new do
+              RocketJob::Event.tail_capped_collection(Time.now.utc - 1) { |event| received << event }
+            end
+
+            refute listener.join(0.2), "Expected the listener to go on listening"
+
+            RocketJob::Event.create!(name: "EventTestRecorder", action: :hello)
+
+            assert_equal "EventTestRecorder", received.pop(timeout: 5)&.name
+          ensure
+            listener&.kill
+            listener&.join
+          end
+        end
       end
     end
 
