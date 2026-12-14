@@ -305,42 +305,74 @@ the category's schema, and the download writes the header row once, rather than 
 rendering each result as a line:
 
 * `#perform` returns a Hash, or, with a schema, an Array of the values of its fields, in order. Any
-  other result, such as a String, raises `ArgumentError`, which fails the slice, as does an Array
-  without a schema.
+  other result, such as a String, raises `ArgumentError`, which fails the slice, where v7 raised
+  `IOStreams::Errors::TypeMismatch` for a String, and treated a blank one as `nil`. An Array without
+  a schema raises too.
 * A `nil` that the category keeps, with `nils: true`, is written as an empty row, such as `,` in CSV,
   where v7 wrote a blank line.
+* A `Time` is written in ISO 8601, with all of its fraction of a second, and none for a whole second,
+  such as `2026-10-13T09:30:00.123456Z` or `2026-10-13T09:30:00Z`. Without a schema, v7 wrote
+  `2026-10-13 09:30:00 UTC` to CSV, PSV and fixed width output, and three digits of the fraction to
+  JSON, such as `2026-10-13T09:30:00.000Z`. Check that what reads the files accepts it, or return the
+  text that it expects, such as `time.utc.strftime("%Y-%m-%d %H:%M:%S UTC")`.
 * `Category::Output#render` and `#render_header` are removed. `#header_line` returns the header row.
 
 Output that v7 wrote is still downloaded line for line.
 
-### A range adds the number of its integers to record_count
+### Uploading a range of integers
 
-Uploading a range of integers, such as `upload(200..421)`, returns, and adds to `record_count`, the
-number of integers in it, 222, where v7 returned the number of ranges, one for each slice of
-`slice_size` integers, 3. Each slice still holds one `[first_id, last_id]` record. So
-`percent_complete` follows the ranges as they are processed, where it stayed 0 until the job
-completed, and what reads `record_count` counts the integers too: `RocketJob::Batch::LowerPriority`
-lowers the priority of such a job by one for each `lower_priority_count` integers, rather than ranges,
-and the `records_per_hour` of its `status` is the integers processed per hour. Change code that reads
-the count that `upload` returns, or `record_count`, as the number of ranges.
+* Uploading a range, such as `upload(200..421)`, returns, and adds to `record_count`, the number of
+  integers in it, 222, where v7 returned the number of ranges, one for each slice of `slice_size`
+  integers, 3. Each slice still holds one `[first_id, last_id]` record. So `percent_complete` follows
+  the ranges as they are processed, where it stayed 0 until the job completed, and what reads
+  `record_count` counts the integers too: `RocketJob::Batch::LowerPriority` lowers the priority of
+  such a job by one for each `lower_priority_count` integers, rather than ranges, and the
+  `records_per_hour` of its `status` is the integers processed per hour. Change code that reads the
+  count that `upload` returns, or `record_count`, as the number of ranges.
+* A range that excludes its end, such as `upload(200...421)`, does not upload that end, where v7
+  uploaded it, as if the range were `200..421`. Write `200..421` where the end is to be processed.
+* A range without an end or a beginning, such as `200..`, raises `ArgumentError`, where v7 raised
+  `RangeError`.
 
-### Fixed width files are read and written as ASCII
+### Text is read as UTF-8, and fixed width files as ASCII
+
+IOStreams 3.0 reads the text of each file that is uploaded as UTF-8, and removes a UTF-8 byte order
+mark at its start, as v7.3 already read a file without a format, or with a schema:
+
+* A file in a format without a schema, such as CSV, keeps its characters that are not ASCII, such as
+  `José`, where v7 removed them. Code that expects only ASCII, such as a system that rejects other
+  characters, now receives them. To keep removing them, read the file as ASCII, such as
+  `job.upload(IOStreams.path("people.csv").encoding("US-ASCII"))`.
+* A character that is not valid in the file's encoding is removed from a tabular format, such as CSV,
+  also with a schema, where v7.1 to v7.3 raised `IOStreams::Errors::InvalidEncoding` with one. Set the
+  input category's `invalid_characters: :raise` to keep rejecting such a file.
+* A spreadsheet (`.xlsx` or `.xlsm`) or a Parquet file is not text, so its rows are read as IOStreams
+  gives them, without the category's `encoding`, the removal of non-printable characters, or its
+  `invalid_characters`. So a tab in a cell of a spreadsheet uploaded into a category with a format is
+  kept, where v7 removed it.
 
 IOStreams 3.0 reads and writes the fixed width format as ASCII, since most fixed width files are
 written by programs whose sizes count bytes, such as those on a mainframe:
 
 * A fixed width file with a character that is not ASCII raises `IOStreams::Errors::InvalidEncoding`
-  when it is uploaded, and nothing is uploaded, where v7 turned each byte of such a character into a
-  space. Set the file's encoding, such as the input category's `encoding: "ISO-8859-1"`, or `"IBM037"`
-  for EBCDIC, or set it on the path, such as `encoding("UTF-8")` when its sizes count UTF-8
-  characters, or `encoding(replace: " ")` to replace such characters with spaces, as v7 did.
+  when it is uploaded, and nothing is uploaded. v7 turned each byte of such a character into a space,
+  or, with a schema, read the file as UTF-8. Set the file's encoding, such as the input category's
+  `encoding: "ISO-8859-1"`, or `"IBM037"` for EBCDIC, or `"UTF-8"` when its sizes count UTF-8
+  characters, as a schema did in v7, or set `encoding(replace: " ")` on the path to replace such
+  characters with spaces, as a layout did.
 * Fixed width output with a value that is not ASCII raises `Encoding::UndefinedConversionError` when
   it is downloaded, where v7 wrote it as UTF-8, so a line with such a character was longer, in bytes,
   than its layout. Set the output category's `encoding`, such as `"ISO-8859-1"`, or the encoding of
   the download path, such as `IOStreams.path("people.txt").encoding(replace: " ")`.
 * Output that the `:bz2` and `:encrypted_bz2` serializers write is converted to the output category's
   `encoding`, or to ASCII for fixed width, when each slice is written, so a value that is not ASCII
-  fails its slice. Set the output category's `encoding`.
+  fails its slice. Set the output category's `encoding`. An encoding set on the download path of such
+  output raises `ArgumentError`, where v7 converted the compressed data.
+* A fixed width category reads and writes by its schema, since v8 removes `format_options`. A value
+  that is not of the type of its field, such as `N/A` in an `integer` field, fails its record with
+  `IOStreams::Errors::InvalidValue`, where a layout read it as `0`, or as the number that its leading
+  digits make, and writing a fraction to an `integer` field fails the slice, where a layout truncated
+  it. See [Replace format_options with a schema](#replace-format_options-with-a-schema).
 
 ### Dirmon only skips the files in its archive directory
 
