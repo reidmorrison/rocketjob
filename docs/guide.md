@@ -134,7 +134,7 @@ rest of this guide, and the [web interface](mission_control.html), easier to fol
 | `running`   | A worker is currently processing the job.
 | `completed` | Finished successfully. This is an end state. By default the job is then destroyed (see [Retention](#retention)).
 | `failed`    | Raised an exception. Retained so it can be retried or aborted.
-| `paused`    | Temporarily halted. Only [batch jobs](batch.html) (and jobs paused before they start) can be paused and later resumed.
+| `paused`    | Temporarily halted, until resumed or aborted. Any job can be paused while `queued`; only [batch jobs](batch.html), and classes that set `self.pausable = true`, while `running`.
 | `aborted`   | Cancelled and cannot be resumed. This is an end state.
 
 The transitions between these states are `start`, `complete`, `fail`, `retry`, `pause`, `resume`,
@@ -1262,6 +1262,7 @@ Lifecycle (state transition) callbacks, one pair per [state transition](#the-job
 * `before_pause` / `after_pause`
 * `before_resume` / `after_resume`
 * `before_abort` / `after_abort`
+* `before_requeue` / `after_requeue`
 
 Send an email when a job starts, completes, fails, or aborts, with an
 [Action Mailer](https://guides.rubyonrails.org/action_mailer_basics.html) mailer:
