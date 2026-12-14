@@ -48,7 +48,7 @@ module Extensions
           end
         end
 
-        it "returns a stored url whose scheme IOStreams does not know from a field of type IOStreams::Path, whose extensions can be read" do
+        it "returns a stored url whose scheme IOStreams does not know as stored from a field of type IOStreams::Path, which is shown as not a valid path" do
           category           = RocketJob::Category::Input.new
           category.file_name = "foo://host/in/data.csv"
 
