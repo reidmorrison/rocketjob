@@ -30,12 +30,20 @@ module RocketJob
         #   upload_id: [String]
         #     The id of this upload, which each slice holds, see Slice#upload_id.
         #     Default: nil
+        #
+        # The slices that are left are stored once the block returns, also when it breaks out early. When it raises,
+        # they are not, and its error is raised, rather than one of storing the records that it wrote before it.
         def self.collect(data_store, **args)
           writer = new(data_store, **args)
-          yield(writer)
+          begin
+            yield(writer)
+          rescue Exception
+            raised = true
+            raise
+          ensure
+            writer.flush unless raised
+          end
           writer.record_count
-        ensure
-          writer&.flush
         end
 
         def initialize(data_store, slice_size: nil, slice_batch_size: nil, upload_id: nil)
@@ -76,12 +84,15 @@ module RocketJob
           self
         end
 
+        # Stores the batch of slices, see #save_slice, with the slice being written, unless it is empty. The batch is
+        # cleared before it is stored, so that slices that cannot be stored are not stored again with the next batch.
         def flush
           if @slice_batch_size
             @batch << @slice if @slice.size.positive?
-            save_slices(@batch) { @data_store.insert_many(@batch) }
+            batch        = @batch
             @batch       = []
             @batch_count = 0
+            save_slices(batch) { @data_store.insert_many(batch) }
           elsif @slice.size.positive?
             save_slices([@slice]) { @data_store.insert(@slice) }
           end
