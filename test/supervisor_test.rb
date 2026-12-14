@@ -217,15 +217,30 @@ class SupervisorTest < Minitest::Test
         assert_predicate server.reload, :running?
       end
 
-      it "rescues unexpected exceptions" do
-        stub_run_environment do
-          supervisor.stub(:supervise_pool, -> { raise "boom" }) do
-            # Should rescue the exception internally rather than propagating it.
-            supervisor.run
-          end
-        end
+      describe "when an unexpected exception occurs" do
+        include SemanticLogger::Test::Minitest
 
-        assert_predicate server.reload, :running?
+        it "stops the workers as a shutdown does, logs the exception and raises it" do
+          stop_called = false
+          error       = nil
+          events      = semantic_logger_events(silence: :error) do
+            stub_run_environment do
+              supervisor.stub(:supervise_pool, -> { raise "boom" }) do
+                supervisor.stub(:stop!, -> { stop_called = true }) do
+                  # So that the rocketjob command exits with a failure status.
+                  error = assert_raises(RuntimeError) { supervisor.run }
+                end
+              end
+            end
+          end
+
+          assert_equal "boom", error.message
+          assert stop_called, "Expected stop! to stop the workers"
+          logged = events.find { |event| event.level == :error }
+
+          assert_equal "RocketJob::Server is stopping due to an exception", logged.message
+          assert_same error, logged.exception
+        end
       end
     end
 

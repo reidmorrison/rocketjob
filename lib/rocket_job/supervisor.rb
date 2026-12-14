@@ -47,6 +47,10 @@ module RocketJob
       logger.info("Server has been destroyed. Going down hard!")
     rescue Exception => e
       logger.error("RocketJob::Server is stopping due to an exception", e)
+      # Let the workers finish their jobs before .run destroys the server, which requeues them, and raise the exception
+      # so that the rocketjob command exits with a failure status.
+      stop!
+      raise
     ensure
       observers&.each(&:remove)
       event_listener&.kill
