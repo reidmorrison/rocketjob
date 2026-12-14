@@ -12,6 +12,9 @@ module RocketJob
 
     ALL_EVENTS = "*".freeze
 
+    # MongoDB OperationFailure code when the collection to create exists already, see .create_new_collection.
+    NAMESPACE_EXISTS = 48
+
     # MongoDB OperationFailure codes that are safe to ignore when concurrently
     # creating the polling collection and its TTL index:
     #   48 NamespaceExists, 85 IndexOptionsConflict, 86 IndexKeySpecsConflict.
@@ -39,6 +42,8 @@ module RocketJob
     self.listener_strategy = :capped
 
     # Polling strategy: seconds to wait between polls for new events.
+    # Also the seconds that the capped strategy waits before it tails the collection again while it holds no event,
+    # see .tail_capped_collection.
     class_attribute :poll_interval, instance_accessor: false
     self.poll_interval = 1
 
@@ -130,14 +135,22 @@ module RocketJob
       raise(e)
     end
 
-    # Create the capped collection only if it does not exist.
+    # Create the capped collection only if it does not exist, or convert the collection to a capped one when it is not.
     # Drop the collection before calling this method to re-create it.
     def self.create_capped_collection(size: capped_collection_size)
-      if collection_exists?
-        convert_to_capped_collection(size) unless collection.capped?
-      else
-        collection.client[collection_name, {capped: true, size: size}].create
-      end
+      create_new_collection(capped: true, size: size) unless collection_exists?
+      # Also when another process created the collection, see .create_new_collection, such as by publishing an event.
+      convert_to_capped_collection(size) unless collection.capped?
+    end
+
+    # Creates the collection with the supplied options, unless another process created it since this one found that it
+    # did not exist, such as another server that started at the same time, or one that published an event, whose
+    # insert creates a collection that is not capped. MongoDB then raises NamespaceExists, unless it was created with
+    # the same options.
+    def self.create_new_collection(**options)
+      collection.client[collection_name, options].create
+    rescue Mongo::Error::OperationFailure => e
+      raise(e) unless e.code == NAMESPACE_EXISTS
     end
 
     @load_time   = Time.now.utc
@@ -150,20 +163,25 @@ module RocketJob
     end
 
     def self.tail_capped_collection(time)
-      with(socket_timeout: long_poll_seconds + 10) do
-        filter = {created_at: {"$gt" => time}}
-        collection.
-          find(filter).
-          await_data.
-          cursor_type(:tailable_await).
-          max_await_time_ms(long_poll_seconds * 1000).
-          sort("$natural" => 1).
-          each do |doc|
-          event = Mongoid::Factory.from_db(Event, doc)
-          # Recovery will occur from after the last message read
-          time = event.created_at
-          yield(event)
+      loop do
+        with(socket_timeout: long_poll_seconds + 10) do
+          filter = {created_at: {"$gt" => time}}
+          collection.
+            find(filter).
+            await_data.
+            cursor_type(:tailable_await).
+            max_await_time_ms(long_poll_seconds * 1000).
+            sort("$natural" => 1).
+            each do |doc|
+            event = Mongoid::Factory.from_db(Event, doc)
+            # Recovery will occur from after the last message read
+            time = event.created_at
+            yield(event)
+          end
         end
+        # The cursor ended without an error, as MongoDB ends a tailable cursor at once on a collection that holds no
+        # event yet, such as on a new database. So tail the collection again, from after the last event read.
+        sleep(poll_interval)
       end
     rescue Mongo::Error::SocketError, Mongo::Error::SocketTimeoutError, Mongo::Error::OperationFailure, Timeout::Error => e
       logger.info("Creating a new cursor and trying again: #{e.class.name} #{e.message}")
