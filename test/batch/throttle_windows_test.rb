@@ -141,10 +141,30 @@ module Batch
         end
 
         it "stops outside secondary window when primary schedule is nil" do
-          time = Time.parse("2020-06-08 10:00:00 -0400") # Monday
+          job.primary_schedule = nil
+          time                 = Time.parse("2020-06-08 10:00:00 -0400") # Monday
 
           stub_time_now(time) do
             assert job.send(:throttle_windows_exceeded?)
+          end
+        end
+
+        it "runs during secondary window when primary schedule is nil" do
+          job.primary_schedule = nil
+          time                 = Time.parse("2020-06-13 1:00:00 -0400") # Saturday
+
+          stub_time_now(time) do
+            refute job.send(:throttle_windows_exceeded?)
+          end
+        end
+
+        it "runs without a window" do
+          job.primary_schedule   = nil
+          job.secondary_schedule = nil
+          time                   = Time.parse("2020-06-08 10:00:00 -0400") # Monday
+
+          stub_time_now(time) do
+            refute job.send(:throttle_windows_exceeded?)
           end
         end
       end
