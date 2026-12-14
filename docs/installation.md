@@ -324,6 +324,11 @@ From inside the `standalone` directory:
 bundle exec rocketjob
 ~~~
 
+Without Rails, the server requires the gems of the `Gemfile` that are in no group, and those of the
+group of its environment, such as `development`, as a Rails application does, and then loads every
+file under `jobs`. A gem that cannot be loaded as the server starts stops it from starting: mark such
+a gem `require: false` in the `Gemfile`, and require it in the code that uses it.
+
 ### 6. Queue a job
 
 Open another console (`bundle exec irb`) and queue the job:
