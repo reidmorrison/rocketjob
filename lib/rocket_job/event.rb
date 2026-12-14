@@ -60,8 +60,10 @@ module RocketJob
     self.poll_look_back_seconds = 10
 
     # Polling strategy: seconds an event is retained before a TTL index removes it.
-    # A listener reads only the events created after it started, so this only needs to exceed the longest time for
-    # which its polls can fail, such as in a failover, after which it reads the events created in the meantime.
+    # It only needs to exceed the longest time for which a running listener cannot reach the database, such as in a
+    # failover: once its polls succeed again, see .poll_collection, it reads the events created in the meantime that
+    # are still retained. A server that restarts never reads the events created before it started: its listener starts
+    # from the time that its process loaded this class, see .listener.
     #
     # Default: 1 hour.
     class_attribute :event_retention_seconds, instance_accessor: false
@@ -96,7 +98,7 @@ module RocketJob
     # this particular subscription
     #
     # Example:
-    # def MySubscriber
+    # class MySubscriber
     #   include RocketJob::Subscriber
     #
     #   def hello

@@ -23,7 +23,9 @@ module RocketJob
           @event.set
         end
 
-        # Returns [true|false] whether the shutdown indicator was set before the timeout was reached
+        # Waits until an event occurs, see .event!, such as a shutdown, or the timeout passes, and then clears the event
+        # so that the next call waits again.
+        # Returns [true] always: ask .shutdown? whether a shutdown was requested.
         def self.wait_for_event(timeout = nil)
           @event.wait(timeout)
           @event.reset

@@ -4,7 +4,7 @@ module RocketJob
   # Mix-in to publish and subscribe to events.
   #
   # Example:
-  # def MySubscriber
+  # class MySubscriber
   #   include RocketJob::Subscriber
   #
   #   def hello
