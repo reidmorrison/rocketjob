@@ -498,6 +498,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixes
 
+- A slice of a batch job that includes `RocketJob::Plugins::Transaction`, which processes each slice in one
+  transaction, is processed again from its first record once it failed, and the results of that attempt replace those
+  of the attempt that failed. Its retry resumed at the record that failed, although the transaction had rolled back
+  what the records before it changed, so their changes were lost. A slice whose server died during its transaction
+  is processed again from its first record too.
 - A Dirmon whitelist path that is an SFTP url with a user name, such as `sftp://acme@sftp.example.org/in`, or with a
   percent-encoded character, such as `my%20in`, admits the files within it. It compared the names as written with those
   of the files that IOStreams lists, without the user name and decoded, so Dirmon skipped every file that an entry found
