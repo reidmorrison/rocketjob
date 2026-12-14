@@ -75,8 +75,9 @@ rest of the cluster (the `rocketjob` and `rocketjob_slices` clients) so that it 
 writes the same jobs and slices. See [Installation](installation.html) for the Mongoid
 setup.
 
-Because it only needs `railties` and not a full Rails stack, Mission Control can be mounted
-into a minimal app dedicated to operations. It exposes destructive actions (aborting jobs,
+Mission Control needs `railties` and an asset pipeline, `sprockets-rails` or `propshaft`, to
+serve its stylesheets and scripts, rather than a full Rails stack, so it can be mounted into a
+minimal app dedicated to operations. It exposes destructive actions (aborting jobs,
 stopping servers, editing slice data), so put it behind your own authentication and
 authorization before exposing it outside a trusted network. The next section covers the
 built-in authorization.
@@ -107,8 +108,8 @@ before tuning the rules:
 
 #### The default roles
 
-Mission Control defines seven roles over the `RocketJob::Job`, `RocketJob::DirmonEntry`,
-`RocketJob::Server`, and `RocketJob::Worker` documents:
+Mission Control defines seven roles over jobs (`RocketJob::Job`), Dirmon entries
+(`RocketJob::DirmonEntry`), servers (`RocketJob::Server`), and workers (`RocketJob::Worker`):
 
 | Role | Grants |
 | --- | --- |
@@ -117,7 +118,7 @@ Mission Control defines seven roles over the `RocketJob::Job`, `RocketJob::Dirmo
 | `operator` | Stop, kill, pause, resume, and destroy servers; destroy zombies; request thread dumps. |
 | `manager` | Edit, pause, resume, retry, abort, fail, update, and run jobs now. |
 | `dirmon` | Create, edit, update, copy, replicate, enable, and disable Dirmon entries. |
-| `user` | Edit, pause, resume, retry, abort, and update jobs, but only the user's own jobs (where the job's `login` matches). |
+| `user` | Edit, pause, resume, retry, abort, and update jobs, but only the user's own jobs: those of a job class that defines `login`, where it matches the user's. |
 | `view` | Read-only access to jobs, Dirmon entries, servers, and workers. |
 
 Roles are **hierarchical**. They are ordered from most to least privileged (`admin`,
@@ -126,8 +127,11 @@ every role below it. So an `admin` can do everything, a `manager` also gets `dir
 and `view` permissions, and a `view` user gets read-only access and nothing more.
 
 The `user` role is special: its permissions are scoped by a `login`, so a user granted that
-role can only act on jobs whose `login` matches their own. Supply the current user's login
-from the configuration callback described below.
+role can only act on jobs whose `login` matches their own. `RocketJob::Job` has no `login`
+field, so the role only applies to the job classes that define one, such as
+`field :login, type: String`, which the application sets to the login of the user that the job
+belongs to. Supply the current user's login from the configuration callback described below:
+without one, the role matches every such job whose `login` is nil.
 
 **When no authorization is configured, every request is treated as a full `admin`.** This
 keeps development friction-free, and makes wiring up your own authorization an opt-in step.
@@ -150,30 +154,49 @@ RocketJobMissionControl::Engine.config.rocket_job_mission_control.authorization_
 
 The callback:
 
-* Returns a hash with `roles` (an array of role names from the table above) and, optionally,
-  a `login` used to scope the `user` role.
-* Is evaluated in the controller instance (`instance_exec`), so it can read `session`,
-  `request`, and any `current_user`-style helper your authentication layer provides. This is
-  how per-request, per-user roles are computed.
-* Returning an empty `roles` array grants no permissions (read nothing, do nothing), which is
-  the safe default for an unauthenticated request.
+* Returns a hash with `roles`, an array of role names from the table above as Symbols, such as
+  `[:manager, :dirmon]`, and, optionally, a `login` used to scope the `user` role.
+* Is evaluated in Mission Control's controller instance (`instance_exec`), which inherits from
+  `ActionController::Base`, not from the host application's `ApplicationController`. So it can
+  read `session`, `request`, and a helper that your authentication gem adds to every
+  controller, but not one that is defined only in `ApplicationController`. This is how
+  per-request, per-user roles are computed.
+* Returning an empty `roles` array still grants read-only access, since the shipped policy
+  gives the `view` role to every request: it can read every job, Dirmon entry, server, and
+  worker. So authenticate in the host application, and reject an unauthenticated request
+  before it reaches the engine, such as with a constraint around its `mount` in `routes.rb`.
 
-Supplying an unknown role name raises an `ArgumentError`, so typos surface immediately rather
-than silently granting or denying access.
+Supplying an unknown role name, or a role name as a String, such as `"manager"`, raises an
+`ArgumentError`, so typos surface immediately rather than silently granting or denying access.
 
 To change the permissions themselves rather than who receives which role, supply your own
-policy class. Define a class that includes `AccessGranted::Policy` (subclassing the shipped
-`RocketJobMissionControl::AccessPolicy` is the easiest starting point) and point the engine
-at it:
+policy class, which includes `AccessGranted::Policy`, and point the engine at it. Its
+`configure` method defines every role itself, without calling `super`, since access-granted
+raises `AccessGranted::DuplicateRole` when a shipped role is defined again. Use the role names
+from the table above, since the callback can only return those, and give each role the
+condition `{name: true}`, such as `{manager: true}`, so that it applies only to a user granted
+that role, or one above it. A role without a condition applies to every request, as the
+shipped `view` role does. Start from a copy of the shipped
+[`RocketJobMissionControl::AccessPolicy`](https://github.com/reidmorrison/rocketjob_mission_control/blob/main/app/models/rocket_job_mission_control/access_policy.rb):
 
 ~~~ruby
-class MyAccessPolicy < RocketJobMissionControl::AccessPolicy
-  def configure
-    super # keep the built-in roles, then add or override below
+class MyAccessPolicy
+  include AccessGranted::Policy
 
-    role :auditor do
-      can :read, RocketJob::Job
+  def configure
+    role :admin, {admin: true} do
+      can %i[create destroy], RocketJob::Job
+      can :destroy, RocketJob::DirmonEntry
     end
+
+    # The editor and operator roles of the shipped policy go here.
+
+    # A manager can retry or abort a job, but not edit it.
+    role :manager, {manager: true} do
+      can %i[pause resume retry abort fail run_now], RocketJob::Job
+    end
+
+    # The dirmon, user, and view roles of the shipped policy go here.
   end
 end
 
@@ -189,7 +212,8 @@ shipped policy is all a custom policy needs.
 
 ### Monitoring jobs
 
-The interface opens on the list of running jobs, newest first. Each entry shows:
+The interface opens on the list of running jobs, highest priority first, and then oldest
+first. Each entry shows:
 
 * The class name of the job.
 * An icon indicating the job's state.
@@ -197,7 +221,7 @@ The interface opens on the list of running jobs, newest first. Each entry shows:
     * **Completed:** how long the job took to run.
     * **Queued:** how long it has been waiting.
     * **Running:** how long it has been processing.
-    * **Failed or aborted:** how long it ran before it stopped.
+    * **Paused, failed or aborted:** how long ago it stopped.
 * For running jobs, a progress bar showing percent complete.
 
 Jobs are grouped by state, each on its own tab in the left sidebar:
@@ -252,18 +276,20 @@ active, failed, and completed slices at a glance.
 
 The available actions are:
 
-* **Retry** restarts a failed job from where it left off. For [batch jobs](batch.html) only
-  the unprocessed and failed slices are run again, so retrying a large job does not reprocess
-  records that already succeeded.
-* **Pause** temporarily stops a running or queued job; it resumes only when **Resume** is
-  selected. Batch jobs can be paused mid-flight because they are pre-empted between slices.
-  A simple (non-batch) job is only checked between runs, so pausing one does not interrupt a
-  `#perform` that is already in progress.
+* **Retry** runs a failed job again. A simple job runs `#perform` again from the start, while a
+  [batch job](batch.html) picks up where it left off: only the unprocessed and failed slices are
+  run again, so retrying a large job does not reprocess records that already succeeded.
+* **Pause** temporarily stops a queued or running job; it resumes only when **Resume** is
+  selected. Any queued job can be paused. A running batch job can be paused mid-flight, since
+  it is pre-empted between slices, but not while its `before_batch` or `after_batch` callbacks
+  run. A running simple job can be paused only when its class sets `self.pausable = true`, and
+  pausing it does not interrupt a `#perform` that is already in progress.
 * **Resume** continues a paused job.
 * **Fail** stops a running or queued job and marks it failed. A failed job can be retried
   later.
 * **Abort** stops a running or queued job permanently; an aborted job cannot be retried.
-  Aborting or failing a batch job cleans up its input and output slice collections.
+  Aborting or destroying a batch job drops its input and output slices, while failing one keeps
+  them, so that it can be retried.
 * **Destroy** removes the job from the system entirely.
 
 A failed job shows the captured exception so the cause can be diagnosed before retrying. The
@@ -287,12 +313,13 @@ slice failed for the same reason or for several different ones.
 
 Select an exception class to open its detail page. It shows the class name, message, and the
 record number that triggered the failure, along with the backtrace (with a **Full Backtrace**
-toggle for the complete stack). The arrows at the top step through the other failed
-exceptions on the job.
+toggle for the complete stack). The arrows at the top step through the other failed slices
+whose exception is of the same class.
 
 ![Exception detail](images/rjmc/job/exception.png "A single exception with backtrace")
 
-Select **View Slice** to see the actual records in the failed slice. The record that raised
+To see the actual records in a failed slice, select **View Slice** beside its exception class
+in the job page's **Exceptions** table, which needs the `editor` role. The record that raised
 the exception is highlighted, and every record has an **Edit** button.
 
 ![View slice](images/rjmc/job/view_slice.png "The records in a failed slice")
@@ -312,9 +339,10 @@ succeeded.
 ### Monitoring workers
 
 The **Workers** view lists every active worker across the cluster and the job each one is
-currently processing. Each row shows the worker name (in `hostname:pid:worker-NNN` form), the
-job class it is running (linked to that job), the job's description, and how long the worker
-has been on its current work. It is the quickest way to see whether the cluster is busy and
+currently processing. Each row shows the worker name (such as `host:1234:3`: the host name and
+process id of its server, then the worker's number), the server and its state, the job class it
+is running (linked to that job), the job's description, and how long the worker has been on its
+current work. It is the quickest way to see whether the cluster is busy and
 where its capacity is going right now.
 
 ![Active workers](images/rjmc/workers.png "Active workers and the jobs they are running")
@@ -334,11 +362,13 @@ current and maximum worker counts, when the server started, and when it last che
 
 Servers can be controlled from here without shell access to the hosts:
 
-* **Pause** / **Resume** an individual server to stop or restart it pulling new work.
-* **Stop** an individual server to shut it down gracefully.
-* **Pause All**, **Resume All**, and **Stop All** apply the same actions to every server at
-  once, which is useful for draining the cluster before a deploy and bringing it back
-  afterward.
+* **pause** / **resume** on a server's row stop or restart it pulling new work.
+* **stop** on a server's row shuts it down gracefully.
+* The **Pause**, **Resume**, and **Stop** buttons above the list apply the same actions to every
+  server at once, after a confirmation that asks about ALL servers, which is useful for
+  draining the cluster before a deploy and bringing it back afterward. **Kill** stops every
+  server, killing the workers that have not stopped within a few seconds, and
+  **Destroy zombies** removes every zombie server, see below.
 
 These actions are delivered to the servers over Rocket Job's MongoDB-backed
 [pub/sub mechanism](events.html), so they take effect across every process in the cluster
@@ -355,8 +385,8 @@ its process was terminated abnormally rather than shut down gracefully, is flagg
 Zombies matter because a job that was being processed by a server that died would otherwise
 sit stalled. Rocket Job's `HousekeepingJob` watches for zombie servers and re-queues any jobs
 they were processing so another worker can pick them up. You can also clear them by hand:
-**Destroy zombies** removes all of them at once, or use the per-row action to destroy a
-single one.
+**Destroy zombies** removes all of them at once. A server in the stopping state also has a
+**destroy** action on its row, which removes that one server.
 
 ### Managing directory monitors
 
@@ -365,17 +395,20 @@ directory monitor. A Dirmon entry watches a path pattern and starts a job whenev
 file appears, so the files and schedules a system reacts to can be changed from the web UI
 without a code deploy.
 
-The **Directory Monitoring** view lists every entry with its name, job class, and the file
-pattern it watches. Entries are grouped in the sidebar by state (pending, enabled, failed,
-disabled), and each entry's name is colored and icon-tagged by its state.
+The **Directory Monitoring** link opens the list of enabled entries, with the name, job class,
+and file pattern of each. The sidebar lists the entries by state (pending, enabled, failed,
+disabled), and **All** lists every entry. Each entry's name is colored and icon-tagged by its
+state.
 
 ![All Dirmon entries](images/rjmc/dirmon/all.png "All Dirmon entries")
 
-Select **Create** to add a new entry. At minimum an entry needs a name, the job class to
-start, and a pattern (a glob such as `input_files/orders/*.{csv,txt}`) identifying the files
-to watch. An optional archive directory tells Rocket Job where to move each file after it has
-been queued. The **properties** button reveals the job's own fields so their default values
-can be set on the entry.
+Select **Create** to add a new entry. An entry needs the job class to start, a pattern (a glob
+such as `input_files/orders/*.{csv,txt}`) identifying the files to watch, and an archive
+directory, `archive` by default, where Rocket Job moves each file before it creates the job for
+it, so that the file is not picked up again. A file whose job cannot be started is left where it
+was found. The name identifies the entry in the lists, and, like the pattern, must be unique.
+The **properties** button reveals the job's own fields so their default values can be set on
+the entry.
 
 ![Create a Dirmon entry](images/rjmc/dirmon/create.png "Creating a Dirmon entry")
 
