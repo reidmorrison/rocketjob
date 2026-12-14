@@ -21,7 +21,7 @@ module RocketJob
         field :cron_singleton, type: Mongoid::Boolean, default: true, class_attribute: true, user_editable: true,
 copy_on_restart: true
 
-        # Whether to re-schedule the next job occurrence when this job starts, or when it is complete.
+        # Whether to re-schedule the next job occurrence when this job starts, or once it completes, fails, or is aborted.
         #
         # `true`: Create a new scheduled instance of this job after it has started. (Default)
         #   - Ensures that the next scheduled instance is not missed because the current instance is still running.
@@ -32,13 +32,13 @@ copy_on_restart: true
         #   - To prevent this job creating any new duplicate instances during subsequent processing,
         #     its `cron_schedule` is set to `nil`.
         #
-        # `false`: Create a new scheduled instance of this job on `fail`, or `abort`.
+        # `false`: Create a new scheduled instance of this job on `complete`, `fail`, or `abort`.
         #   - Prevents the next scheduled instance from running or being scheduled while the current instance is
         #     still running.
         #   - Any changes to fields marked with `copy_on_restart` of `true` will be saved to the new scheduled instance
-        #     at any time until after the job has failed, or is aborted.
+        #     at any time until after the job has completed, failed, or is aborted.
         #   - To prevent this job creating any new duplicate instances during subsequent processing,
-        #     its `cron_schedule` is set to `nil` after it fails or is aborted.
+        #     its `cron_schedule` is set to `nil` after it completes, fails, or is aborted.
         field :cron_after_start, type: Mongoid::Boolean, default: true, class_attribute: true, user_editable: true,
 copy_on_restart: true
 

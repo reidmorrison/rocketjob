@@ -95,7 +95,8 @@ module RocketJob
 
         # Works on this job
         #
-        # Returns [true|false] whether any work was performed.
+        # Returns [true|false] whether this job has no more work immediately available, as RocketJob::Worker#work_on
+        # reads it: always false, so that the worker looks for its next job at once. A batch job overrides it.
         #
         # If an exception is thrown the job is marked as failed and the exception
         # is set in the job itself.
@@ -126,7 +127,8 @@ module RocketJob
           false
         end
 
-        # Returns [Hash<String:[Array<ActiveWorker>]>] All servers actively working on this job
+        # Returns [Array<ActiveWorker>] the worker working on this job while it is running, otherwise none. Given a server
+        # name, only a worker on that server.
         def rocket_job_active_workers(server_name = nil)
           return [] if !running? || (server_name && !worker_on_server?(server_name))
 
