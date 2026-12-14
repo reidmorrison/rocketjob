@@ -89,11 +89,14 @@ on any server can pick it up. Because `priority: 5` is well above the default of
 of routine work.
 
 To turn the very same job into one that processes a large file across every available worker, you
-add one module and accept a record per call:
+add one module, say how to read the file, and accept a record per call:
 
 ~~~ruby
 class ImportJob < RocketJob::Job
   include RocketJob::Batch
+
+  # Parse each row of the CSV file into a Hash of its columns
+  input_category format: :csv
 
   def perform(row)
     # Called once per row, spread across all workers
@@ -108,8 +111,7 @@ job.upload("users.csv")
 job.save!
 ~~~
 
-The file is uploaded into MongoDB, sliced, and processed in parallel. Nothing else in the job
-changed.
+The file is uploaded into MongoDB, sliced, and processed in parallel.
 
 ### See everything running
 
@@ -139,9 +141,9 @@ Scheduled jobs replace cron, with full visibility into what is scheduled and whe
 * **Compressed by default, encrypted when you need it.** Batch data is compressed in MongoDB out of
   the box, cutting storage and network bandwidth. Encryption is opt-in and configured per job: turn
   on encryption at rest for a job's slices with
-  [Symmetric Encryption](https://encryption.reidmorrison.com), or encrypt
-  individual fields on any job (batch or not) with `field :ssn, type: String, encrypted: true`, to
-  meet compliance requirements for sensitive data, with no change to your `#perform` code.
+  [Symmetric Encryption](https://encryption.reidmorrison.com), or encrypt individual fields on any
+  job (batch or not) with `field :encrypted_ssn, type: String, encrypted: true`, to meet compliance
+  requirements for sensitive data, with no change to your `#perform` code.
 * **A familiar, ActiveRecord-like API.** `create!`, `field`, `validates`, queries, and callbacks
   all feel like Rails models, because jobs are Mongoid documents.
 * **Cron without a cron server.** Schedule recurring jobs with a `cron_schedule`; there is no
@@ -258,14 +260,15 @@ ReportJob.create!(username: "jbloggs")
 
 ### Encrypt a sensitive field
 
-Any field on any job can be encrypted at rest by adding `encrypted: true`. The value is transparently
-encrypted with [Symmetric Encryption](https://encryption.reidmorrison.com) before it
-is written to MongoDB and decrypted when you read it back, so your code just uses `job.ssn` as usual:
+Any field on any job can be encrypted at rest by giving its name an `encrypted_` prefix and adding
+`encrypted: true`. The value is transparently encrypted with
+[Symmetric Encryption](https://encryption.reidmorrison.com) before it is written to MongoDB and
+decrypted when you read it back, so your code just uses `job.ssn` as usual:
 
 ~~~ruby
 class ReportJob < RocketJob::Job
-  field :username, type: String
-  field :ssn,      type: String, encrypted: true
+  field :username,      type: String
+  field :encrypted_ssn, type: String, encrypted: true
 
   def perform
     logger.info "Building report for #{username}" # ssn is never logged in the clear
@@ -275,7 +278,7 @@ end
 
 ~~~ruby
 job = ReportJob.create!(username: "jbloggs", ssn: "123-45-6789")
-job.ssn # => "123-45-6789" (decrypted), but stored encrypted in MongoDB
+job.ssn # => "123-45-6789" (decrypted), but stored encrypted in MongoDB as encrypted_ssn
 ~~~
 
 ### Set business priority
@@ -294,8 +297,9 @@ ReportJob.create!(username: "jbloggs", run_at: 2.hours.from_now)
 
 ### Run on a schedule (cron replacement)
 
-Mix in the `Cron` plugin and set a schedule. When the job completes it automatically re-schedules
-its next run, with no separate cron daemon to keep alive.
+Mix in the `Cron` plugin and set a schedule. When the job starts it automatically schedules its next
+run, with no separate cron daemon to keep alive. See [Scheduled Jobs](guide.html#scheduled-jobs) to
+keep runs that take longer than the interval from overlapping.
 
 ~~~ruby
 class NightlyReportJob < RocketJob::Job
@@ -388,8 +392,9 @@ that is ready to run, using an atomic `find_and_modify` so that thousands of wor
 servers can claim work without ever colliding or running the same job twice. There is no separate
 message broker: MongoDB is both the queue and the system of record.
 
-For a **simple job**, one worker claims the whole job, runs `perform`, and records the result. Many
-workers share the same queue, so each job is picked up by whichever worker is free next:
+For a **simple job**, one worker claims the whole job, runs `perform`, and records whether it
+completed or failed, with the exception when it failed. Many workers share the same queue, so each
+job is picked up by whichever worker is free next:
 
 ~~~mermaid
 flowchart LR
@@ -432,7 +437,7 @@ runs.
 
 Rocket Job is tested against a matrix of Ruby, Mongoid, and Rails versions:
 
-* **Ruby:** MRI 3.3 (3.3.1 or later), 3.4, and 4.0 are exercised in CI; JRuby 10.0 or newer is also supported. The
+* **Ruby:** MRI 3.3 (3.3.1 or later), 3.4, and 4.0 are exercised in CI; JRuby 10.0 is also supported. The
   authoritative list is the [CI matrix](https://github.com/reidmorrison/rocketjob/blob/main/.github/workflows/ci.yml).
 * **Mongoid:** 8.1, 9.0, and 9.1, as defined in
   [Appraisals](https://github.com/reidmorrison/rocketjob/blob/main/Appraisals).
@@ -474,7 +479,8 @@ exercised in CI are the authoritative list; see
 [ci.yml](https://github.com/reidmorrison/rocketjob/blob/main/.github/workflows/ci.yml) and
 [Appraisals](https://github.com/reidmorrison/rocketjob/blob/main/Appraisals).
 
-* **Ruby:** MRI 3.3 (3.3.1 or later), 3.4, and 4.0. JRuby 10.0 or newer is also supported.
+* **Ruby:** MRI 3.3 (3.3.1 or later), 3.4, and 4.0. JRuby 10.0 is also supported, but not yet JRuby
+  10.1, on which the `bson` gem (5.2.0) cannot load.
 * **Mongoid:** 8.1, 9.0, and 9.1.
 * **Rails / Active Record:** 7.2, 8.0, and 8.1 (optional; Rocket Job also runs standalone).
 * **MongoDB server:** whatever your Mongoid version supports. Mongoid 8.1 through 9.1 currently
@@ -495,10 +501,11 @@ RocketJob::Event.listener_strategy = :polling
 
 With polling enabled, control events are delivered within `RocketJob::Event.poll_interval` seconds
 (default `1`). Events are stored in a regular collection bounded by a TTL index;
-`RocketJob::Event.event_retention_seconds` (default one hour) controls how long an event is kept,
-which is also the longest a server can be offline and still recover events on restart. On a real
-MongoDB server the default capped-collection strategy remains the lowest-latency choice and needs no
-configuration.
+`RocketJob::Event.event_retention_seconds` (default one hour) controls how long an event is kept for
+the servers that are running, so that one that cannot poll for a while, such as during a MongoDB
+failover, still reads it afterwards. A server reads only the events published after it started, so a
+server that restarts does not receive those published while it was down. On a real MongoDB server
+the default capped-collection strategy remains the lowest-latency choice and needs no configuration.
 
 #### Event listener settings
 
@@ -510,7 +517,7 @@ All of the event listener settings, with their defaults:
 | `RocketJob::Event.long_poll_seconds` | `300` | `:capped` | How long the tailable cursor waits for new events before re-issuing. |
 | `RocketJob::Event.capped_collection_size` | `134217728` (128 MB) | `:capped` | Size of the capped collection, used only when it is first created. |
 | `RocketJob::Event.poll_interval` | `1` | `:polling` | Seconds between polls. Bounds control-event delivery latency. |
-| `RocketJob::Event.event_retention_seconds` | `3600` (1 hour) | `:polling` | TTL on stored events. Also the longest a server can be offline and still recover events on restart. |
+| `RocketJob::Event.event_retention_seconds` | `3600` (1 hour) | `:polling` | TTL on stored events: how long a running server can go without polling, such as during a MongoDB failover, and still read them. A server that restarts reads only the events published after it started. |
 
 ## Licensing
 
@@ -668,8 +675,8 @@ bundle install
 
 Create `config/mongoid.yml` as shown in [Configure MongoDB](#configure-mongodb) above.
 
-If you are running `Spring` (installed by default in Rails), restart it so the new configuration is
-picked up:
+If your application uses Spring (which Rails no longer installs by default), restart it so the new
+configuration is picked up:
 
 ~~~bash
 bin/spring stop
@@ -831,7 +838,7 @@ Mount the engine at the root in `config/routes.rb`:
 mount RocketJobMissionControl::Engine => "/"
 ~~~
 
-Restart Spring:
+If the application uses Spring, restart it:
 
 ~~~bash
 bin/spring stop
@@ -897,7 +904,9 @@ Enqueue the job for processing:
 ReportJob.create!
 ~~~
 
-The next available worker on any server picks up the job, runs `perform`, and records the result.
+The next available worker on any server picks up the job and runs `perform`. The job then completes,
+or, when `perform` raises an exception, fails and keeps that exception. The value that `perform`
+returns is not kept, see [Collecting Output](#collecting-output).
 
 ### Changing a job's code
 
@@ -984,7 +993,7 @@ rest of this guide, and the [web interface](mission_control.html), easier to fol
 | `running`   | A worker is currently processing the job.
 | `completed` | Finished successfully. This is an end state. By default the job is then destroyed (see [Retention](#retention)).
 | `failed`    | Raised an exception. Retained so it can be retried or aborted.
-| `paused`    | Temporarily halted. Only [batch jobs](batch.html) (and jobs paused before they start) can be paused and later resumed.
+| `paused`    | Temporarily halted, until resumed or aborted. Any job can be paused while `queued`; only [batch jobs](batch.html), and classes that set `self.pausable = true`, while `running`.
 | `aborted`   | Cancelled and cannot be resumed. This is an end state.
 
 The transitions between these states are `start`, `complete`, `fail`, `retry`, `pause`, `resume`,
@@ -1023,10 +1032,11 @@ Reading the diagram:
   the default `destroy_on_complete` the `completed` job is then destroyed.
 * Any exception during processing triggers `fail`. A `failed` job is retained so it can be `retry`ed
   (back to `queued`) or `abort`ed.
-* `pause` / `resume` temporarily halt a job. Only [batch jobs](batch.html), and any job paused before
-  it starts, are pausable while `running`; a job paused while `queued` resumes to `queued`, even one
-  that ran before, such as a job retried after it failed, and one paused while `running` resumes to
-  `running`.
+* `pause` / `resume` temporarily halt a job. Any job can be paused while `queued`, but only
+  [batch jobs](batch.html) (while they process their slices), and job classes that set
+  `self.pausable = true`, can be paused while `running`. A job paused while `queued` resumes to
+  `queued`, even one that ran before, such as a job retried after it failed, and one paused while
+  `running` resumes to `running`.
 * `requeue` returns a `running` job to `queued`. Rocket Job does this automatically when the server
   (worker) processing the job dies, so the job is retried elsewhere.
 * `abort` cancels a job from almost any state. `completed` and `aborted` are the two end states.
@@ -1044,12 +1054,12 @@ job.completed?  # => false
 
 Each transition is callable as a method on the job, and every one comes in two forms:
 
-* `job.abort` runs the transition **in memory only**. The state field is updated on the instance,
-  but nothing is written to the database until you call `job.save!` yourself.
+* `job.abort` runs the transition **in memory**. The state field is updated on the instance, but the
+  job is not saved until you call `job.save!` yourself.
 * `job.abort!` (the bang form) runs the transition **and persists** the job in one step.
 
 ~~~ruby
-# In-memory only: the database still shows the old state
+# In memory: the database still shows the old state
 job.abort
 job.save!        # now the change is persisted
 
@@ -1062,6 +1072,21 @@ This applies to every transition, not just `abort`: `start`/`start!`, `complete`
 the non-bang form when you want to make other changes to the job and save them together; use the bang
 form for a one-shot transition. (Persistence is whiny: a failed save raises rather than returning
 `false`.)
+
+The [callbacks](#callbacks) of a transition run in both forms, and some of them write a saved job to
+the database even in the non-bang form:
+
+* `complete` destroys the job at once when `destroy_on_complete` is true, the default, so any later
+  change to that instance, such as setting a field, raises `FrozenError`.
+* With the [Retry](#automatic-retry) plugin, `fail` saves the job when it schedules a retry.
+* The [Cron](#scheduled-jobs) plugin clears the job's `cron_schedule` in the database, and creates its
+  next instance, when the job starts (or, with `cron_after_start = false`, when it completes, fails,
+  or is aborted), and the [ProcessingWindow](#processing-window) plugin saves a job that starts
+  outside its window back to `queued`.
+
+`requeue` and `requeue!` take the name of a server, such as `job.requeue!("host:1234")`, and return a
+`running` job to `queued` only when its worker is on that server. Without a server name they raise
+`ArgumentError`.
 
 ## Fields
 
@@ -1090,7 +1115,7 @@ The remaining standard fields are read-only and maintained by Rocket Job itself:
 | `started_at`       | Time    | When processing started.
 | `completed_at`     | Time    | When processing finished (also used for paused / aborted / failed times).
 | `failure_count`    | Integer | Number of times the job has failed.
-| `worker_name`      | String  | Name of the worker processing, or that processed, the job.
+| `worker_name`      | String  | Name of the worker processing the job while it is `running`. Cleared when the job completes, fails, pauses, or is aborted.
 | `percent_complete` | Integer | Estimated progress from 0 to 100. A job can update this while running.
 | `exception`        | Embedded | Details of the last exception, when the job has failed. See [Exception Handling](#exception-handling).
 
@@ -1178,8 +1203,9 @@ Valid field types:
 `Mongoid::StringifiedSymbol` when a value should behave like a symbol in Ruby but be stored as a
 string.
 
-**Note:** when using the `Hash` type, use only strings for key names, and key names must not contain
-any `.` (periods):
+**Note:** when using the `Hash` type, use only strings for key names, and avoid `.` (periods) in key
+names: a query reads each period as a step into a nested Hash, so a value under such a key cannot be
+found by a query:
 
 ~~~ruby
 class ReportJob < RocketJob::Job
@@ -1188,7 +1214,7 @@ class ReportJob < RocketJob::Job
   field :statistics, type: Hash
 
   def perform
-    # Fails to save: the key name contains periods
+    # Saves, but cannot be queried: `where("statistics.this.is.bad" => 20)` does not find it
     self.statistics = {"this.is.bad" => 20}
 
     # Saves, but the symbol key is converted to a string. Not recommended:
@@ -1424,12 +1450,15 @@ they fail and can be retried, and they can be run immediately with the `Run` but
 interface.
 
 Add the `RocketJob::Plugins::Cron` plugin and set a `cron_schedule`. When a scheduled job is
-created, it is queued to run at the next occurrence of the schedule. When that instance completes,
-or fails, a new instance is automatically scheduled for the following occurrence.
+created, it is queued to run at the next occurrence of the schedule. When that instance starts, a new
+instance is automatically scheduled for the following occurrence, so a long run does not delay the
+next one.
 
-The next instance is only created once the current one has finished, so the system never runs two
-instances of the same scheduled job at once. For example, a job that takes 10 minutes but is
-scheduled every 5 minutes runs every 10 minutes.
+A run that takes longer than the interval therefore overlaps the next one: a job that takes 10
+minutes but is scheduled every 5 minutes has two instances running at once. For runs that must not
+overlap, set `self.cron_after_start = false`. The next instance is then created only once the current
+one completes, fails, or is aborted, for the first occurrence after that, so the same job runs every
+15 minutes. See [Scheduling options](#scheduling-options).
 
 There is no centralized scheduler and no scheduler process to start. Any Rocket Job worker can run a
 scheduled job, so there is no single point of failure. With a Linux cron, if the server hosting the
@@ -1522,7 +1551,6 @@ The `cron_schedule` field has the following format:
 
 * When specifying day of week, both day 0 and day 7 are Sunday.
 * Ranges and lists of numbers are allowed.
-* Ranges or lists of names are not allowed.
 * Ranges can include steps, so `1-9/2` is the same as `1,3,5,7,9`.
 * Months and days of the week can be specified by name, using the first three letters (case does
   not matter).
@@ -1541,13 +1569,13 @@ The `cron_schedule` field has the following format:
 | Every hour on the hour                                                                        |`0 * * * *`
 | Every day at 2am                                                                              |`0 2 * * *`
 | 5am and 5pm daily                                                                             |`0 5,17 * * *`
-| Every 4 hours                                                                                 |`* */4 * * *`
+| Every 4 hours                                                                                 |`0 */4 * * *`
 | Every month                                                                                   |`0 0 1 * *`
 | On the 5th and the 6th of every month                                                         |`0 0 5,6 * *`
 | Last day of the month                                                                         |`0 12 L * *`
 | 5 days before the end of the month                                                            |`0 0 -5 * *`
-| Every January                                                                                 |`0 0 * Jan *`
-| Every January, May and August                                                                 |`0 0 * Jan,May,Aug *`
+| Every day in January                                                                          |`0 0 * Jan *`
+| Every day in January, May and August                                                          |`0 0 * Jan,May,Aug *`
 | Quarterly                                                                                     |`0 0 1 */3 *`
 | Annually                                                                                      |`0 0 1 1 *`
 | Every Sunday and Friday at 5pm                                                                 |`0 17 * * Sun,Fri`
@@ -1558,7 +1586,7 @@ The `cron_schedule` field has the following format:
 | 4am and 5pm on Sunday and Monday only                                                          |`0 4,17 * * Sun,Mon`
 | Every night from the 5th to the 12th                                                           |`30 0 5-12 * *`
 | 10 days before the end of the month to 5 days before the end of the month                      |`0 0 -10--5 * *`
-| Every second day, 10 days before the end of the month to 5 days before the end of the month    |`0 0 -10--2/2 * *`
+| Every second day, 10 days before the end of the month to 5 days before the end of the month    |`0 0 -10--5/2 * *`
 
 To try out a cron entry and see when it would next run:
 
@@ -1585,7 +1613,7 @@ Change the schedule of an existing scheduled job:
 
 ~~~ruby
 job               = MyCronJob.queued.first
-job.cron_schedule = "* 1 * * * America/New_York"
+job.cron_schedule = "0 1 * * * America/New_York"
 job.save!
 ~~~
 
@@ -1598,10 +1626,13 @@ The Cron plugin adds two further fields:
 
 * `cron_singleton` (default `true`): prevent another instance of this job from being queued, running,
   failed, or paused with the _same_ `cron_schedule`. An instance with a different schedule string is
-  still allowed.
+  still allowed. An instance clears its own `cron_schedule` once it has created its next instance,
+  which by default is when it starts, so a running instance does not count, and this check does not
+  stop runs from overlapping: see `cron_after_start`.
 * `cron_after_start` (default `true`): when `true`, the next instance is scheduled as soon as the
-  current one starts, so a long-running instance does not delay the next occurrence. When `false`,
-  the next instance is only scheduled once the current one completes, fails, or is aborted.
+  current one starts, so a long-running instance does not delay the next occurrence, but can overlap
+  it. When `false`, the next instance is only scheduled once the current one completes, fails, or is
+  aborted, so runs never overlap.
 
 ### Carrying field values across runs
 
@@ -1649,8 +1680,9 @@ end
   with higher priority jobs, it runs once those finish, or once their priority is lowered.
 * A scheduled job is not rescheduled if it has passed its `expires_at`. This lets a scheduled job
   destroy itself at a future date by setting `expires_at`.
-* When a scheduled job fails, it creates a new scheduled instance and clears the `cron_schedule` on
-  the failed instance, so that retrying the failed instance does not create yet another schedule.
+* A scheduled job creates its next instance when it starts, or, with `cron_after_start = false`, when
+  it completes, fails, or is aborted. At the same time it clears its own `cron_schedule`, so that
+  retrying a failed instance does not create yet another schedule.
 
 ## Processing Window
 
@@ -1682,6 +1714,11 @@ class BusinessHoursJob < RocketJob::Job
   end
 end
 ~~~
+
+A job created, or retried, outside its window gets a `run_at` of the start of the next window, so it
+can run as soon as that window opens. A later `run_at`, such as one supplied when the job is
+created, or the back-off of the [Retry](#automatic-retry) plugin, is kept: the job runs then if that
+time is within a window, and otherwise at the start of the next window after it.
 
 **Note:** if a job is created during the window but, due to busy or unavailable workers, is not
 processed before the window closes, it is re-queued for the beginning of the next window.
@@ -1733,7 +1770,8 @@ ReportJob.create!(retry_limit: 0)
   a failed resource. While waiting to retry, the job appears as `queued` (or `running`), not
   `failed`, in [Mission Control](mission_control.html).
 * A job is not retried if it has expired, if it exceeds its `retry_limit`, or if it fails
-  validations when the retry is attempted (an error is logged and the job is not retried).
+  validations when the retry is attempted (an error is logged, and the job stays `failed`, with its
+  exception).
 * While a job waits to be retried, its `exception` attribute keeps the exception that it failed with.
   Retrying a job by hand, such as from Mission Control, clears it, as for any job.
 
@@ -2083,8 +2121,34 @@ Lifecycle (state transition) callbacks, one pair per [state transition](#the-job
 * `before_pause` / `after_pause`
 * `before_resume` / `after_resume`
 * `before_abort` / `after_abort`
+* `before_requeue` / `after_requeue`
 
-Send an email when a job starts, completes, fails, or aborts:
+Send an email when a job starts, completes, fails, or aborts, with an
+[Action Mailer](https://guides.rubyonrails.org/action_mailer_basics.html) mailer:
+
+~~~ruby
+class JobMailer < ActionMailer::Base
+  default from: "jobs@example.com"
+
+  def started(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} started", body: "Job #{job.id} started.")
+  end
+
+  def completed(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} completed", body: "Job #{job.id} completed.")
+  end
+
+  def failed(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} failed", body: job.exception.message)
+  end
+
+  def aborted(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} aborted", body: "Job #{job.id} was aborted.")
+  end
+end
+~~~
+
+The job calls the mailer from its callbacks:
 
 ~~~ruby
 class MyJob < RocketJob::Job
@@ -2102,19 +2166,19 @@ class MyJob < RocketJob::Job
   private
 
   def email_started
-    MyJob.started(email_recipients, self).deliver
+    JobMailer.started(email_recipients, self).deliver_now
   end
 
   def email_completed
-    MyJob.completed(email_recipients, self).deliver
+    JobMailer.completed(email_recipients, self).deliver_now
   end
 
   def email_failed
-    MyJob.failed(email_recipients, self).deliver
+    JobMailer.failed(email_recipients, self).deliver_now
   end
 
   def email_aborted
-    MyJob.aborted(email_recipients, self).deliver
+    JobMailer.aborted(email_recipients, self).deliver_now
   end
 end
 ~~~
@@ -2221,7 +2285,7 @@ determination:
 
 ~~~ruby
 if job.reload.failed?
-  puts "Job failed with: #{job.exception.klass}: #{job.exception.message}"
+  puts "Job failed with: #{job.exception.class_name}: #{job.exception.message}"
   puts "Backtrace:"
   puts job.exception.backtrace.join("\n")
 end
@@ -2245,6 +2309,9 @@ fields and instance variables) is safe. What is not safe is shared mutable state
 
 ~~~ruby
 class ReportJob < RocketJob::Job
+  field :report_date, type: Date, default: -> { Date.today }
+  field :row_count,   type: Integer
+
   def perform
     # Safe: local and instance state, scoped to this job instance / thread
     rows = Report.rows_for(report_date)
@@ -2270,7 +2337,7 @@ module EmailOnFailure
 
   included do
     # Add a persisted, user-editable field to every job that includes this plugin
-    field :email_recipients, type: Array, default: []
+    field :email_recipients, type: Array, default: [], user_editable: true
 
     # Hook into the job lifecycle
     after_fail :email_failure
@@ -2354,10 +2421,12 @@ Rocket Job automatically logs the start and completion of every `perform`, inclu
 How long each job takes is recorded as a metric too, whatever is logged, see [Metrics](#metrics).
 
 The `log_level` field overrides the log level for a single job, which is useful for quietening a
-noisy job or, conversely, turning up logging to `:trace` to debug one job:
+noisy job or, conversely, turning up logging to `:trace` to debug one job. It applies to what is
+logged while `perform` runs; the "Start #perform" and "Completed #perform" entries that Rocket Job
+logs around it are still logged at `:info`:
 
 ~~~ruby
-# Only log warnings and above for this job instance
+# Only log warnings and above from the perform of this job instance
 ReportJob.create!(log_level: :warn)
 ~~~
 
@@ -2567,11 +2636,15 @@ bundle exec rocketjob --where '{"priority":{"$lte":25}}'
 | `-d`, `--dir DIR`               | Directory of the Rails app, if not the current directory.
 | `-e`, `--environment ENV`       | Environment to run in. Default: `RAILS_ENV` or `RACK_ENV` or `development`.
 | `-l`, `--log_level LEVEL`       | Log level: `trace`, `debug`, `info`, `warn`, `error`, or `fatal`.
-| `-f`, `--log_file FILE`         | Log file to write to. Default: `log/<environment>.log`.
+| `-f`, `--log_file FILE`         | Standalone only: log file to write to. Default: `log/<environment>.log`.
 | `--pidfile PATH`                | Write a pidfile to PATH.
-| `-m`, `--mongo FILE`            | Mongoid config file. Default: `config/mongoid.yml`.
-| `-s`, `--symmetric-encryption FILE` | Symmetric Encryption config file. Default: `config/symmetric-encryption.yml`.
+| `-m`, `--mongo FILE`            | Standalone only: Mongoid config file. Default: `config/mongoid.yml`.
+| `-s`, `--symmetric-encryption FILE` | Standalone only: Symmetric Encryption config file. Default: `config/symmetric-encryption.yml`.
 | `-v`, `--version`               | Print the Rocket Job version.
+
+The options marked "Standalone only" apply to a server that runs without Rails. In a Rails
+application, Rails Semantic Logger chooses the log file, and Mongoid and Symmetric Encryption load
+their own configuration files.
 
 ### Managing running servers
 
@@ -4325,8 +4398,14 @@ than failed jobs that may still need investigation. A retention of `nil` means "
 | Paused    | never (`nil`)     |
 | Queued    | never (`nil`)     |
 
-The job uses the [Cron](guide.html#scheduled-jobs) plugin and runs every 15 minutes. It is also a
-singleton: only one instance can be queued or running at a time.
+A queued job is removed only once it has been due to run for longer than `queued_retention`, so a job
+whose `run_at` is still in the future, such as the next run of a
+[scheduled job](guide.html#scheduled-jobs), is never removed.
+
+The job uses the [Cron](guide.html#scheduled-jobs) plugin and runs every 15 minutes. Rocket Job does
+not create it: create it once in each environment. Creating another while one with the same
+`cron_schedule` is queued, running, failed, or paused fails validation, but one with a different
+`cron_schedule` is created beside it.
 
 Create it with the defaults:
 
@@ -4382,10 +4461,16 @@ Start Dirmon for the first time:
 RocketJob::Jobs::DirmonJob.create!
 ~~~
 
-Dirmon is a singleton, so if an instance is already queued or running, `create!` raises:
+If a `DirmonJob` with the same `cron_schedule` is already queued, running, failed, or paused,
+`create!` raises `Mongoid::Errors::Validations`:
 
 ~~~
-Validation failed: State Another instance of this job is already queued or running
+message:
+  Validation of RocketJob::Jobs::DirmonJob failed.
+summary:
+  The following errors were found: State Another instance of RocketJob::Jobs::DirmonJob is already queued, running, failed, or paused with the same cron schedule: */5 * * * * UTC
+resolution:
+  Try persisting the document with valid data or remove the validations.
 ~~~
 
 Use `create` (without the bang) to start it only if one is not already present:
@@ -4394,7 +4479,16 @@ Use `create` (without the bang) to start it only if one is not already present:
 RocketJob::Jobs::DirmonJob.create
 ~~~
 
-Change the scan interval by supplying a `cron_schedule`. To scan every minute instead of every 5:
+The check compares schedules only: a `DirmonJob` with a different `cron_schedule` is created beside
+the first, and both then scan every entry. So to change the scan interval of a `DirmonJob` that is
+already queued, change its `cron_schedule` rather than create another. To scan every minute instead
+of every 5:
+
+~~~ruby
+RocketJob::Jobs::DirmonJob.queued.first.update_attributes!(cron_schedule: "*/1 * * * * UTC")
+~~~
+
+Or supply the `cron_schedule` when starting Dirmon for the first time:
 
 ~~~ruby
 RocketJob::Jobs::DirmonJob.create!(cron_schedule: "*/1 * * * * UTC")
@@ -4472,9 +4566,9 @@ RocketJob::Jobs::CopyFileJob.create!(
   source_url:  "/exports/uploads/important.csv.pgp",
   target_url:  "sftp://sftp.example.org/uploads/important.csv.pgp",
   target_args: {
-    username:    "Jack",
-    password:    "OpenSesame",
-    ssh_options: {
+    username:           "Jack",
+    encrypted_password: SymmetricEncryption.encrypt("OpenSesame"),
+    ssh_options:        {
       IdentityFile: "~/.ssh/secondary"
     }
   }
@@ -4484,9 +4578,11 @@ RocketJob::Jobs::CopyFileJob.create!(
 The `source_streams` and `target_streams` options apply IOStreams transformations (such as
 compression or encryption) on the way through, and `source_args` / `target_args` pass options to the
 underlying source and target. When the Symmetric Encryption gem is installed, any argument whose key
-starts with `encrypted_` is decrypted before use, and any whose key starts with `secret_config_` is
-looked up via [Secret Config](https://config.reidmorrison.com); the connection password is also stored
-encrypted.
+starts with `encrypted_`, such as `encrypted_password` above, is decrypted before use, under its name
+without the prefix. When the Secret Config gem is installed, any argument whose key starts with
+`secret_config_` is looked up via [Secret Config](https://config.reidmorrison.com) the same way, such
+as `secret_config_password: "sftp/password"`. Any other argument, such as a plain `password`, is
+stored in the job as given, in the clear, and the job is kept after it completes.
 
 A file is copied byte for byte, unless `source_encoding` or `target_encoding` is set, which converts
 its text from the encoding of the source to that of the target. When only one is set, the other is
@@ -4632,8 +4728,8 @@ supplied `code` runs once per record, in parallel across workers. It is the stan
 correction or cleansing over a large set of rows.
 
 The `code` field is compiled into `perform(row)` and runs for every record. Optional `before_code` and
-`after_code` fields run once, before and after the batch, and are typically used to upload the records
-to process. As with `OnDemandJob`, all of the code is validated when the job is saved.
+`after_code` fields run once, before and after the batch; `before_code` is typically used to upload the
+records to process. As with `OnDemandJob`, all of the code is validated when the job is saved.
 
 Upload an Active Record relation and process each row by its id. Uploading a relation automatically
 sets `record_count`:
@@ -4898,7 +4994,9 @@ The fields of `DirmonEntry`:
     * `input_files/process2/**/*` (all files, recursively)
     * `input_files/process2/*.{csv,txt}` (multiple extensions)
   If the pattern contains no `*`, it is treated as an exact file name. Patterns are unique across all
-  entries, which helps prevent two entries from claiming the same files.
+  entries, which helps prevent two entries from claiming the same files. A pattern with a `.` or `..`
+  path segment, such as `/data/in/../secret/*.csv`, is not valid. A matching file that is itself a
+  symbolic link is skipped, with a warning.
 
 * **`job_class_name`** (required, String)
   Name of the job class to start for each matching file. The class must be defined, inherit from
@@ -4913,7 +5011,8 @@ The fields of `DirmonEntry`:
   [Why per-entry job fields matter](#why-per-entry-job-fields-matter).
 
 * **`name`** (String, optional but recommended)
-  A human-readable label used to identify the entry in Mission Control. Names must be unique.
+  A human-readable label used to identify the entry in Mission Control. A name, when given, must be
+  unique; any number of entries can leave it out.
 
 ## Watching an SFTP directory
 
@@ -5060,26 +5159,33 @@ RocketJob::Jobs::DirmonJob.create!(
 )
 ~~~
 
-The schedule and priority can be changed at any time afterwards, either from Mission Control or in
-code:
+The schedule and priority of the queued `DirmonJob` can be changed afterwards, either from Mission
+Control or in code. A change to a `DirmonJob` that is running a scan is lost, since the scan schedules
+its next run with the schedule and priority that it started with:
 
 ~~~ruby
-RocketJob::Jobs::DirmonJob.first.update_attributes(
+RocketJob::Jobs::DirmonJob.queued.first.update_attributes(
   cron_schedule: "*/5 * * * * UTC",
   priority:      20
 )
 ~~~
 
-Starting a second `DirmonJob` while one is already queued or running is rejected with a validation
-error, so it is safe to call `create!` from deploy automation guarded by a rescue, or use the
-non-raising `create`.
+Starting a second `DirmonJob` with the same `cron_schedule` while one is queued, running, failed, or
+paused is rejected with a validation error, so it is safe to call `create!` from deploy automation
+guarded by a rescue, or use the non-raising `create`. The check compares schedules only: a `DirmonJob`
+with a different schedule is created beside the first, and both then scan every entry. So once its
+schedule has been changed, deploy automation must create the `DirmonJob` with that schedule, and to
+give Dirmon another schedule, change the schedule of the queued `DirmonJob` as above, or destroy it
+before creating one with the new schedule.
 
 ## High availability
 
 `DirmonJob` has no dedicated process and no single point of failure. After each scan completes it
 schedules the next instance of itself and then destroys the current one. Because Rocket Job picks any
 available worker for the next run, scanning continues even as individual workers and containers come
-and go. There is only ever one `DirmonJob` queued or running at a time.
+and go. Since each run schedules the next only once it finishes, one `DirmonJob` is queued or running
+at a time, unless another was created with a different schedule, see
+[Starting the directory monitor](#starting-the-directory-monitor).
 
 If a scan raises an exception, the responsible `DirmonEntry` is moved to the `failed` state with the
 exception recorded, so the rest of the entries keep working and the failure can be investigated and
@@ -5282,11 +5388,12 @@ RocketJob::Subscribers::Server.publish(:thread_dump)
 ~~~
 
 **Targeting a single server.** Instead of acting on every server, supply the
-server's `id` or `name`. Look up the server by its host name, then publish the
-event with its id:
+server's `id` or `name`. A server is named after its host name and process id,
+such as `myhost:1234`, unless it was started with `--name`. Look up the server
+by its name, then publish the event with its id:
 
 ~~~ruby
-server = RocketJob::Server.where(name: "myhost").first
+server = RocketJob::Server.where(name: "myhost:1234").first
 RocketJob::Subscribers::Server.publish(:stop, server_id: server.id)
 ~~~
 
@@ -5298,10 +5405,10 @@ above.
 `RocketJob::Subscribers::Worker` controls a single worker thread on a single
 server. These events require both `server_id` and `worker_id`.
 
-Stop worker `1` on the server named `myhost`:
+Stop worker `1` on the server named `myhost:1234`:
 
 ~~~ruby
-server = RocketJob::Server.where(name: "myhost").first
+server = RocketJob::Server.where(name: "myhost:1234").first
 RocketJob::Subscribers::Worker.publish(:stop, worker_id: 1, server_id: server.id)
 ~~~
 
@@ -5842,9 +5949,10 @@ archiving behave.
 
 ## Deployment
 
-A Rocket Job "server" is the `bin/rocketjob` process. It registers itself in MongoDB, starts a
-pool of worker threads (10 by default), and pulls queued jobs to run. Deploying Rocket Job means
-running one or more of these processes and pointing them at your MongoDB.
+A Rocket Job "server" is the `rocketjob` process, started with `bundle exec rocketjob`, or with
+`bin/rocketjob` once `bundle binstubs rocketjob` has created that binstub. It registers itself in
+MongoDB, starts a pool of worker threads (10 by default), and pulls queued jobs to run. Deploying
+Rocket Job means running one or more of these processes and pointing them at your MongoDB.
 
 You scale by running more servers. There is no central coordinator to install: every server claims
 work directly from MongoDB using atomic operations, so you can start and stop servers freely. To
@@ -5889,14 +5997,14 @@ RUN bundle config set --local without 'development test' \
     && bundle install --jobs 4 --retry 5 --quiet
 
 # Start a Rocket Job server. Logs go to stdout so the container platform can collect them.
-CMD ["bin/rocketjob"]
+CMD ["bundle", "exec", "rocketjob"]
 ~~~
 
 Use a Ruby version that Rocket Job supports (3.3.1 or later, 3.4, or 4.0). See
 [Compatibility](installation.html#compatibility).
 
 Add `--quiet` to the `CMD` if you would rather log only to a file instead of stdout, for example
-`CMD ["bin/rocketjob", "--quiet"]`.
+`CMD ["bundle", "exec", "rocketjob", "--quiet"]`.
 
 ### Step 2: Build the image
 
@@ -5955,6 +6063,8 @@ For traditional (non-containerized) servers, the recipe below starts and stops R
 over SSH. Each `bin/rocketjob` process runs detached with `nohup`, writing to a log file.
 
 ~~~ruby
+require "shellwords"
+
 # ====================================
 # Rocket Job Server Tasks
 # ====================================
@@ -5962,7 +6072,8 @@ namespace :rocketjob do
   desc 'Start rocket_job servers. Optional: HOSTFILTER=server1,server2 count=2 workers=10 include="DirmonJob|WeeklyReportJob"'
   task :start do
     count          = (ENV["count"] || 1).to_i
-    include_filter = "--include #{ENV['include']}" if ENV["include"]
+    # Quoted for the shell, so that a regular expression such as "DirmonJob|WeeklyReportJob" is not a pipe
+    include_filter = "--include #{Shellwords.escape(ENV['include'])}" if ENV["include"]
     workers        = "--workers #{ENV['workers']}" if ENV["workers"]
     count.times do
       run "cd #{component_path} && nohup bin/rocketjob --quiet #{include_filter} #{workers} >> #{component_path}/log/rocketjob.log 2>&1 & sleep 2"
@@ -5993,17 +6104,20 @@ everything else. The companion `--exclude` and `--where` flags are documented in
 
 ## Deploying a new version
 
-Run every server on the same code. A server only runs the job classes in its own code, so a server
-still on the old code fails a job of a class that the new code adds. A major release of Rocket Job,
-such as v8, can also change how jobs store their data, in a way that servers on the previous release
-cannot read. So never let servers on the old code and the new code run at the same time, as a
-rolling deployment does when it replaces a few servers at a time.
+Run every server on the same code. A server only runs the job classes in its own code: a server
+still on the old code skips a job of a class that the new code adds, logging an error, and leaves it
+queued for a server on the new code, while a job of a class that the new code changes can still run
+there with the old code. A major release of Rocket Job, such as v8, can also change how jobs store
+their data, in a way that servers on the previous release cannot read. So never let servers on the
+old code and the new code run at the same time, as a rolling deployment does when it replaces a few
+servers at a time.
 
 Instead, stop every server, then start them all again on the new code:
 
 1. Build and publish the new image, or pull the new code onto each host.
-2. Stop every server: click **Stop All** on the Servers page of
-   [Mission Control](mission_control.html#managing-servers), or run:
+2. Stop every server: click **Stop** above the list on the Servers page of
+   [Mission Control](mission_control.html#managing-servers), and confirm that it stops all of them,
+   or run:
 
    ~~~bash
    bin/rocketjob --stop
