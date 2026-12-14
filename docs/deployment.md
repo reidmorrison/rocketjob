@@ -7,9 +7,10 @@ description: >-
   and what to do after.
 ---
 
-A Rocket Job "server" is the `bin/rocketjob` process. It registers itself in MongoDB, starts a
-pool of worker threads (10 by default), and pulls queued jobs to run. Deploying Rocket Job means
-running one or more of these processes and pointing them at your MongoDB.
+A Rocket Job "server" is the `rocketjob` process, started with `bundle exec rocketjob`, or with
+`bin/rocketjob` once `bundle binstubs rocketjob` has created that binstub. It registers itself in
+MongoDB, starts a pool of worker threads (10 by default), and pulls queued jobs to run. Deploying
+Rocket Job means running one or more of these processes and pointing them at your MongoDB.
 
 You scale by running more servers. There is no central coordinator to install: every server claims
 work directly from MongoDB using atomic operations, so you can start and stop servers freely. To
@@ -57,14 +58,14 @@ RUN bundle config set --local without 'development test' \
     && bundle install --jobs 4 --retry 5 --quiet
 
 # Start a Rocket Job server. Logs go to stdout so the container platform can collect them.
-CMD ["bin/rocketjob"]
+CMD ["bundle", "exec", "rocketjob"]
 ~~~
 
 Use a Ruby version that Rocket Job supports (3.3.1 or later, 3.4, or 4.0). See
 [Compatibility](installation.html#compatibility).
 
 Add `--quiet` to the `CMD` if you would rather log only to a file instead of stdout, for example
-`CMD ["bin/rocketjob", "--quiet"]`.
+`CMD ["bundle", "exec", "rocketjob", "--quiet"]`.
 
 ### Step 2: Build the image
 
@@ -123,6 +124,8 @@ For traditional (non-containerized) servers, the recipe below starts and stops R
 over SSH. Each `bin/rocketjob` process runs detached with `nohup`, writing to a log file.
 
 ~~~ruby
+require "shellwords"
+
 # ====================================
 # Rocket Job Server Tasks
 # ====================================
@@ -130,7 +133,8 @@ namespace :rocketjob do
   desc 'Start rocket_job servers. Optional: HOSTFILTER=server1,server2 count=2 workers=10 include="DirmonJob|WeeklyReportJob"'
   task :start do
     count          = (ENV["count"] || 1).to_i
-    include_filter = "--include #{ENV['include']}" if ENV["include"]
+    # Quoted for the shell, so that a regular expression such as "DirmonJob|WeeklyReportJob" is not a pipe
+    include_filter = "--include #{Shellwords.escape(ENV['include'])}" if ENV["include"]
     workers        = "--workers #{ENV['workers']}" if ENV["workers"]
     count.times do
       run "cd #{component_path} && nohup bin/rocketjob --quiet #{include_filter} #{workers} >> #{component_path}/log/rocketjob.log 2>&1 & sleep 2"
@@ -161,17 +165,20 @@ everything else. The companion `--exclude` and `--where` flags are documented in
 
 ## Deploying a new version
 
-Run every server on the same code. A server only runs the job classes in its own code, so a server
-still on the old code fails a job of a class that the new code adds. A major release of Rocket Job,
-such as v8, can also change how jobs store their data, in a way that servers on the previous release
-cannot read. So never let servers on the old code and the new code run at the same time, as a
-rolling deployment does when it replaces a few servers at a time.
+Run every server on the same code. A server only runs the job classes in its own code: a server
+still on the old code skips a job of a class that the new code adds, logging an error, and leaves it
+queued for a server on the new code, while a job of a class that the new code changes can still run
+there with the old code. A major release of Rocket Job, such as v8, can also change how jobs store
+their data, in a way that servers on the previous release cannot read. So never let servers on the
+old code and the new code run at the same time, as a rolling deployment does when it replaces a few
+servers at a time.
 
 Instead, stop every server, then start them all again on the new code:
 
 1. Build and publish the new image, or pull the new code onto each host.
-2. Stop every server: click **Stop All** on the Servers page of
-   [Mission Control](mission_control.html#managing-servers), or run:
+2. Stop every server: click **Stop** above the list on the Servers page of
+   [Mission Control](mission_control.html#managing-servers), and confirm that it stops all of them,
+   or run:
 
    ~~~bash
    bin/rocketjob --stop
