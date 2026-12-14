@@ -492,7 +492,14 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   name whose heartbeat is recent is never destroyed: the new server raises `ArgumentError`, which names the server
   and asks for a unique name, rather than the duplicate key error. A server that never finished starting, such as one
   killed as it started, which has no heartbeat, counts as a zombie once it was created that long ago, so
-  housekeeping destroys it and a server of its name replaces it, where it stayed for good.
+  housekeeping destroys it and a server of its name replaces it, where it stayed for good. Of the processes that destroy
+  a zombie server, only the one that claims it requeues its jobs, which are requeued by its name, and its document keeps
+  that name from a new server until they are requeued, so that another process that read the zombie before it was
+  replaced, such as the housekeeping job of another server, or a second server of the same name that starts at the same
+  time, does not requeue the jobs of the new server. A zombie server is claimed only while it is still a zombie, so that
+  a server that refreshed its heartbeat once another process read it, such as once it reached the database again, is not
+  destroyed while its workers are running its jobs, and a zombie server whose jobs could not be requeued, such as in a
+  failover, is a zombie again once it has missed its heartbeats, so that its jobs are requeued later.
 - A server that stops gracefully refreshes its heartbeat at least every 5 seconds while its workers finish their
   jobs. `RocketJob::WorkerPool#join` waited up to 5 seconds for each worker in turn, so while the workers finished one
   after another, each within 5 seconds of the one before, the heartbeat was not refreshed until the last one stopped:
@@ -500,10 +507,12 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   which other servers count it as a zombie, destroy it and requeue the jobs that its workers were still finishing.
 - When an unexpected exception stops a server, such as a MongoDB error while it refreshes its heartbeat, the server
   stops its workers as a shutdown does, waiting for them to finish their jobs, and `rocketjob` exits with a failure
-  status. `RocketJob::Supervisor#run` logged the exception and returned without stopping the workers, so the server
-  was destroyed and its jobs requeued while its workers were still processing them, until the process exited and
-  killed them, and `rocketjob` exited with status 0, so a process manager that restarts only a failed server, such as
-  systemd with `Restart=on-failure`, left it down.
+  status. While it waits, the server still acts on kill, thread dump and log level events, and only logs a failure to
+  update its server, such as while MongoDB cannot be reached, so that `rocketjob` reports the exception that stopped
+  it. `RocketJob::Supervisor#run` logged the exception and returned without stopping the workers, so the server was
+  destroyed and its jobs requeued while its workers were still processing them, until the process exited and killed
+  them, and `rocketjob` exited with status 0, so a process manager that restarts only a failed server, such as systemd
+  with `Restart=on-failure`, left it down.
 - A server is destroyed when it stops, which requeues its jobs, also while a job of a class that its process cannot
   load exists, such as a failed job of a removed class, which the housekeeping job keeps for 14 days by default.
   `RocketJob::Job.requeue_dead_server` read every running, paused and failed job, and raised
@@ -530,7 +539,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   then never acted on a stop, pause, resume, kill, thread dump or log level event. It waits
   `RocketJob::Event.poll_interval` and tails the collection again. When two servers created the events collection at
   the same time, MongoDB raised `NamespaceExists` for one of them, which ended its listener: it now goes on, and makes
-  the collection capped if the other process created it otherwise.
+  the collection capped if the other process created it otherwise. The capped and the polling event listeners also go
+  on after an error of the MongoDB driver other than a network error, a timeout or a failed operation, such as
+  `Mongo::Error::NoServerAvailable` in a failover that outlasts the server selection timeout, which ended them, and
+  wait `RocketJob::Event.poll_interval` before they try again: the capped listener tried again at once, over and over
+  while an error lasted.
 - The polling event listener (`RocketJob::Event.listener_strategy = :polling`, for AWS DocumentDB) delivers each
   event once. After a failed poll, such as in a failover, it delivered again every event since it started that was
   still retained, such as pause and resume events, and it skipped for good an event that another process published
