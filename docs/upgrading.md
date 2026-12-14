@@ -381,14 +381,39 @@ written by programs whose sizes count bytes, such as those on a mainframe:
   digits make, and writing a fraction to an `integer` field fails the slice, where a layout truncated
   it. See [Replace format_options with a schema](#replace-format_options-with-a-schema).
 
-### Dirmon only skips the files in its archive directory
+### Dirmon entries and Upload File Jobs
 
-Dirmon skips the files in an entry's archive directory, and in the directories within it: within a
-directory named as a relative `archive_directory`, such as `archive`, below the directory that the
+Dirmon only skips the files in an entry's archive directory, and in the directories within it: within
+a directory named as a relative `archive_directory`, such as `archive`, below the directory that the
 entry's pattern starts in, or within an absolute one. v7 skipped every file whose path held the name of
 the archive directory anywhere, such as `archived_orders.csv`, the files in `/data/archive_2026`, or
 every file that a pattern such as `/srv/archive/incoming/*.csv` matched. So v8 starts a job for each of
 those files: move them elsewhere before upgrading if they must not be processed.
+
+A Dirmon entry, and an `UploadFileJob`, check the category properties that they hold for a batch job
+when they are saved: the value of each one, such as an `encoding` that is not valid, or an
+`invalid_characters` that is not one of its values, the name of each one, and that the job defines
+each category. `input_categories` and `output_categories` must each be a list of the properties of
+each category, and a job without categories rejects them. So an entry that v7 saved with a property
+that is not valid fails validation, and must be corrected before it can be saved again, such as in
+Mission Control. Each error names the category, such as
+`Input category main: Unknown property: blah`. An `UploadFileJob` checks its job class and
+properties only when it is created, or when they change, so one that v7 saved can still be aborted,
+retried or paused, and fails when it runs until they are corrected. Once v8 is deployed, and before
+its servers start, list both from a console:
+
+~~~ruby
+RocketJob::DirmonEntry.all.each do |entry|
+  next if entry.valid?
+
+  puts "#{entry.name}: #{entry.errors.full_messages.join(', ')}"
+end
+
+RocketJob::Jobs::UploadFileJob.where(:state.in => %w[queued paused failed]).each do |job|
+  errors = RocketJob::Jobs::UploadFileJob.job_errors(job.job_class_name, job.properties)
+  puts "#{job.id}: #{errors.join(', ')}" if errors.any?
+end
+~~~
 
 ### A paused Singleton job is active
 
@@ -406,6 +431,21 @@ if active.size > 1
   end
 end
 ~~~
+
+### Transaction and ThrottleDependentJobs apply to the slices of a batch job
+
+`RocketJob::Plugins::Transaction` wraps each slice of a batch job in a transaction, and
+`RocketJob::Plugins::ThrottleDependentJobs` throttles its slices, whether the job includes them
+before or after `RocketJob::Batch`. v7 did so only when the job included them after it: a job that
+included `Transaction` first had a transaction around each record, and one that included
+`ThrottleDependentJobs` first did not throttle its slices. So check each batch job that includes
+one of them before `RocketJob::Batch`:
+
+* With `Transaction`, a record that raises now also rolls back the changes that the records of its
+  slice before it made, and the transaction stays open while the whole slice is processed, so lower
+  the `slice_size` where a transaction must stay short.
+* With `ThrottleDependentJobs`, the job's slices are not processed while one of its
+  `dependent_jobs` is running, where v7 only kept the job from starting.
 
 ### A job paused while queued resumes to queued
 
