@@ -838,6 +838,59 @@ class DirmonEntryTest < Minitest::Test
           end
         end
 
+        describe "a file that is a symbolic link" do
+          # Yields the real path of a new directory with the directories `in` and `elsewhere`, and the file
+          # `in/orders.csv`.
+          def in_directory
+            Dir.mktmpdir do |dir|
+              dir = File.realpath(dir)
+              FileUtils.mkdir_p(["#{dir}/in", "#{dir}/elsewhere"])
+              File.write("#{dir}/in/orders.csv", "Hello World")
+              dirmon_entry.pattern = "#{dir}/in/*"
+              yield(dir)
+            end
+          end
+
+          it "is skipped, with a warning, rather than the file that it refers to, which can be anywhere" do
+            in_directory do |dir|
+              File.write("#{dir}/elsewhere/secret.csv", "Hello World")
+              File.symlink("#{dir}/elsewhere/secret.csv", "#{dir}/in/link.csv")
+              files  = []
+              events = semantic_logger_events { dirmon_entry.each { |file_name| files << file_name.to_s } }
+
+              assert_equal ["#{dir}/in/orders.csv"], files
+              assert(events.any? { |event| event.level == :warn && event.message.include?("#{dir}/in/link.csv") },
+                     -> { events.map(&:message).ai })
+            end
+          end
+
+          it "is skipped, with a warning, when it refers to nothing" do
+            in_directory do |dir|
+              File.symlink("#{dir}/elsewhere/removed.csv", "#{dir}/in/link.csv")
+              files  = []
+              events = semantic_logger_events { dirmon_entry.each { |file_name| files << file_name.to_s } }
+
+              assert_equal ["#{dir}/in/orders.csv"], files
+              assert(events.any? { |event| event.level == :warn && event.message.include?("#{dir}/in/link.csv") },
+                     -> { events.map(&:message).ai })
+            end
+          end
+        end
+
+        it "reads the files of a directory that it reaches through a symbolic link" do
+          Dir.mktmpdir do |dir|
+            real = File.join(File.realpath(dir), "real")
+            FileUtils.mkdir_p(real)
+            File.write("#{real}/orders.csv", "Hello World")
+            File.symlink(real, File.join(File.realpath(dir), "link"))
+            dirmon_entry.pattern = "#{File.realpath(dir)}/link/*"
+            files                = []
+            dirmon_entry.each { |file_name| files << file_name.to_s }
+
+            assert_equal ["#{real}/orders.csv"], files
+          end
+        end
+
         it "skips the files in an absolute archive directory that it reaches through a symbolic link" do
           Dir.mktmpdir do |dir|
             real = File.join(File.realpath(dir), "real")

@@ -167,13 +167,21 @@ module RocketJob
       path
     end
 
-    # Yields [IOStreams::Path] for each file found that matches the current pattern.
+    # Yields [IOStreams::Path] for each file found that matches the current pattern, by its real path, apart from a
+    # local file that is a symbolic link, see #symbolic_link?, a file in the archive directory, see #archived?, and a
+    # file that is not within the whitelisted paths, see #whitelisted?.
     def each
       SemanticLogger.named_tagged(dirmon_entry: id.to_s) do
         archives = absolute_archive_directories
         starts   = pattern_directories
         # Case insensitive filename matching
         IOStreams.each_child(pattern) do |path|
+          if symbolic_link?(path)
+            logger.warn("Skipping file: #{RocketJob.path_display_name(path)} since it is a symbolic link, which can " \
+                        "refer to a file anywhere")
+            next
+          end
+
           path = existing_realpath(path)
           next unless path
 
@@ -432,6 +440,13 @@ module RocketJob
       errors.add(:pattern, "cannot have a `.` or `..` directory in a url") if dot_directory?(names)
     rescue ArgumentError
       nil
+    end
+
+    # Returns [true|false] whether the supplied file is a symbolic link on a local disk, which #each skips rather than
+    # follows, since the file that it refers to can be anywhere, and would be moved from there, and processed. The files
+    # in a directory that a symbolic link refers to, such as a watched directory, are not links themselves.
+    def symbolic_link?(path)
+      path.is_a?(IOStreams::Paths::File) && ::File.symlink?(path.path)
     end
 
     # Returns [IOStreams::Path] the real path of the supplied file, or nil when it was removed after it was found,
