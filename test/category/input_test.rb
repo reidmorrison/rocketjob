@@ -17,6 +17,20 @@ module Batch
     end
     Warning.singleton_class.prepend(DeprecationRecorder)
 
+    # A job whose main input category reads each file in the format of its file name.
+    class AutoFormatJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+
+      input_category format: :auto
+      output_category
+
+      def perform(record)
+        record
+      end
+    end
+
     describe RocketJob::Category::Input do
       let(:mode_message) do
         "mode: was removed in Rocket Job v8: use validate_rows: true in place of mode: :hash, which parses each row " \
@@ -262,6 +276,38 @@ module Batch
 
           error = assert_raises(ArgumentError) { category.parse_records(rows) { nil } }
           assert_match(/\AInput category main: skip_unknown was removed in Rocket Job v8/, error.message)
+        end
+      end
+
+      describe "#restart_copy" do
+        after do
+          AutoFormatJob.all.each(&:cleanup!)
+          AutoFormatJob.delete_all
+        end
+
+        it "reads the file of the next run of its job in the format of its file name, when its job class defines :auto" do
+          job = AutoFormatJob.new
+          job.upload(StringIO.new("name\nJack\n"), file_name: "people.csv")
+
+          assert_equal :csv, job.input_category.format
+          job.save!
+          job.create_restart!
+          restarted = AutoFormatJob.where(:id.ne => job.id).first
+
+          assert_equal :auto, restarted.input_category.format
+          assert_equal "people.csv", restarted.input_category.file_name.to_s
+          assert_equal 1, restarted.upload(StringIO.new(%({"name":"Jill"}\n)), file_name: "people.json")
+          restarted.perform_now
+
+          assert_equal [{"name" => "Jill"}], restarted.output.first.to_a
+        end
+
+        it "keeps a format that was set in place of :auto, rather than the format of its file name" do
+          job = AutoFormatJob.new
+          job.input_category.format    = :psv
+          job.input_category.file_name = "people.csv"
+
+          assert_equal :psv, job.input_category.restart_copy.format
         end
       end
 

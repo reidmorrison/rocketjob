@@ -471,6 +471,16 @@ module RocketJob
         UPLOAD_FIELDS.each { |name| public_send(:"#{name}=", state[name]) }
       end
 
+      # Returns [RocketJob::Category::Input] a copy of this category, with its settings, its file name too, for the next
+      # run of its job, see Category::Base#restart_copy, with the format :auto back in place of the format that an
+      # upload replaced it with, see #format_detected?, so that the next run reads its own file in the format of its
+      # file name, such as JSON after CSV.
+      def restart_copy
+        copy        = super
+        copy.format = :auto if format_detected?
+        copy
+      end
+
       private
 
       # Adds an error when `validate_rows` is true without a format, whose rows it would validate, see #validate_rows.
@@ -519,7 +529,27 @@ module RocketJob
       # A stored url that IOStreams cannot make a path of, which the file name holds as a String, see
       # IOStreams::Path.demongoize, raises what IOStreams raises for it.
       def detect_format(path)
-        self.format = (path && IOStreams.new(path).format) || :csv if format == :auto
+        self.format = auto_format(path) if format == :auto
+      end
+
+      # Returns [Symbol] the format that :auto reads the file of the supplied path or file name in: the format that its
+      # file name gives, otherwise CSV, see #detect_format.
+      def auto_format(path)
+        (path && IOStreams.new(path).format) || :csv
+      end
+
+      # Returns [true|false] whether an upload replaced this category's format of :auto, which its job class defines it
+      # with, see RocketJob::Batch::Categories.rocketjob_new_categories, with the format of its file name, see
+      # #detect_format, rather than another format being set in its place, such as in Mission Control: when its format
+      # is the one that :auto gives for its file name. Not for a file name that IOStreams could not make a path of in
+      # this process, which is held as a String, see IOStreams::Path.demongoize, since its format is not known.
+      #
+      # Asks the job that holds this category, its `_parent`, since Mongoid does not set its `job`.
+      def format_detected?
+        return false if format == :auto || _parent.nil? || file_name.is_a?(String)
+
+        defined = _parent.class.rocketjob_new_categories(:input_categories).find { |category| category.name == name }
+        defined&.format == :auto && format == auto_format(file_name)
       end
 
       # Returns [true|false] whether the rows of this category's format, or of the supplied format, are lines of text,
@@ -745,9 +775,7 @@ module RocketJob
       # Returns [Symbol] the format of the records of this category: its format, or when it is :auto, that of its file
       # name, otherwise CSV, as an upload detects it, see #detect_format.
       def records_format
-        return format unless format == :auto
-
-        (file_name && IOStreams.new(file_name).format) || :csv
+        format == :auto ? auto_format(file_name) : format
       end
 
       # Raises ArgumentError when the columns are not the header row of a file that Rocket Job 7 uploaded, see #columns:
