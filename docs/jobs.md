@@ -461,8 +461,11 @@ RocketJob::Jobs::ReEncrypt::RelationalJob.start
 ~~~
 
 Because it discovers columns by name, any table with an `encrypted_` column is processed, including
-temporary or non-application tables. Each table is processed in id ranges, and only values that change
-under the new key are written back.
+temporary or non-application tables. Each table is processed in id ranges. Each value is encrypted
+again with the current key, with a random IV and compressed when it was, and is written back only
+when it changed, as a value with a random IV always does. Since the job runs against a live database,
+a row is updated only while it still holds the values that the job read: a row that the application
+changed in the meantime keeps its new values, and is logged and skipped.
 
 Each job class finds the encrypted columns once in each process, the first time that it needs them, and
 keeps them. After a migration adds an encrypted column, restart the servers, and in a console that was
