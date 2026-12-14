@@ -41,7 +41,7 @@ Test conventions and gotchas are in [test/CLAUDE.md](test/CLAUDE.md), which load
 
 The structure is in `lib/rocket_job/` and [docs/architecture.md](docs/architecture.md). What the code does not explain:
 
-- **Batch categories and slices.** Category schemas, removed options, saved-v7 conversions, and how uploads become slices and workers parse them are in [lib/rocket_job/CLAUDE.md](lib/rocket_job/CLAUDE.md), which loads when working under `lib/rocket_job/`.
+- **Batch categories and slices.** Category schemas, removed options, saved-v7 conversions, and how uploads become slices and workers parse them are in [.claude/rules/categories.md](.claude/rules/categories.md), which loads when working under `lib/rocket_job/`, the batch, category and sliced tests, or `docs/batch.md` and `docs/upgrading.md`; read it before documenting or testing them elsewhere. It is a rules file rather than `lib/rocket_job/CLAUDE.md` because the gemspec packages everything under `lib/`.
 - `lib/rocket_job/extensions/` monkey-patches Mongoid/IOStreams/Psych, and leaves the MongoDB driver's command logging to it (and to Rails Semantic Logger in Rails). Notably, **BSON Symbols are deliberately unsupported** (Mongoid/MongoDB deprecated them); `test_helper.rb` raises if a Symbol is serialized. Use the `StringifiedSymbol` type / strings for field values.
 
 ## Documentation
