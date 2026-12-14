@@ -23,13 +23,39 @@ module RocketJob
             job
           end
 
-          # Requeues all jobs that were running on a server that died
+          # Requeues the jobs that the workers of the named server were running when it died or stopped, see
+          # RocketJob::Server#destroy: each running job whose worker was on that server, and the slices that they were
+          # processing of each running batch job.
+          #
+          # Only a running job can be requeued, not one that was paused or failed while it ran, which no worker runs.
+          # Skips a job whose class this process cannot load, see .each_loadable.
           def requeue_dead_server(server_name)
-            # Need to requeue paused, failed since user may have transitioned job before it finished
             with(read: {mode: :primary}) do |conn|
-              conn.where(:state.in => %i[running paused failed]).each do |job|
-                job.requeue!(server_name) if job.may_requeue?(server_name)
-              end
+              # The workers of a batch job that is processing its slices can be on any server.
+              jobs = conn.running.any_of(
+                {worker_name: RocketJob::Worker.on_server_pattern(server_name)},
+                {sub_state: "processing"}
+              )
+              jobs.each_loadable { |job| job.requeue!(server_name) if job.may_requeue?(server_name) }
+            end
+          end
+
+          # Yields each job of the query, as `each` does, such as `RocketJob::Job.running.each_loadable { |job| ... }`,
+          # but skips, and logs, a job whose class this process cannot load, such as one that a release removed or
+          # renamed, where `each` raises Mongoid::Errors::UnknownModel and yields none of the jobs after it.
+          def each_loadable
+            query = all
+            query.view.each do |document|
+              job =
+                begin
+                  Mongoid::Factory.from_db(query.klass, document, query)
+                rescue Mongoid::Errors::UnknownModel
+                  logger.warn(
+                    "Skipping job #{document['_id']} of class #{document['_type']}, which this process cannot load"
+                  )
+                  next
+                end
+              yield(job)
             end
           end
         end

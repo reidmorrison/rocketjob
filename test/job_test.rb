@@ -71,6 +71,35 @@ class JobTest < Minitest::Test
         assert_predicate @job2, :running?, @job2.state
         assert_equal worker_name2, @job2.worker_name
       end
+
+      describe "with jobs of a class that this process cannot load" do
+        include SemanticLogger::Test::Minitest
+
+        after do
+          RocketJob::Job.collection.delete_many(_type: "JobTest::RemovedJob")
+        end
+
+        # Returns the id of a job of a class that this process does not have, such as one that a release removed.
+        def removed_job(**attributes)
+          document = {"_type" => "JobTest::RemovedJob", "created_at" => Time.now}.merge(attributes.stringify_keys)
+          RocketJob::Job.collection.insert_one(document).inserted_id
+        end
+
+        it "requeues the jobs of the server, and skips the others" do
+          # A job that failed, which the failed job retention keeps for days, and that cannot be requeued.
+          failed  = removed_job(state: "failed", worker_name: "server:12345:1")
+          running = removed_job(state: "running", worker_name: "server:12345:2", started_at: Time.now)
+          @job.worker_name = "server:12345:3"
+          @job.start!
+
+          events   = semantic_logger_events { RocketJob::Job.requeue_dead_server("server:12345") }
+          messages = events.collect(&:message).join("\n")
+
+          assert_predicate @job.reload, :queued?
+          assert_includes messages, "#{running} of class JobTest::RemovedJob"
+          refute_includes messages, failed.to_s
+        end
+      end
     end
   end
 end

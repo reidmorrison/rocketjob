@@ -29,6 +29,17 @@ class ActiveWorkerTest < Minitest::Test
       SimpleJob.create!(state: :running, started_at: Time.now, worker_name: worker_name)
     end
 
+    # Returns the id of a job of a class that this process does not have, such as one that a release removed.
+    def removed_job(state, worker_name)
+      RocketJob::Job.collection.insert_one(
+        "_type"       => "ActiveWorkerTest::RemovedJob",
+        "state"       => state,
+        "worker_name" => worker_name,
+        "started_at"  => Time.now,
+        "created_at"  => Time.now
+      ).inserted_id
+    end
+
     describe "#server_name" do
       it "is the worker name without its worker id" do
         assert_equal "host:1234", RocketJob::ActiveWorker.new("host:1234:3", Time.now, nil).server_name
@@ -69,10 +80,28 @@ class ActiveWorkerTest < Minitest::Test
 
         assert_equal %w[host:12:1 host:123:1].sort, RocketJob::ActiveWorker.all.collect(&:name).sort
       end
+
+      it "skips a job whose class this process cannot load" do
+        removed_job("running", "host:12:1")
+        removed_job("failed", "host:12:2")
+        running_job("host:12:3")
+
+        assert_equal %w[host:12:3], RocketJob::ActiveWorker.all("host:12").collect(&:name)
+        assert_equal %w[host:12:3], RocketJob::ActiveWorker.all.collect(&:name)
+      end
     end
 
     describe ".requeue_zombies" do
       it "requeues the jobs of a server that is gone" do
+        job = running_job("gone:1:1")
+
+        RocketJob::ActiveWorker.requeue_zombies
+
+        assert_predicate job.reload, :queued?
+      end
+
+      it "requeues the jobs of a server that is gone, also when this process cannot load the class of another job" do
+        removed_job("failed", "gone:1:2")
         job = running_job("gone:1:1")
 
         RocketJob::ActiveWorker.requeue_zombies

@@ -11,6 +11,8 @@ module RocketJob
     # and what they are currently working on.
     # Returns {} if no servers are currently busy doing any work
     #
+    # Skips a job whose class this process cannot load, see RocketJob::Job.each_loadable.
+    #
     # Parameters
     #   server_name: [String]
     #     Only jobs running on the specified server
@@ -23,7 +25,7 @@ module RocketJob
         # RocketJob::Batch::Worker#rocket_job_active_workers.
         query = query.any_of({worker_name: RocketJob::Worker.on_server_pattern(server_name)}, {sub_state: "processing"})
       end
-      query.each do |job|
+      query.each_loadable do |job|
         servers += job.rocket_job_active_workers(server_name)
       end
       servers
