@@ -9,7 +9,7 @@ module RocketJob
       attr_reader :all
 
       # Parameters
-      #   name: [String]
+      #   collection_name: [String]
       #     Name of the collection to create
       #   slice_size: [Integer]
       #     Number of records to store in each slice

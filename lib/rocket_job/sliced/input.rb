@@ -101,7 +101,7 @@ module RocketJob
       end
 
       # Uploads the supplied ids as one `[first_id, last_id]` record per slice, of up to `slice_size` ids each, which
-      # IOStreams writes to the slices as it is, without a format, see #upload_ranges.
+      # IOStreams writes to the slices in the :array format, without a header row, see #write_ranges.
       def upload_integer_range(start_id, last_id, slice_batch_size: 1_000, upload_id: nil)
         upload_ranges(slice_batch_size, upload_id) do |ranges|
           while start_id <= last_id
@@ -178,7 +178,7 @@ module RocketJob
       # details
       #
       # Example:
-      #   job.each_failed_record do |record, slice|
+      #   job.input.each_failed_record do |record, slice|
       #     ap slice
       #   end
       #
@@ -210,15 +210,12 @@ module RocketJob
       # Claims and returns the next queued slice for this worker.
       # Returns nil if there are currently no queued slices.
       #
-      # No explicit sort is applied. Forcing the global minimum `_id` (a
-      # `sort("_id" => 1)`) makes every worker target the same document, so under
-      # concurrency they collide on the atomic claim: one wins and the rest hit a
-      # WriteConflict ("Document no longer matches the predicate") and retry,
-      # which throttles a large batch job as workers are added. Without the sort,
-      # the `{state: 1, _id: 1}` index still yields queued slices in roughly `_id`
-      # (upload) order, but concurrent workers land on different documents instead
-      # of contending for one. Output ordering is unaffected: each output slice
-      # inherits its input slice's `_id` and downloads read in `_id` order.
+      # The claim takes the first queued slice that MongoDB reads from the `{state: 1, _id: 1}` index, see
+      # Slices#create_indexes, which is the one with the lowest `_id`, as a `sort("_id" => 1)` would, so no sort is
+      # applied. Workers that claim a slice at the same time therefore target the same slice: MongoDB lets one of them
+      # claim it, and retries the claim of each of the others itself, which then takes the next queued slice. Output
+      # ordering does not depend on the order of the claims: each output slice inherits its input slice's `_id`, and
+      # downloads read in `_id` order.
       def next_slice(worker_name)
         document                 = all.queued.
                                    find_one_and_update(
