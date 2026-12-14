@@ -139,9 +139,9 @@ module RocketJob
           before_resume :rocket_job_clear_completed_at
           after_complete :rocket_job_destroy_on_complete
 
-          # Pause all running jobs
+          # Pause all running jobs that can be paused, see #pausable?. The others keep running.
           def self.pause_all
-            running.each(&:pause!)
+            running.each { |job| job.pause! if job.may_pause? }
           end
 
           # Resume all paused jobs

@@ -200,6 +200,22 @@ module Plugins
           end
         end
 
+        describe ".pause_all" do
+          it "pauses the running jobs that can be paused, and leaves the others running" do
+            job.start!("server:1")
+            pausable_job = PausableStateMachineJob.new
+            pausable_job.start!("server:1")
+            other_job = StateMachineJob.new
+            other_job.start!("server:1")
+
+            RocketJob::Job.pause_all
+
+            assert_predicate job.reload, :running?
+            assert_predicate pausable_job.reload, :paused?
+            assert_predicate other_job.reload, :running?
+          end
+        end
+
         describe "#pausable?" do
           it "when queued" do
             assert_predicate job, :queued?
