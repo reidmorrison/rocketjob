@@ -476,6 +476,33 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixes
 
+- When the output of a slice cannot be stored, such as output too large for a MongoDB document, or when the connection
+  to MongoDB is lost, the retry of the slice processes again the records whose output was lost. Previously it resumed
+  at the end of the slice, so the job could complete without their output. With several output categories, a retry
+  that adds to the output of an earlier attempt adds those results a second time to each category that was stored
+  before the one that failed.
+- A slice that is processed again from its first record, such as after its server stopped, or lost its connection to
+  MongoDB, before it saved the failure of the slice, replaces the output that the earlier attempt stored, and logs a
+  warning. Previously the output of the retry was dropped, since the slice already had output, and the job lost the
+  output of the records after those that the earlier attempt stored.
+- A slice that fails saves only its failure, such as its state, exception, failure count and the record that failed,
+  rather than its records too, which `#perform` may have changed in place, so its retry processes the records as they
+  were uploaded. A record changed so that MongoDB cannot store it, such as text made binary, raised as the failure was
+  saved, leaving the slice running, without its exception.
+- An upload that raises, such as when the block of `upload` raises, raises that error, rather than an error from
+  storing the records written before it, such as one that MongoDB cannot store: it no longer stores those that it had
+  not stored yet, which it removes anyway. The records written before the block breaks out early are still uploaded.
+  A batch of slices that cannot be inserted raises that error, rather than a duplicate key error from inserting the
+  batch again.
+- `upload_slice` creates the index of the input collection that workers claim slices by, as `upload` does, so that a
+  job whose input is uploaded only with `upload_slice` has it too.
+- `upload` of a Range, such as `job.upload(1..10_000)`, raises `ArgumentError` before it uploads anything when the
+  input category's `slice_size` is below 1. It never returned, uploading ranges without end.
+- A slice of a `:bz2` or `:encrypted_bz2` output category can be read without its records, such as with
+  `only(:state)`, and keeps its records when it is saved. Reading one raised `NoMethodError`.
+- A record added with `<<` to a slice of a `:bz2` or `:encrypted_bz2` output category that was read back is
+  compressed after the records that the slice holds, as another BZip2 stream. Previously those records were
+  compressed again with it, so the slice could not be read when the output was downloaded.
 - A Parquet file can be uploaded into an input category in a format, such as `:auto`, and checked with
   `input_contract_errors`. Previously IOStreams 3.0 raised `ArgumentError`, "#encoding cannot be used with the
   :parquet format, whose rows are not text", before reading it, since `Category::Input#upload_path` set the
