@@ -1597,7 +1597,7 @@ Including `RocketJob::Batch` adds these fields:
 | Field          | Description
 |:---------------|:------------
 | `record_count` | Total number of input records. Set automatically by `upload`. Until it is set, workers process slices but do not complete the job, which allows processing to begin while data is still uploading.
-| `sub_state`    | Read-only. Breaks the `running` state into `:before`, `:processing`, `:after`, and `:complete`.
+| `sub_state`    | Read-only. Breaks the `running` state into `:before`, `:processing`, and `:after`, and is cleared when the job completes.
 
 `percent_complete`, `worker_count`, and `worker_names` are all batch-aware. The `status` hash adds
 slice-level counts (`queued_slices`, `active_slices`, `failed_slices`, `output_slices`) and, while
@@ -1632,12 +1632,15 @@ stateDiagram-v2
     completed --> [*]
 
     running --> failed : a slice (or callback) fails
-    failed --> queued : retry (was in before_batch)
+    queued --> failed : fail
+    paused --> failed : fail
+    failed --> queued : retry (failed before processing)
     failed --> running : retry (re-run failed slices / after_batch)
 
     queued --> paused : pause
     running --> paused : pause (only during processing)
-    paused --> running : resume
+    paused --> running : resume (if paused while running)
+    paused --> queued : resume (if paused while queued)
 
     running --> queued : requeue (worker died, in before_batch)
     running --> running : requeue (worker died, processing / after_batch)
@@ -1654,7 +1657,7 @@ The three `running` sub-states, exposed on the read-only `sub_state` field:
 * **`before`**: the job has started and its `before_batch` callbacks are running on a single worker.
   This is where input is typically uploaded.
 * **`processing`**: slices are being claimed and processed concurrently by many workers. This is the
-  only sub-state in which a batch job is [pausable](#throttling-concurrent-workers).
+  only sub-state in which a running batch job can be [paused](guide.html#the-job-lifecycle).
 * **`after`**: every slice has finished, and the `after_batch` callbacks are running on a single
   worker (downloading results, final bookkeeping). `complete` then clears `sub_state` and moves the
   job to `completed`.
@@ -1663,10 +1666,11 @@ How batch jobs differ from simple jobs in this diagram:
 
 * **`fail`**: if any slice raises and only failed slices remain, the job as a whole becomes `failed`
   (see [Error handling](#error-handling)). Individual slices carry their own state and exceptions.
-* **`retry`** is sub-state aware: a job that failed during `before_batch` retries back to `queued`,
-  without what `before_batch` uploaded (see [Batch callbacks](#batch-callbacks)), while one that
-  failed during or after processing retries straight to `running` and reprocesses only the failed
-  slices, leaving already-completed records untouched.
+* **`retry`** is sub-state aware: a job that failed before processing, such as during `before_batch`,
+  retries back to `queued`, without what `before_batch` uploaded (see
+  [Batch callbacks](#batch-callbacks)), while one that failed during or after processing retries
+  straight to `running` and reprocesses only the failed slices, leaving already-completed records
+  untouched.
 * **`requeue`** (automatic when a worker's server dies) also depends on sub-state: work interrupted
   during `before_batch` goes back to `queued`, also without what it uploaded; work interrupted during processing or `after_batch` is
   requeued within `running` so the running slices are reclaimed by other workers.
