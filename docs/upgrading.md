@@ -77,7 +77,8 @@ v8 removes the category options that v7.1 and v7.2 deprecate, since a category's
   the `columns` of a file without a header row, and an output category's `columns`, see
   [Replace the column options with a schema](#replace-the-column-options-with-a-schema). The same
   options supplied to `upload`, such as `allowed_columns:` or `cleanse_header:`, raise
-  `ArgumentError`. A `:csv`, `:psv` or `:fixed` output category needs a schema, whose fields are the
+  `ArgumentError`, and `Category::Input#cleanse_header!`, which cleansed the `columns`, is removed.
+  A `:csv`, `:psv` or `:fixed` output category needs a schema, whose fields are the
   columns that it writes, in order.
 * An input category's `mode`, and the `stream_mode:` of `upload`: `validate_rows` replaces
   `mode: :hash`, see
@@ -123,10 +124,10 @@ one, with the schema that replaces it, see
 ### A header row is cleansed as IOStreams 3.0 cleanses it
 
 Without a schema, the columns of a header row are cleansed as IOStreams 3.0 cleanses them, which keeps
-the letters that are not ASCII, and treats whitespace that is not ASCII, such as a no-break space, as a
-space. So the column `Prénom` is `prénom`, where it was `prnom`, which changes the keys of the records
-that `#perform` receives. With a schema, the keys of each record are the names of its fields, which
-the columns are matched to whatever their case, spaces and punctuation.
+the letters and digits that are not ASCII, and treats whitespace that is not ASCII, such as a no-break
+space, as a space. So the column `Prénom` is `prénom`, where it was `prnom`, which changes the keys of
+the records that `#perform` receives. With a schema, the keys of each record are the names of its
+fields, which the columns are matched to whatever their case, spaces and punctuation.
 
 ### Each slice holds the header row of its file
 
@@ -182,6 +183,12 @@ same Hash for each line, so most jobs need no change, but:
   `upload` uploaded a file are not read by its header row, which the category no longer keeps, so a
   worker raises `ArgumentError` for them. Write them to the block of `upload` instead, after the
   header row. Hashes, and the lines of a format without a header row, such as JSON, are still read.
+* The records of a slice that v7 uploaded, or that `upload_slice` uploads into a category with a
+  format, are read by IOStreams together, as the rows of a file are, rather than one at a time, so
+  they must all be of one kind, such as all lines or all Hashes. An Array with more values than the
+  columns that v7 uploaded raises `IOStreams::Errors::InvalidHeader`, where v7 dropped its extra
+  values, as does a Hash that holds none of the columns, where v7 read it as `{}`.
+  `Category::Input#tabular` and `#parse_record` are removed: `#parse` still parses one record.
 * A slice of an input category holds an `IOStreams::Slice` of rows, rather than an Array, for code
   that reads the records of a slice itself, such as Mission Control, whatever was uploaded, apart from
   the slices that `upload_slice` uploads, and those of the block of `upload` in a category without a
@@ -635,6 +642,14 @@ These were deprecated or unused, and are removed in v8:
 * The `delimiter:`, `buffer_size:` and `embedded_within:` options of `upload`, deprecated in v7.2,
   which raise `ArgumentError`, as does any other option that `upload` does not take. See
   [Line options of upload](#line-options-of-upload).
+* The `format:`, `format_options:` and `default_format:` options of `upload`, which v7 applied only
+  with `stream_mode:`, and which raise `ArgumentError`, as `schema:` does, since IOStreams 3.0 reads
+  them only from the path. Set the format and the schema on the input category instead, see
+  [Replace the :hash mode with validate_rows](#replace-the-hash-mode-with-validate_rows). With
+  `format: :auto`, the category reads the format that the path gives, so set it on the path for a file
+  whose name does not give it, such as `job.upload(IOStreams.path("orders.txt").format(:psv))`, in
+  place of `default_format:`. A schema set on the path raises `ArgumentError` too, unless it is the
+  category's.
 
 ## Upgrading to v7.3
 
