@@ -439,6 +439,13 @@ module Batch
           assert_raises(ArgumentError) { job.upload(1..10, file_name: "x.txt") }
         end
 
+        it "rejects :columns when uploading a Range, before uploading it" do
+          error = assert_raises(ArgumentError) { job.upload(1..10, columns: [:id]) }
+          assert_equal "Unknown keyword arguments when uploading a Range. Only accepts :category, or :slice_batch_size",
+                       error.message
+          assert_equal 0, job.input.count
+        end
+
         it "rejects a Range without an end" do
           error = assert_raises(ArgumentError) { job.upload(1..) }
           assert_includes error.message, "Integer at each end"
