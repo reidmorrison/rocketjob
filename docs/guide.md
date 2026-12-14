@@ -1054,6 +1054,15 @@ transaction. If `perform` raises an exception, any database changes are rolled b
 [batch jobs](batch.html), the transaction wraps each slice, so an entire slice either succeeds or is
 rolled back, whether the job includes the plugin before or after `RocketJob::Batch`.
 
+A slice whose transaction rolled back, because one of its records raised, or a slice callback that
+runs within the transaction, is processed again from its first record when it is retried, and the
+results of that attempt replace the output that the failed attempt stored. With
+[`RocketJob::Batch::Statistics`](batch.html#gathering-statistics), the counts of an attempt that
+rolled back are not kept, so each record is counted once. A slice that fails after its transaction
+committed, such as in an `after_slice` callback that was registered before the job included the
+plugin, and so runs outside the transaction, processes none of its records again, as in any batch
+job.
+
 ~~~ruby
 # Update a User and create an Audit entry as a single database transaction.
 # If Audit.create! fails, the user change is also rolled back.
