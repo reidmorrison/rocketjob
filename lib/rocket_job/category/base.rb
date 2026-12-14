@@ -313,6 +313,11 @@ module RocketJob
       # IOStreams raises when the path has an encoding, and for text that the stream of the file closest to the
       # records makes itself, such as the CSV text of the cells of a spreadsheet, which is always UTF-8, see
       # IOStreams::StreamFormat#text_format.
+      #
+      # IOStreams 3.0 decides which stream makes the text in private methods, `IOStreams::Builder#application_stream`
+      # and `IOStreams::Stream#text_format`, so this follows the same rule: the stream closest to the records, the first
+      # one other than the encode stream, makes the text when its format has a text format, until IOStreams answers it
+      # with a public method.
       def text_of_file?(path)
         # The encode stream, which converts the text of the stream closest to the records, comes first.
         stream = path.pipeline.each_key.find { |name| name != :encode }
