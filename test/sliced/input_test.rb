@@ -102,6 +102,26 @@ module Sliced
           assert_equal [1, 2], input.first.to_a
           assert_equal [11], input.last.to_a
         end
+
+        it "keeps the slices of earlier uploads when the indexes cannot be created" do
+          input.upload { |records| records << "first" }
+
+          input.stub(:create_indexes, -> { raise(Mongo::Error::SocketError, "connection lost") }) do
+            assert_raises(Mongo::Error::SocketError) { input.upload { |records| records << "second" } }
+          end
+
+          assert_equal [%w[first]], input.collect(&:to_a)
+        end
+
+        it "keeps the slices of earlier uploads when they cannot be counted" do
+          input.upload { |records| records << "first" }
+
+          input.stub(:count, -> { raise(Mongo::Error::SocketError, "connection lost") }) do
+            assert_raises(Mongo::Error::SocketError) { input.upload { |records| records << "second" } }
+          end
+
+          assert_equal [%w[first]], input.collect(&:to_a)
+        end
       end
 
       describe "#upload to IOStreams" do
