@@ -241,6 +241,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `messaging.process.duration` where it was `MyJob/perform`, with the class of the job as the dimension
   `rocket_job.job.class`, and are recorded through the `RocketJob` logger rather than the logger of each job class,
   see [Metrics follow the OpenTelemetry names](https://rocketjob.reidmorrison.com/upgrading.html#metrics-follow-the-opentelemetry-names).
+- `rocketjob` without Rails requires the gems of the default group of the Gemfile, those outside any group, as well
+  as those of the group of its environment, as a Rails application does. It required only the latter, so a job that
+  used a gem of the default group without requiring it could not run. A gem of the default group that cannot be
+  required when the server starts, rather than later by the code that needs it, now stops the server as it starts:
+  mark such a gem `require: false` in the Gemfile.
 - `perform_now` runs a job that includes `RocketJob::Plugins::Cron` or `RocketJob::Plugins::ProcessingWindow`, and
   that is not saved, such as one built with `new`, in memory, without saving it, as it runs any other job. Run that
   way, a Cron job no longer schedules its next instance: rescheduling it, as it started, or once it completed, failed
@@ -476,6 +481,74 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixes
 
+- A server that starts under the name of a zombie server, one that was killed before it could remove itself and has
+  since missed its last 4 heartbeats (`RocketJob::Server#zombie?`), such as one restarted in the same container or
+  with the same `--name`, destroys it, which requeues its jobs, and starts. It exited at once with a duplicate key
+  error (E11000) for as long as the document of the zombie was there, so a container crash-looped until housekeeping
+  destroyed the zombie: forever with a single server, since that server runs the housekeeping. A server of the same
+  name whose heartbeat is recent is never destroyed: the new server raises `ArgumentError`, which names the server
+  and asks for a unique name, rather than the duplicate key error. A server that never finished starting, such as one
+  killed as it started, which has no heartbeat, counts as a zombie once it was created that long ago, so
+  housekeeping destroys it and a server of its name replaces it, where it stayed for good.
+- A server that stops gracefully refreshes its heartbeat at least every 5 seconds while its workers finish their
+  jobs. `RocketJob::WorkerPool#join` waited up to 5 seconds for each worker in turn, so while the workers finished one
+  after another, each within 5 seconds of the one before, the heartbeat was not refreshed until the last one stopped:
+  with 10 workers up to 50 seconds, which with the time since its last heartbeat could pass the 60 seconds after
+  which other servers count it as a zombie, destroy it and requeue the jobs that its workers were still finishing.
+- When an unexpected exception stops a server, such as a MongoDB error while it refreshes its heartbeat, the server
+  stops its workers as a shutdown does, waiting for them to finish their jobs, and `rocketjob` exits with a failure
+  status. `RocketJob::Supervisor#run` logged the exception and returned without stopping the workers, so the server
+  was destroyed and its jobs requeued while its workers were still processing them, until the process exited and
+  killed them, and `rocketjob` exited with status 0, so a process manager that restarts only a failed server, such as
+  systemd with `Restart=on-failure`, left it down.
+- A server is destroyed when it stops, which requeues its jobs, also while a job of a class that its process cannot
+  load exists, such as a failed job of a removed class, which the housekeeping job keeps for 14 days by default.
+  `RocketJob::Job.requeue_dead_server` read every running, paused and failed job, and raised
+  `Mongoid::Errors::UnknownModel` for such a job, so every graceful stop raised and left the server's document behind
+  as a zombie, and the housekeeping job could not destroy zombie servers either. It now reads only the running jobs,
+  the only ones that can be requeued, and skips, with a log entry, a job whose class cannot be loaded, as
+  `RocketJob::ActiveWorker.all`, which Mission Control lists, now does too, where it raised as well.
+- A worker that joins a running batch job after its `expires_at` processes its slices, where it destroyed the job,
+  and with it the slices that other workers were processing. As `expires_at` says, only a job that has not started by
+  then is destroyed, when a worker claims it from the queue.
+- A worker skips the queued jobs of a class that its process cannot load, such as one that a release removed or
+  renamed, and logs an error naming the class and the first such job, once for each class: the other jobs run, and
+  the skipped ones wait for a server that has their class. Finding the next job raised
+  `Mongoid::Errors::UnknownModel`, which ended the worker, and each worker that the supervisor started in its place,
+  so no job that sorted after that one ran.
+- A worker without work waits a random fraction of `RocketJob::Config.max_poll_seconds` before it polls again. It
+  waited a whole number of seconds, 0 to 4 with the default of 5, and always 0 with a `max_poll_seconds` below a
+  second, so that its workers polled MongoDB without a pause while there was no work.
+- `RocketJob::Config.filter` leaves `RocketJob::Config.where_filter` as it was set. It added the `_type` condition of
+  `include_filter` or `exclude_filter` to the `where_filter` Hash itself, so the condition stayed after either one
+  changed, and a frozen `where_filter` raised `FrozenError` when the server started.
+- The event listener of a server keeps running on a database that holds no event yet, such as a new one, where it
+  ended without a word, since MongoDB ends a tailable cursor on an empty capped collection at once, and the server
+  then never acted on a stop, pause, resume, kill, thread dump or log level event. It waits
+  `RocketJob::Event.poll_interval` and tails the collection again. When two servers created the events collection at
+  the same time, MongoDB raised `NamespaceExists` for one of them, which ended its listener: it now goes on, and makes
+  the collection capped if the other process created it otherwise.
+- The polling event listener (`RocketJob::Event.listener_strategy = :polling`, for AWS DocumentDB) delivers each
+  event once. After a failed poll, such as in a failover, it delivered again every event since it started that was
+  still retained, such as pause and resume events, and it skipped for good an event that another process published
+  with an id that sorted before that of an event it had delivered, since the ids that processes give their events in
+  the same second are not in order. It now reads the events by their `created_at`, and looks back
+  `RocketJob::Event.poll_look_back_seconds`, a new setting, 10 by default, for an event that reached the collection
+  after events created after it, skipping those that it delivered already.
+- A change of `RocketJob::Event.event_retention_seconds` applies to the TTL index of the polling events, which kept
+  the expiry that it was created with. The `RocketJob::Event` model no longer declares an index on `created_at`: when
+  the indexes of the models were created before the polling listener started, such as by
+  `rake db:mongoid:create_indexes`, that index, without an expiry, kept the TTL index from being created, so the
+  events never expired, and in the other order creating the indexes raised. The polling listener now makes a TTL
+  index of an index on `created_at` without an expiry.
+- `rocketjob --name` names the server also in a Rails application that sets `config.rocket_job.server_name`, which
+  replaced it, since Rails sets it while the application boots, after the command line was read. The name on the
+  command line now wins, as its other options, such as `--workers`, do.
+- A blank `--include`, `--exclude` or `--where` of `rocketjob`, such as `--exclude "$EXCLUDE"` in the command of a
+  container with the variable unset, is ignored, as if it was not given. A blank `--exclude` excluded every job
+  class, so the server started and never took a job, and a blank `--where` raised `JSON::ParserError`, so it did
+  not start.
+- `rocketjob --version` and `rocketjob --help` exit with status 0, where they exited with status 1.
 - When the output of a slice cannot be stored, such as output too large for a MongoDB document, or when the connection
   to MongoDB is lost, the retry of the slice processes again the records whose output was lost. Previously it resumed
   after them, at the record that raised, or once every record was processed, at the end of the slice, so the job could
