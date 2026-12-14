@@ -8,8 +8,13 @@ jobs:
   lint:
     name: "RuboCop"
     runs-on: ubuntu-latest
+    # Only reads the repository, so that the gems that bundle installs cannot push with the token of this job.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
