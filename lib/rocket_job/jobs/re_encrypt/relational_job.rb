@@ -150,10 +150,18 @@ if defined?(ActiveRecord)
                         "keeping its new values")
           end
 
+          # Returns [String] the supplied value encrypted again with the current key, with a random IV and compressed when
+          # it was, as its Symmetric Encryption header says, so that equal values do not become equal ciphertexts. A value
+          # without a header had neither.
           def re_encrypt(encrypted_value)
             return encrypted_value if (encrypted_value == "") || encrypted_value.nil?
 
-            SymmetricEncryption.encrypt(SymmetricEncryption.decrypt(encrypted_value))
+            header = SymmetricEncryption.header(encrypted_value)
+            SymmetricEncryption.encrypt(
+              SymmetricEncryption.decrypt(encrypted_value),
+              random_iv: header ? !header.iv.nil? : false,
+              compress:  header ? header.compressed? : false
+            )
           end
 
           # Upload the range of ids of all rows in the specified table, highest ids first, one range per slice, see

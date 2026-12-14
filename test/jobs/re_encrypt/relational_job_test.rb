@@ -64,7 +64,8 @@ module Jobs
         end
 
         it "re-encrypts every row, one range of ids per slice, highest ids first" do
-          job = RangesJob.create!(table_name: "relational_job_users")
+          before = connection.select_rows("select encrypted_name from relational_job_users order by id").flatten
+          job    = RangesJob.create!(table_name: "relational_job_users")
           job.perform_now
 
           assert_predicate job, :completed?, -> { job.input.failed.first&.exception&.message }
@@ -73,10 +74,29 @@ module Jobs
 
           values = connection.select_rows("select encrypted_name from relational_job_users order by id").flatten
 
-          # Encrypted again with the current key, without the random IV that each value was encrypted with.
-          expected = names.map { |name| SymmetricEncryption.encrypt(name) }
+          # Encrypted again with the current key, each with a new random IV, as each value was encrypted with one.
+          assert_equal(names, values.map { |value| SymmetricEncryption.decrypt(value) })
+          values.zip(before).each { |value, old_value| refute_equal old_value, value }
+        ensure
+          job&.cleanup!
+        end
 
-          assert_equal expected, values
+        it "keeps the random IV and the compression of each value" do
+          compressed = SymmetricEncryption.encrypt("two", random_iv: true, compress: true)
+          connection.execute("update relational_job_users set encrypted_name = '#{compressed}' where id = 2")
+          fixed_iv = SymmetricEncryption.encrypt("four")
+          connection.execute("update relational_job_users set encrypted_name = '#{fixed_iv}' where id = 4")
+
+          job = RangesJob.create!(table_name: "relational_job_users")
+          job.perform_now
+
+          assert_predicate job, :completed?, -> { job.input.failed.first&.exception&.message }
+          values  = connection.select_rows("select encrypted_name from relational_job_users order by id").flatten
+          headers = values.map { |value| SymmetricEncryption.header(value) }
+
+          assert_equal(names, values.map { |value| SymmetricEncryption.decrypt(value) })
+          assert_equal([true, true, true, false, true], headers.map { |header| !header.iv.nil? })
+          assert_equal [false, true, false, false, false], headers.map(&:compressed?)
         ensure
           job&.cleanup!
         end
