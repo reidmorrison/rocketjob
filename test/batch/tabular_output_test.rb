@@ -125,6 +125,35 @@ module Batch
         assert_equal [nil], job.output.first.to_a
       end
 
+      %i[bz2 encrypted_bz2].each do |serializer|
+        it "appends the rows of a retry to the rows that an earlier attempt compressed with the #{serializer} serializer" do
+          job.output_category.serializer = serializer
+          job.upload_slice([{"name" => "Jack", "age" => 21}, {"name" => "Jill", "age" => 22}, {"name" => "Bo", "age" => 3}])
+          job.save!
+          failures = 0
+          job.stub(:perform, lambda { |record|
+            if record["name"] == "Jill" && failures.zero?
+              failures += 1
+              raise(ArgumentError, "Jill")
+            end
+            record
+          }) do
+            assert_raises(ArgumentError) { job.perform_now }
+            assert_equal 2, job.input.failed.first.processing_at_record
+            job.input.requeue_failed
+            job.perform_now
+          end
+
+          assert_predicate job, :completed?
+          text = IOStreams.temp_file("tabular_output_test", ".csv.bz2") do |path|
+            job.download(path.to_s)
+            IOStreams.path(path.to_s).read
+          end
+
+          assert_equal "name,age\nJack,21\nJill,22\nBo,3\n", text
+        end
+      end
+
       it "raises for a result of another kind than the first, naming it" do
         error = assert_raises(ArgumentError) { job.output_category.output_records([{"name" => "Jack"}, "Jill"]) }
 
