@@ -12,6 +12,56 @@ module Batch
       end
     end
 
+    # Notes each retry and requeue callback that runs.
+    class EventCallbacksJob < RocketJob::Job
+      field :event_calls, type: Array, default: []
+
+      before_retry :note_before_retry
+      after_retry :note_after_retry
+      before_requeue :note_before_requeue
+      after_requeue :note_after_requeue
+
+      private
+
+      def note_before_retry
+        event_calls << "before_retry"
+      end
+
+      def note_after_retry
+        event_calls << "after_retry"
+      end
+
+      def note_before_requeue(*)
+        event_calls << "before_requeue"
+      end
+
+      def note_after_requeue(*)
+        event_calls << "after_requeue"
+      end
+    end
+
+    # A batch job whose parent class registered retry and requeue callbacks.
+    class InheritedCallbacksJob < EventCallbacksJob
+      include RocketJob::Batch
+
+      def perform(record)
+        record
+      end
+    end
+
+    # Includes a plugin before RocketJob::Batch.
+    class ProcessingWindowJob < RocketJob::Job
+      include RocketJob::Plugins::ProcessingWindow
+      include RocketJob::Batch
+
+      self.processing_schedule = "0 17 * * * UTC"
+      self.processing_duration = 1.hour
+
+      def perform(record)
+        record
+      end
+    end
+
     describe RocketJob::Batch::StateMachine do
       before do
         RocketJob::Job.delete_all
@@ -89,6 +139,22 @@ module Batch
           assert_predicate @job, :queued?
           assert_nil @job.worker_name
         end
+
+        it "runs the retry callbacks of its parent class" do
+          job = InheritedCallbacksJob.new(state: :failed, sub_state: :processing)
+          job.retry
+
+          assert_predicate job, :running?
+          assert_equal %w[before_retry after_retry], job.event_calls
+        end
+
+        it "runs the retry callbacks of a plugin included before RocketJob::Batch" do
+          job = ProcessingWindowJob.new(state: :failed, sub_state: :before)
+          stub_time_now(Time.parse("2015-12-09 16:50:05 UTC")) { job.retry }
+
+          assert_predicate job, :queued?
+          assert_equal Time.parse("2015-12-09 17:00:00 UTC"), job.run_at, "Waits for its processing window"
+        end
       end
 
       describe "#requeue" do
@@ -156,6 +222,14 @@ module Batch
 
           assert_predicate @job, :running?
           assert_nil @job.worker_name
+        end
+
+        it "runs the requeue callbacks of its parent class" do
+          job = InheritedCallbacksJob.new(state: :running, sub_state: :before, worker_name: @worker_name)
+          job.requeue(@worker_name)
+
+          assert_predicate job, :queued?
+          assert_equal %w[before_requeue after_requeue], job.event_calls
         end
       end
 
