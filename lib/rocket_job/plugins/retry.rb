@@ -113,12 +113,22 @@ module RocketJob
         @rocket_job_retrying = true
         new_record? ? self.retry : retry!
         logger.info "Job failed, automatically retrying in #{delay_seconds} seconds. Retry count: #{failure_count}"
-      rescue ::Mongoid::Errors::Validations
+      rescue ::Mongoid::Errors::Validations => e
+        # Only an error that leaves the job failed: when the save of the retry is refused, as AASM then puts back its
+        # state, or when a `before_retry` callback raises, which comes before the state changes. Not one raised once the
+        # retry is saved, such as by an `after_retry` callback, since the job is then retried (queued, or running for a
+        # batch job), with the delay and the failure that it was saved with. Nor one raised by a callback of the save
+        # itself, such as a `before_save` callback, which leaves the state of the retry in memory, although it was not
+        # saved: it is raised, as it always was.
+        raise unless failed?
+
         # The retry is not valid, such as when the job holds a value that is not valid, or while another instance of a
-        # Singleton job is queued, so the job stays failed, as it was before the retry, for
-        # Plugins::Job::Worker#fail_on_exception! to save without validation.
+        # Singleton job is queued, so the job stays failed, with what retrying it changed put back, for
+        # Plugins::Job::Worker#fail_on_exception! to save without validation, also with what a `before_retry` callback
+        # changed.
         assign_attributes(failed)
-        logger.error("Job failed, and cannot be retried, since it is not valid: #{errors.full_messages.join(', ')}")
+        logger.error("Job failed, and cannot be retried, since #{e.document.class.name} is not valid: " \
+                     "#{e.document.errors.full_messages.join(', ')}")
       ensure
         @rocket_job_retrying = false
       end

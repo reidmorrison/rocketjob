@@ -238,11 +238,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `messaging.process.duration` where it was `MyJob/perform`, with the class of the job as the dimension
   `rocket_job.job.class`, and are recorded through the `RocketJob` logger rather than the logger of each job class,
   see [Metrics follow the OpenTelemetry names](https://rocketjob.reidmorrison.com/upgrading.html#metrics-follow-the-opentelemetry-names).
-- `perform_now` runs a job that includes `RocketJob::Plugins::Cron` or `RocketJob::Plugins::ProcessingWindow` in
-  memory, without saving it, as it runs any other job. Run with `perform_now`, a Cron job no longer schedules its next
-  instance: rescheduling it, as it started, or once it completed, failed or was aborted, saved the job and created the
-  next scheduled instance. Use `create!` to schedule a Cron job. A ProcessingWindow job run with `perform_now` runs
-  now, also outside its processing window, where it was saved and queued instead.
+- `perform_now` runs a job that includes `RocketJob::Plugins::Cron` or `RocketJob::Plugins::ProcessingWindow`, and
+  that is not saved, such as one built with `new`, in memory, without saving it, as it runs any other job. Run that
+  way, a Cron job no longer schedules its next instance: rescheduling it, as it started, or once it completed, failed
+  or was aborted, saved the job and created the next scheduled instance. Use `create!` to schedule a Cron job. A
+  ProcessingWindow job run that way runs now, also outside its processing window, where it was saved and queued
+  instead. A saved job, such as `MyCronJob.queued.first.perform_now`, is still rescheduled, or requeued outside its
+  processing window, as before.
 
 ### Security
 
@@ -488,16 +490,22 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   that instance is not valid after a change to the job class, keeps its `cron_schedule`, which it clears in the
   database before it creates the next instance, so that the chain of scheduled jobs no longer ends without a word.
   With the default `cron_after_start`, such a job fails as it starts, and once it is retried, such as from Mission
-  Control, schedules the next instance as it starts again.
+  Control, schedules the next instance as it starts again. With `cron_after_start` false, the job keeps its
+  `cron_schedule` in the same way, and only a failed one schedules the next instance once it is retried: a completed
+  or aborted job cannot be retried.
 - `RocketJob::Plugins::Retry` leaves a job failed, and logs an error that says what is not valid, when it cannot retry
   the job since it is not valid, such as when `#perform` set a value that is not valid and then raised, or while
-  another instance of a `RocketJob::Plugins::Singleton` job is queued. The retry raised `Mongoid::Errors::Validations`
-  before the failure was saved, so the job stayed `running` in MongoDB under the name of its worker, whose thread
-  ended, and `perform_now` raised the validation error rather than the job's own exception.
+  another instance of a `RocketJob::Plugins::Singleton` job is queued, or when a `before_retry` callback raises
+  `Mongoid::Errors::Validations`, such as for another document that is not valid, which it now logs, naming that
+  document's class. The retry raised `Mongoid::Errors::Validations` before the failure was saved, so the job stayed
+  `running` in MongoDB under the name of its worker, whose thread ended, and `perform_now` raised the validation error
+  rather than the job's own exception. What a `before_retry` callback changed is saved with the failed job.
 - A job's exception is saved with the state of the transition that sets or clears it, rather than as soon as it is
   assigned. So a `retry!` that is refused, such as while another instance of a `RocketJob::Plugins::Singleton` job is
   queued, no longer removes the exception of the failed job from the database, and `fail`, which does not save the
-  job, or a `fail!` whose save fails, no longer saves the exception of a job that is still `running` in MongoDB.
+  job, or a `fail!` whose save fails, no longer saves the exception of a job that is still `running` in MongoDB. The
+  job object of a refused `retry!` still has its exception cleared, as AASM keeps what the callbacks of a transition
+  change, so reload the job before saving it again.
 - `RocketJob::Job.pause_all` pauses each running job that can be paused, and leaves the others running. It raised
   `AASM::InvalidTransition` at the first running job that cannot be paused, such as a simple job, which is not
   `pausable` by default, so the running jobs after it were not paused.
@@ -512,7 +520,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   and a Date field as nil.
 - A job's `as_json` takes the options that `to_json` and Rails' `render json:` pass it, such as `only:`, where
   `job.to_json(only: ["state"])` raised `ArgumentError`. It adds `seconds` and `duration`, which it always includes,
-  to the `methods:` that it is given.
+  to the `methods:` that it is given, and still adds `paused_at`, `aborted_at` or `failed_at` to the attributes of a
+  paused, aborted or failed job.
 - `counts_by_state` of a job class, such as `MyJob.counts_by_state`, counts only the jobs of that class and of its
   subclasses, also in its `:scheduled` and `:queued_now` counts, where it counted every job.
   `RocketJob::Job.counts_by_state`, which Mission Control shows, still counts every job.

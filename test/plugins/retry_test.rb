@@ -32,6 +32,41 @@ module Plugins
       end
     end
 
+    # Raises a validation error of another document once it is retried, such as an `after_retry` callback that creates
+    # a document that is not valid.
+    class CallbackRetryJob < RocketJob::Job
+      include RocketJob::Plugins::Retry
+
+      after_retry :create_invalid_server
+
+      def perform
+        raise "Oh No"
+      end
+
+      private
+
+      def create_invalid_server
+        RocketJob::Server.create!(name: nil)
+      end
+    end
+
+    # Raises a validation error of another document before it is retried.
+    class BeforeCallbackRetryJob < RocketJob::Job
+      include RocketJob::Plugins::Retry
+
+      before_retry :create_invalid_server
+
+      def perform
+        raise "Oh No"
+      end
+
+      private
+
+      def create_invalid_server
+        RocketJob::Server.create!(name: nil)
+      end
+    end
+
     describe RocketJob::Plugins::Retry do
       before do
         RocketJob::Job.delete_all
@@ -208,6 +243,36 @@ module Plugins
           assert_predicate @job, :failed?, -> { @job.attributes.ai }
           assert_nil @job.worker_name
           assert_equal "Oh No", @job.exception.message
+        end
+
+        it "fails the job when a before_retry callback raises a validation error, logging what is not valid" do
+          @job = BeforeCallbackRetryJob.create!
+          @job.start!("server:1")
+          logged = []
+
+          @job.logger.stub(:error, ->(message, *) { logged << message }) do
+            refute @job.rocket_job_work(RocketJob::Worker.new)
+          end
+          @job.reload
+
+          assert_predicate @job, :failed?, -> { @job.attributes.ai }
+          assert_equal "Oh No", @job.exception.message
+          assert_empty @job.failed_at_list
+          assert_includes logged.join, "since RocketJob::Server is not valid: Name can't be blank"
+        end
+
+        it "raises the validation error of an after_retry callback, keeping the retry that was saved" do
+          @job = CallbackRetryJob.create!
+          @job.start!("server:1")
+
+          error = assert_raises(Mongoid::Errors::Validations) { @job.rocket_job_work(RocketJob::Worker.new) }
+
+          assert_kind_of RocketJob::Server, error.document
+          @job.reload
+
+          assert_predicate @job, :queued?, -> { @job.attributes.ai }
+          assert_predicate @job.run_at, :present?
+          assert_equal 1, @job.failed_at_list.size
         end
 
         it "fails a singleton job while another instance is queued" do
