@@ -8,9 +8,9 @@ module RocketJob
 
       embedded_in :job, class_name: "RocketJob::Job", inverse_of: :output_categories
 
-      # Whether to skip nil values returned from the `perform` method.
-      #   true: save nil values to the output categories.
-      #   false: do not save nil values to the output categories.
+      # Whether to keep the nil values that the `perform` method returns in this output category, rather than skip them.
+      #   true: save nil values to this output category.
+      #   false: skip nil values, which are not saved to this output category.
       field :nils, type: ::Mongoid::Boolean, default: false
 
       validates_inclusion_of :serializer, in: %i[none compress encrypt bz2 encrypted_bz2 bzip2]
