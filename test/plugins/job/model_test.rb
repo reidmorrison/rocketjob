@@ -183,6 +183,36 @@ module Plugins
           end
         end
 
+        describe ".field" do
+          it "defines a field without options" do
+            job_class = Class.new(RocketJob::Job) { field :notes }
+
+            assert_equal "Hello", job_class.new(notes: "Hello").notes
+          end
+
+          it "defines fields that share their options" do
+            options   = {type: String, default: "Hello", class_attribute: true, user_editable: true, copy_on_restart: true}
+            job_class = Class.new(RocketJob::Job) do
+              field :first_note, options
+              field :second_note, options
+            end
+            job_class.second_note = "Changed"
+
+            assert_equal "Hello", job_class.new.first_note
+            assert_equal "Changed", job_class.new.second_note
+            assert_equal %i[first_note second_note], job_class.user_editable_fields.last(2)
+            assert_equal %i[first_note second_note], job_class.rocket_job_restart_attributes.last(2)
+          end
+
+          it "defines a field with frozen options" do
+            options   = {type: String, class_attribute: true}.freeze
+            job_class = Class.new(RocketJob::Job) { field :note, options }
+            job_class.note = "Hello"
+
+            assert_equal "Hello", job_class.new.note
+          end
+        end
+
         describe ".path_fields" do
           it "includes fields declared as paths, and fields of type IOStreams::Path" do
             assert_equal %i[url file_name], PathJob.path_fields
