@@ -10,7 +10,7 @@ module RocketJob
     include SemanticLogger::Loggable
     attr_accessor :environment, :pidfile, :directory, :quiet,
                   :log_level, :log_file, :mongo_config, :symmetric_encryption_config,
-                  :max_workers, :include_filter, :exclude_filter, :where_filter, :server,
+                  :server_name, :max_workers, :include_filter, :exclude_filter, :where_filter, :server,
                   :stop_server, :kill_server, :pause_server, :resume_server, :thread_dump, :list_servers, :refresh
 
     def initialize(argv)
@@ -159,6 +159,7 @@ module RocketJob
 
     # Allow the CLI to override the configuration after rails has been loaded.
     def override_config
+      Config.server_name    = server_name if server_name
       Config.max_workers    = max_workers if max_workers
       Config.include_filter = include_filter if include_filter
       Config.exclude_filter = exclude_filter if exclude_filter
@@ -286,7 +287,8 @@ module RocketJob
     def parse(argv)
       parser        = OptionParser.new do |o|
         o.on("-n", "--name NAME", "Unique Name of this server (Default: host_name:PID)") do |arg|
-          Config.server_name = arg
+          # Now, for any code that reads it while the application boots, and again once it has, see #override_config.
+          @server_name = Config.server_name = arg
         end
         o.on("-w", "--workers COUNT", "Number of workers (threads) to start") do |arg|
           @max_workers = arg.to_i

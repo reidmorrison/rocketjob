@@ -141,13 +141,31 @@ class CLITest < Minitest::Test
     end
 
     describe "--name" do
+      before do
+        @server_name = RocketJob::Config.server_name
+      end
+
+      after do
+        RocketJob::Config.server_name = @server_name
+      end
+
       it "sets the name of this server" do
-        previous = RocketJob::Config.server_name
         RocketJob::CLI.new(["--name", "worker1"])
 
         assert_equal "worker1", RocketJob::Config.server_name
-      ensure
-        RocketJob::Config.server_name = previous
+      end
+
+      it "sets the name of this server, also where the Rails application names it" do
+        cli = RailsCLI.new(["--name", "worker1"])
+        # As `config.rocket_job.server_name = ...` in the Rails application does, as Rails boots.
+        def cli.boot_rails
+          RocketJob::Config.server_name = "rails_name"
+          super
+        end
+
+        cli.run
+
+        assert_equal "worker1", RocketJob::Config.server_name
       end
     end
 
