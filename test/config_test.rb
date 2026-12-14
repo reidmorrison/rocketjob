@@ -1,10 +1,44 @@
 require_relative "test_helper"
+require "tmpdir"
 
 class ConfigTest < Minitest::Test
+  class BatchJob < RocketJob::Job
+    include RocketJob::Batch
+
+    output_category
+
+    def perform(record)
+      record
+    end
+  end
+
   describe RocketJob::Config do
-    describe ".config" do
+    describe ".load!" do
+      after do
+        # As test_helper.rb does.
+        RocketJob::Config.load!("test", "test/config/mongoid.yml", "test/config/symmetric-encryption.yml")
+        Mongoid.logger       = SemanticLogger[Mongoid]
+        Mongo::Logger.logger = SemanticLogger[Mongo]
+      end
+
       it "support multiple databases" do
-        assert_equal TEST_DATABASE, RocketJob::Job.collection.database.name
+        # Unlike test/config/mongoid.yml, whose clients share one database.
+        databases = {
+          "default"          => TEST_DATABASE,
+          "rocketjob"        => "#{TEST_DATABASE}_jobs",
+          "rocketjob_slices" => "#{TEST_DATABASE}_slices"
+        }
+        Dir.mktmpdir do |dir|
+          clients = databases.transform_values { |database| {"uri" => "mongodb://127.0.0.1:27017/#{database}"} }
+          File.write(File.join(dir, "mongoid.yml"), {"test" => {"clients" => clients}}.to_yaml)
+          RocketJob::Config.load!("test", File.join(dir, "mongoid.yml"), File.join(dir, "symmetric-encryption.yml"))
+        end
+        job = BatchJob.new
+
+        assert_equal "#{TEST_DATABASE}_jobs", job.collection.database.name
+        assert_equal "#{TEST_DATABASE}_jobs", RocketJob::Server.collection.database.name
+        assert_equal "#{TEST_DATABASE}_slices", job.input.all.collection.database.name
+        assert_equal "#{TEST_DATABASE}_slices", job.output.all.collection.database.name
       end
     end
 

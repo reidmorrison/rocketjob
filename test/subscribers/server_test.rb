@@ -176,7 +176,7 @@ class ServerSubscriberTest < Minitest::Test
       end
     end
 
-    # The private #my_server? predicate decides whether an event applies to this
+    # RocketJob::Supervisor#server? decides whether an event applies to this
     # server. Exercise it through #stop, which has no other side effects.
     describe "server targeting" do
       it "acts when neither server_id nor name are supplied" do
