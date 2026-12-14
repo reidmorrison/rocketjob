@@ -38,8 +38,14 @@ than failed jobs that may still need investigation. A retention of `nil` means "
 | Paused    | never (`nil`)     |
 | Queued    | never (`nil`)     |
 
-The job uses the [Cron](guide.html#scheduled-jobs) plugin and runs every 15 minutes. It is also a
-singleton: only one instance can be queued or running at a time.
+A queued job is removed only once it has been due to run for longer than `queued_retention`, so a job
+whose `run_at` is still in the future, such as the next run of a
+[scheduled job](guide.html#scheduled-jobs), is never removed.
+
+The job uses the [Cron](guide.html#scheduled-jobs) plugin and runs every 15 minutes. Rocket Job does
+not create it: create it once in each environment. Creating another while one with the same
+`cron_schedule` is queued, running, failed, or paused fails validation, but one with a different
+`cron_schedule` is created beside it.
 
 Create it with the defaults:
 
@@ -95,10 +101,16 @@ Start Dirmon for the first time:
 RocketJob::Jobs::DirmonJob.create!
 ~~~
 
-Dirmon is a singleton, so if an instance is already queued or running, `create!` raises:
+If a `DirmonJob` with the same `cron_schedule` is already queued, running, failed, or paused,
+`create!` raises `Mongoid::Errors::Validations`:
 
 ~~~
-Validation failed: State Another instance of this job is already queued or running
+message:
+  Validation of RocketJob::Jobs::DirmonJob failed.
+summary:
+  The following errors were found: State Another instance of RocketJob::Jobs::DirmonJob is already queued, running, failed, or paused with the same cron schedule: */5 * * * * UTC
+resolution:
+  Try persisting the document with valid data or remove the validations.
 ~~~
 
 Use `create` (without the bang) to start it only if one is not already present:
@@ -107,7 +119,16 @@ Use `create` (without the bang) to start it only if one is not already present:
 RocketJob::Jobs::DirmonJob.create
 ~~~
 
-Change the scan interval by supplying a `cron_schedule`. To scan every minute instead of every 5:
+The check compares schedules only: a `DirmonJob` with a different `cron_schedule` is created beside
+the first, and both then scan every entry. So to change the scan interval of a `DirmonJob` that is
+already queued, change its `cron_schedule` rather than create another. To scan every minute instead
+of every 5:
+
+~~~ruby
+RocketJob::Jobs::DirmonJob.queued.first.update_attributes!(cron_schedule: "*/1 * * * * UTC")
+~~~
+
+Or supply the `cron_schedule` when starting Dirmon for the first time:
 
 ~~~ruby
 RocketJob::Jobs::DirmonJob.create!(cron_schedule: "*/1 * * * * UTC")
@@ -185,9 +206,9 @@ RocketJob::Jobs::CopyFileJob.create!(
   source_url:  "/exports/uploads/important.csv.pgp",
   target_url:  "sftp://sftp.example.org/uploads/important.csv.pgp",
   target_args: {
-    username:    "Jack",
-    password:    "OpenSesame",
-    ssh_options: {
+    username:           "Jack",
+    encrypted_password: SymmetricEncryption.encrypt("OpenSesame"),
+    ssh_options:        {
       IdentityFile: "~/.ssh/secondary"
     }
   }
@@ -197,9 +218,11 @@ RocketJob::Jobs::CopyFileJob.create!(
 The `source_streams` and `target_streams` options apply IOStreams transformations (such as
 compression or encryption) on the way through, and `source_args` / `target_args` pass options to the
 underlying source and target. When the Symmetric Encryption gem is installed, any argument whose key
-starts with `encrypted_` is decrypted before use, and any whose key starts with `secret_config_` is
-looked up via [Secret Config](https://config.reidmorrison.com); the connection password is also stored
-encrypted.
+starts with `encrypted_`, such as `encrypted_password` above, is decrypted before use, under its name
+without the prefix. When the Secret Config gem is installed, any argument whose key starts with
+`secret_config_` is looked up via [Secret Config](https://config.reidmorrison.com) the same way, such
+as `secret_config_password: "sftp/password"`. Any other argument, such as a plain `password`, is
+stored in the job as given, in the clear, and the job is kept after it completes.
 
 A file is copied byte for byte, unless `source_encoding` or `target_encoding` is set, which converts
 its text from the encoding of the source to that of the target. When only one is set, the other is
@@ -345,8 +368,8 @@ supplied `code` runs once per record, in parallel across workers. It is the stan
 correction or cleansing over a large set of rows.
 
 The `code` field is compiled into `perform(row)` and runs for every record. Optional `before_code` and
-`after_code` fields run once, before and after the batch, and are typically used to upload the records
-to process. As with `OnDemandJob`, all of the code is validated when the job is saved.
+`after_code` fields run once, before and after the batch; `before_code` is typically used to upload the
+records to process. As with `OnDemandJob`, all of the code is validated when the job is saved.
 
 Upload an Active Record relation and process each row by its id. Uploading a relation automatically
 sets `record_count`:
