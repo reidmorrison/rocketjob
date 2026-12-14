@@ -13,9 +13,28 @@ module Plugins
       end
     end
 
+    # Leaves an attribute that is not valid, so that the job cannot be retried, and fails.
+    class InvalidRetryJob < RocketJob::Job
+      include RocketJob::Plugins::Retry
+
+      def perform
+        self.priority = 500
+        raise "Oh No"
+      end
+    end
+
+    class SingletonRetryJob < RocketJob::Job
+      include RocketJob::Plugins::Singleton
+      include RocketJob::Plugins::Retry
+
+      def perform
+        raise "Oh No"
+      end
+    end
+
     describe RocketJob::Plugins::Retry do
       before do
-        RetryJob.delete_all
+        RocketJob::Job.delete_all
       end
 
       after do
@@ -142,6 +161,55 @@ module Plugins
 
           assert_predicate @job, :queued?, -> { @job.attributes.ai }
           assert_nil @job.exception
+        end
+      end
+
+      describe "a retry that is not valid" do
+        it "leaves the job failed, with its exception, and logs an error" do
+          @job   = InvalidRetryJob.create!
+          logged = []
+          error  = @job.logger.stub(:error, ->(message, *) { logged << message }) do
+            assert_raises(RuntimeError) { @job.perform_now }
+          end
+
+          assert_equal "Oh No", error.message
+          assert_predicate @job, :failed?, -> { @job.attributes.ai }
+          assert_includes logged.join, "Priority is not included in the list"
+
+          @job.reload
+
+          assert_predicate @job, :failed?, -> { @job.attributes.ai }
+          assert_equal "Oh No", @job.exception.message
+          assert_predicate @job.completed_at, :present?
+          assert_nil @job.run_at
+          assert_empty @job.failed_at_list
+          assert_equal 1, @job.failure_count
+        end
+
+        it "fails the job that a worker runs, rather than leaving it running" do
+          @job = InvalidRetryJob.create!
+          @job.start!("server:1")
+
+          refute @job.rocket_job_work(RocketJob::Worker.new)
+          @job.reload
+
+          assert_predicate @job, :failed?, -> { @job.attributes.ai }
+          assert_nil @job.worker_name
+          assert_equal "Oh No", @job.exception.message
+        end
+
+        it "fails a singleton job while another instance is queued" do
+          @job = SingletonRetryJob.create!
+          @job.start!("server:1")
+          # Such as when two processes create an instance at the same time, which both pass validation.
+          SingletonRetryJob.new.save!(validate: false)
+
+          refute @job.rocket_job_work(RocketJob::Worker.new)
+          @job.reload
+
+          assert_predicate @job, :failed?, -> { @job.attributes.ai }
+          assert_equal "Oh No", @job.exception.message
+          assert_empty @job.failed_at_list
         end
       end
     end
