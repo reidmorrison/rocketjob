@@ -211,6 +211,21 @@ module Plugins
 
             assert_equal "Hello", job_class.new.note
           end
+
+          it "evaluates the Proc default of a class attribute in each job" do
+            job_class = Class.new(RocketJob::Job) do
+              field :report_date, type: Date, default: -> { Date.today }, class_attribute: true
+              field :label, type: String, default: -> { "Priority #{priority}" }, class_attribute: true
+            end
+
+            assert_equal Date.today, job_class.new.report_date
+            assert_equal "Priority 50", job_class.new.label
+            assert_equal "Priority 7", job_class.new(priority: 7).label
+
+            job_class.label = -> { "Changed" }
+
+            assert_equal "Changed", job_class.new.label
+          end
         end
 
         describe ".path_fields" do

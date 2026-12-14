@@ -255,7 +255,12 @@ module RocketJob
             if options.delete(:class_attribute) == true
               class_attribute(name, instance_accessor: false)
               public_send("#{name}=", options[:default]) if options.key?(:default)
-              options[:default] = -> { self.class.public_send(name) }
+              # A Proc held by the class attribute, such as a lambda default, is evaluated in each job, as Mongoid
+              # evaluates a Proc default.
+              options[:default] = lambda do
+                value = self.class.public_send(name)
+                value.is_a?(Proc) ? instance_exec(&value) : value
+              end
             end
 
             if (options.delete(:copy_on_restart) == true) && !rocket_job_restart_attributes.include?(name.to_sym)
