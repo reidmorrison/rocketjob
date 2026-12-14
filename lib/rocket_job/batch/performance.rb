@@ -16,10 +16,9 @@ module RocketJob
       end
 
       def run_test_case(count = self.count)
-        servers = RocketJob::Server.count
-        raise "Please start workers before starting the performance test" if servers.zero?
-
+        # Sets `servers` to the running servers that are alive, which process the job.
         count_running_workers
+        raise "Please start workers before starting the performance test" if servers.zero?
 
         puts "Loading job with #{count} records/lines"
         job                           = RocketJob::Jobs::PerformanceJob.new(log_level: :warn)
