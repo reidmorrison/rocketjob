@@ -108,8 +108,8 @@ names it, so that the platform restarts the container again.
 A server that an unexpected error stops, such as a MongoDB error while it refreshes its heartbeat,
 lets its workers finish what they are working on and exits with a failure status, so it is also
 restarted by a platform that restarts only a container that failed, or by systemd with
-`Restart=on-failure`. A server that is stopped, such as with `bin/rocketjob --stop`, exits with
-success.
+`Restart=on-failure`. A server that is stopped, such as with `bundle exec rocketjob --stop`, exits
+with success.
 
 ### Useful Docker commands
 
@@ -172,7 +172,7 @@ jobs already in progress before exiting. To stop servers without shelling into e
 event-based command instead, which signals servers through MongoDB:
 
 ~~~bash
-bin/rocketjob --stop
+bundle exec rocketjob --stop
 ~~~
 
 ### Limiting a server to specific jobs
@@ -200,7 +200,7 @@ Instead, stop every server, then start them all again on the new code:
    or run:
 
    ~~~bash
-   bin/rocketjob --stop
+   bundle exec rocketjob --stop
    ~~~
 
    Each server stops taking new work, lets each of its workers finish what it is working on, such

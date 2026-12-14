@@ -261,7 +261,7 @@ The remaining standard fields are read-only and maintained by Rocket Job itself:
 | `started_at`       | Time    | When processing started.
 | `completed_at`     | Time    | When processing finished (also used for paused / aborted / failed times).
 | `failure_count`    | Integer | Number of times the job has failed.
-| `worker_name`      | String  | Name of the worker processing the job while it is `running`. Cleared when the job completes, fails, pauses, or is aborted.
+| `worker_name`      | String  | Name of the worker that started the job, while it is `running`. Cleared when the job completes, fails, pauses, or is aborted, retried or requeued, so a job resumed to `running` has none.
 | `percent_complete` | Integer | Estimated progress from 0 to 100. A job can update this while running.
 | `exception`        | Embedded | Details of the last exception, when the job has failed. See [Exception Handling](#exception-handling).
 
@@ -778,7 +778,8 @@ The Cron plugin adds two further fields:
 * `cron_after_start` (default `true`): when `true`, the next instance is scheduled as soon as the
   current one starts, so a long-running instance does not delay the next occurrence, but can overlap
   it. When `false`, the next instance is only scheduled once the current one completes, fails, or is
-  aborted, so runs never overlap.
+  aborted, so the next run does not start while this one runs, unless a failed run is retried: it
+  then runs again while the next instance, scheduled when it failed, may run too.
 
 ### Carrying field values across runs
 
@@ -1062,6 +1063,12 @@ rolled back are not kept, so each record is counted once. A slice that fails aft
 committed, such as in an `after_slice` callback that was registered before the job included the
 plugin, and so runs outside the transaction, processes none of its records again, as in any batch
 job.
+
+`ActiveRecord::Rollback` is the exception that Active Record rescues to roll a transaction back
+without an error. Raised in `perform`, it rolls back what the job, or the whole slice, changed, and
+the job completes as though `perform` had returned. In a batch job the slice is then done, so its
+records after the one that raised it are never processed. Raise another exception to fail the job,
+or the slice, instead.
 
 ~~~ruby
 # Update a User and create an Audit entry as a single database transaction.

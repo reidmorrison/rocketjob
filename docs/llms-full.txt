@@ -1130,7 +1130,7 @@ The remaining standard fields are read-only and maintained by Rocket Job itself:
 | `started_at`       | Time    | When processing started.
 | `completed_at`     | Time    | When processing finished (also used for paused / aborted / failed times).
 | `failure_count`    | Integer | Number of times the job has failed.
-| `worker_name`      | String  | Name of the worker processing the job while it is `running`. Cleared when the job completes, fails, pauses, or is aborted.
+| `worker_name`      | String  | Name of the worker that started the job, while it is `running`. Cleared when the job completes, fails, pauses, or is aborted, retried or requeued, so a job resumed to `running` has none.
 | `percent_complete` | Integer | Estimated progress from 0 to 100. A job can update this while running.
 | `exception`        | Embedded | Details of the last exception, when the job has failed. See [Exception Handling](#exception-handling).
 
@@ -1647,7 +1647,8 @@ The Cron plugin adds two further fields:
 * `cron_after_start` (default `true`): when `true`, the next instance is scheduled as soon as the
   current one starts, so a long-running instance does not delay the next occurrence, but can overlap
   it. When `false`, the next instance is only scheduled once the current one completes, fails, or is
-  aborted, so runs never overlap.
+  aborted, so the next run does not start while this one runs, unless a failed run is retried: it
+  then runs again while the next instance, scheduled when it failed, may run too.
 
 ### Carrying field values across runs
 
@@ -1931,6 +1932,12 @@ rolled back are not kept, so each record is counted once. A slice that fails aft
 committed, such as in an `after_slice` callback that was registered before the job included the
 plugin, and so runs outside the transaction, processes none of its records again, as in any batch
 job.
+
+`ActiveRecord::Rollback` is the exception that Active Record rescues to roll a transaction back
+without an error. Raised in `perform`, it rolls back what the job, or the whole slice, changed, and
+the job completes as though `perform` had returned. In a batch job the slice is then done, so its
+records after the one that raised it are never processed. Raise another exception to fail the job,
+or the slice, instead.
 
 ~~~ruby
 # Update a User and create an Audit entry as a single database transaction.
@@ -4525,11 +4532,12 @@ RocketJob::Jobs::DirmonJob.create
 
 The check compares schedules only: a `DirmonJob` with a different `cron_schedule` is created beside
 the first, and both then scan every entry. So to change the scan interval of a `DirmonJob` that is
-already queued, change its `cron_schedule` rather than create another. To scan every minute instead
-of every 5:
+already queued, change its `cron_schedule` rather than create another. No `DirmonJob` is queued while
+it scans, so change it once the scan is done. To scan every minute instead of every 5:
 
 ~~~ruby
-RocketJob::Jobs::DirmonJob.queued.first.update_attributes!(cron_schedule: "*/1 * * * * UTC")
+job = RocketJob::Jobs::DirmonJob.queued.first
+job.update_attributes!(cron_schedule: "*/1 * * * * UTC") if job
 ~~~
 
 Or supply the `cron_schedule` when starting Dirmon for the first time:
@@ -4868,8 +4876,9 @@ Because it discovers columns by name, any table with an `encrypted_` column is p
 temporary or non-application tables. Each table is processed in id ranges. Each value is encrypted
 again with the current key, with a random IV and compressed when it was, and is written back only
 when it changed, as a value with a random IV always does. Since the job runs against a live database,
-a row is updated only while it still holds the values that the job read: a row that the application
-changed in the meantime keeps its new values, and is logged and skipped.
+each encrypted column of a row is updated only while it still holds the value that the job read: a
+column that the application changed in the meantime keeps its new value, and is logged and skipped,
+while the other columns of the row are encrypted again.
 
 Each job class finds the encrypted columns once in each process, the first time that it needs them, and
 keeps them. After a migration adds an encrypted column, restart the servers, and in a console that was
@@ -5227,13 +5236,12 @@ RocketJob::Jobs::DirmonJob.create!(
 
 The schedule and priority of the queued `DirmonJob` can be changed afterwards, either from Mission
 Control or in code. A change to a `DirmonJob` that is running a scan is lost, since the scan schedules
-its next run with the schedule and priority that it started with:
+its next run with the schedule and priority that it started with, and no `DirmonJob` is queued until
+the scan is done, so change it then:
 
 ~~~ruby
-RocketJob::Jobs::DirmonJob.queued.first.update_attributes(
-  cron_schedule: "*/5 * * * * UTC",
-  priority:      20
-)
+job = RocketJob::Jobs::DirmonJob.queued.first
+job.update_attributes(cron_schedule: "*/5 * * * * UTC", priority: 20) if job
 ~~~
 
 Starting a second `DirmonJob` with the same `cron_schedule` while one is queued, running, failed, or
@@ -5456,8 +5464,9 @@ RocketJob::Subscribers::Server.publish(:thread_dump)
 
 **Targeting a single server.** Instead of acting on every server, supply the
 server's `id` or `name`. A server is named after its host name and process id,
-such as `myhost:1234`, unless it was started with `--name`. Look up the server
-by its name, then publish the event with its id:
+such as `myhost:1234`, unless it was started with `--name`, or its application
+sets `RocketJob::Config.server_name`. Look up the server by its name, then
+publish the event with its id:
 
 ~~~ruby
 server = RocketJob::Server.where(name: "myhost:1234").first
@@ -6120,8 +6129,8 @@ names it, so that the platform restarts the container again.
 A server that an unexpected error stops, such as a MongoDB error while it refreshes its heartbeat,
 lets its workers finish what they are working on and exits with a failure status, so it is also
 restarted by a platform that restarts only a container that failed, or by systemd with
-`Restart=on-failure`. A server that is stopped, such as with `bin/rocketjob --stop`, exits with
-success.
+`Restart=on-failure`. A server that is stopped, such as with `bundle exec rocketjob --stop`, exits
+with success.
 
 ### Useful Docker commands
 
@@ -6184,7 +6193,7 @@ jobs already in progress before exiting. To stop servers without shelling into e
 event-based command instead, which signals servers through MongoDB:
 
 ~~~bash
-bin/rocketjob --stop
+bundle exec rocketjob --stop
 ~~~
 
 ### Limiting a server to specific jobs
@@ -6212,7 +6221,7 @@ Instead, stop every server, then start them all again on the new code:
    or run:
 
    ~~~bash
-   bin/rocketjob --stop
+   bundle exec rocketjob --stop
    ~~~
 
    Each server stops taking new work, lets each of its workers finish what it is working on, such

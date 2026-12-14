@@ -168,8 +168,9 @@ RocketJob::Subscribers::Server.publish(:thread_dump)
 
 **Targeting a single server.** Instead of acting on every server, supply the
 server's `id` or `name`. A server is named after its host name and process id,
-such as `myhost:1234`, unless it was started with `--name`. Look up the server
-by its name, then publish the event with its id:
+such as `myhost:1234`, unless it was started with `--name`, or its application
+sets `RocketJob::Config.server_name`. Look up the server by its name, then
+publish the event with its id:
 
 ~~~ruby
 server = RocketJob::Server.where(name: "myhost:1234").first

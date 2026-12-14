@@ -125,11 +125,12 @@ RocketJob::Jobs::DirmonJob.create
 
 The check compares schedules only: a `DirmonJob` with a different `cron_schedule` is created beside
 the first, and both then scan every entry. So to change the scan interval of a `DirmonJob` that is
-already queued, change its `cron_schedule` rather than create another. To scan every minute instead
-of every 5:
+already queued, change its `cron_schedule` rather than create another. No `DirmonJob` is queued while
+it scans, so change it once the scan is done. To scan every minute instead of every 5:
 
 ~~~ruby
-RocketJob::Jobs::DirmonJob.queued.first.update_attributes!(cron_schedule: "*/1 * * * * UTC")
+job = RocketJob::Jobs::DirmonJob.queued.first
+job.update_attributes!(cron_schedule: "*/1 * * * * UTC") if job
 ~~~
 
 Or supply the `cron_schedule` when starting Dirmon for the first time:
@@ -468,8 +469,9 @@ Because it discovers columns by name, any table with an `encrypted_` column is p
 temporary or non-application tables. Each table is processed in id ranges. Each value is encrypted
 again with the current key, with a random IV and compressed when it was, and is written back only
 when it changed, as a value with a random IV always does. Since the job runs against a live database,
-a row is updated only while it still holds the values that the job read: a row that the application
-changed in the meantime keeps its new values, and is logged and skipped.
+each encrypted column of a row is updated only while it still holds the value that the job read: a
+column that the application changed in the meantime keeps its new value, and is logged and skipped,
+while the other columns of the row are encrypted again.
 
 Each job class finds the encrypted columns once in each process, the first time that it needs them, and
 keeps them. After a migration adds an encrypted column, restart the servers, and in a console that was

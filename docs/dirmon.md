@@ -342,13 +342,12 @@ RocketJob::Jobs::DirmonJob.create!(
 
 The schedule and priority of the queued `DirmonJob` can be changed afterwards, either from Mission
 Control or in code. A change to a `DirmonJob` that is running a scan is lost, since the scan schedules
-its next run with the schedule and priority that it started with:
+its next run with the schedule and priority that it started with, and no `DirmonJob` is queued until
+the scan is done, so change it then:
 
 ~~~ruby
-RocketJob::Jobs::DirmonJob.queued.first.update_attributes(
-  cron_schedule: "*/5 * * * * UTC",
-  priority:      20
-)
+job = RocketJob::Jobs::DirmonJob.queued.first
+job.update_attributes(cron_schedule: "*/5 * * * * UTC", priority: 20) if job
 ~~~
 
 Starting a second `DirmonJob` with the same `cron_schedule` while one is queued, running, failed, or
