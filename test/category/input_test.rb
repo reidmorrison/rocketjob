@@ -160,6 +160,17 @@ module Batch
           assert_equal ["Slice size must be greater than 0"], RocketJob::Category::Input.new.property_errors("slice_size" => 0)
           assert_equal ["Slice size must be an integer"], RocketJob::Category::Input.new.property_errors("slice_size" => 1.5)
         end
+
+        it "raises before anything is uploaded into a job that is not saved yet" do
+          [0, -10, nil].each do |size|
+            job = AutoFormatJob.new
+            job.input_category.slice_size = size
+
+            error = assert_raises(ArgumentError) { job.upload(StringIO.new("name\nJack\n"), file_name: "people.csv") }
+            assert_equal "Input category main: slice_size must be an Integer greater than 0, not #{size.inspect}", error.message
+            assert_equal 0, job.input.count
+          end
+        end
       end
 
       describe "#validate_rows" do
@@ -307,7 +318,16 @@ module Batch
           job.input_category.format    = :psv
           job.input_category.file_name = "people.csv"
 
-          assert_equal :psv, job.input_category.restart_copy.format
+          assert_equal :psv, job.input_category.restart_copy(AutoFormatJob.new.input_category).format
+        end
+
+        it "keeps a format that its job class defines in place of :auto" do
+          job = AutoFormatJob.new
+          job.input_category.format    = :csv
+          job.input_category.file_name = "people.csv"
+          defined                      = RocketJob::Category::Input.new(format: :csv)
+
+          assert_equal :csv, job.input_category.restart_copy(defined).format
         end
       end
 

@@ -409,10 +409,17 @@ module RocketJob
       # false or nil, or when it, or else this category's `validate_rows`, is true without a format, which has no rows
       # to validate, or when this category was saved before Rocket Job v8 with a mode that v8 did not convert, such as
       # :array, see #convert_saved_mode, also without a format. The other options that v8 removed only raise in a
-      # format, see Category::Base#check_removed_options, since they had no effect without one.
+      # format, see Category::Base#check_removed_options, since they had no effect without one. Also when its
+      # `slice_size` is nil, 0 or negative, which no slice can be filled by, before anything is uploaded into a job that
+      # is not saved yet. Saving the job also rejects a `slice_size` that was not set as an Integer, such as 1.5, which
+      # this field reads as 1.
       def check_upload(validate_rows = nil)
         unless [nil, true, false].include?(validate_rows)
           raise(ArgumentError, "Input category #{name}: validate_rows: must be true or false, not #{validate_rows.inspect}")
+        end
+        unless slice_size.is_a?(Integer) && slice_size.positive?
+          raise(ArgumentError,
+                "Input category #{name}: slice_size must be an Integer greater than 0, not #{slice_size.inspect}")
         end
 
         check_removed_options(attributes.slice("mode"))
@@ -475,9 +482,14 @@ module RocketJob
       # run of its job, see Category::Base#restart_copy, with the format :auto back in place of the format that an
       # upload replaced it with, see #format_detected?, so that the next run reads its own file in the format of its
       # file name, such as JSON after CSV.
-      def restart_copy
-        copy        = super
-        copy.format = :auto if format_detected?
+      #
+      # Parameters:
+      #   defined [RocketJob::Category::Input|nil]
+      #     The category of this name that the job class defines, which a new job starts with, or nil when it defines
+      #     none, see RocketJob::Batch::Categories#rocket_job_restart_copy_to.
+      def restart_copy(defined = nil)
+        copy        = super()
+        copy.format = :auto if format_detected?(defined)
         copy
       end
 
@@ -538,18 +550,15 @@ module RocketJob
         (path && IOStreams.new(path).format) || :csv
       end
 
-      # Returns [true|false] whether an upload replaced this category's format of :auto, which its job class defines it
-      # with, see RocketJob::Batch::Categories.rocketjob_new_categories, with the format of its file name, see
-      # #detect_format, rather than another format being set in its place, such as in Mission Control: when its format
-      # is the one that :auto gives for its file name. Not for a file name that IOStreams could not make a path of in
-      # this process, which is held as a String, see IOStreams::Path.demongoize, since its format is not known.
-      #
-      # Asks the job that holds this category, its `_parent`, since Mongoid does not set its `job`.
-      def format_detected?
-        return false if format == :auto || _parent.nil? || file_name.is_a?(String)
+      # Returns [true|false] whether an upload replaced this category's format of :auto, which the supplied category
+      # that its job class defines has, see #restart_copy, with the format of its file name, see #detect_format, rather
+      # than another format being set in its place, such as in Mission Control: when its format is the one that :auto
+      # gives for its file name. Not for a file name that IOStreams could not make a path of in this process, which is
+      # held as a String, see IOStreams::Path.demongoize, since its format is not known.
+      def format_detected?(defined)
+        return false if format == :auto || defined&.format != :auto || file_name.is_a?(String)
 
-        defined = _parent.class.rocketjob_new_categories(:input_categories).find { |category| category.name == name }
-        defined&.format == :auto && format == auto_format(file_name)
+        format == auto_format(file_name)
       end
 
       # Returns [true|false] whether the rows of this category's format, or of the supplied format, are lines of text,

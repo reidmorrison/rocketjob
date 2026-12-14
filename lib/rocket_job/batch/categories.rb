@@ -248,10 +248,14 @@ module RocketJob
 
       # Keeps the input and output categories of this job, with their settings, such as `slice_size`, when it restarts,
       # see RocketJob::Plugins::Job::Persistence#create_restart!. Each category decides what it copies, see
-      # RocketJob::Category::Base#restart_copy.
+      # RocketJob::Category::Base#restart_copy, an input category from the category of its name that this job class
+      # defines, see RocketJob::Category::Input#restart_copy.
       def rocket_job_restart_copy_to(job)
         super
-        job.input_categories  = input_categories.collect(&:restart_copy)
+        defined               = self.class.rocketjob_new_categories(:input_categories)
+        job.input_categories  = input_categories.collect do |category|
+          category.restart_copy(defined.find { |default| default.name == category.name })
+        end
         job.output_categories = output_categories.collect(&:restart_copy)
       end
 

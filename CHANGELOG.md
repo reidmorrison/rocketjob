@@ -491,7 +491,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - A batch job that restarts, such as the next run of a scheduled job with `cron_after_start: false`, reads its own
   file in the format of its file name when its job class defines its input category with `format: :auto`. Previously
   it kept the format of the previous run's file, which an upload puts in place of `:auto`, so a `.json` file after a
-  `.csv` file was read as CSV. A format set in place of `:auto`, such as `:psv` for a `.csv` file, is kept.
+  `.csv` file was read as CSV. A format set in place of `:auto`, such as `:psv` for a `.csv` file, is kept, but not
+  one that is the format of the file name, such as `:csv` for a `.csv` file, which cannot be told apart from the
+  format that an upload puts in place of `:auto`.
 - A slice of an output category in a format, such as CSV, written by the `:bz2` or `:encrypted_bz2` serializer,
   completes when it is retried after one of its records failed, such as with `requeue_failed` or `retry!`: the rows of
   the retry are appended to those that the earlier attempt compressed. Previously every attempt raised
@@ -507,8 +509,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - A worker reads the lines, Hashes and Arrays that Rocket Job 7 uploaded under a header row with a blank column, such
   as `name,,age`, leaving out the blank column and its values, as Rocket Job 7 did. Previously each slice failed with
   `ArgumentError`, saying that the input category holds columns that are not the header row of an uploaded file.
-- An input category's `slice_size` must be an Integer greater than 0. Previously 0, or a negative number, was
-  accepted, and then every upload of a file raised `ArgumentError`, while the upload of a `Range` never finished.
+- An input category's `slice_size` must be an Integer greater than 0: saving the job raises
+  `Mongoid::Errors::Validations` for any other value, and an upload of a file, of the records that a block writes, or
+  of a query, into a job that is not saved yet raises `ArgumentError` that names the category for nil, 0 or a negative
+  number, before anything is uploaded. Previously 0, or a negative number, was accepted, and then every upload of a
+  file raised an `ArgumentError` about the store of slices.
 - A job that includes `RocketJob::Plugins::ProcessingWindow`, and that a worker starts after its processing window has
   closed, is requeued to run at the start of the next window, as the warning that it logs says. It was requeued with
   the `run_at` that it had, nil or in the past, so every worker claimed, started and requeued it again at once, in a
