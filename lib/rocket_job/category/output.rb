@@ -31,7 +31,8 @@ module RocketJob
         return ResultsWriter.new unless tabular?
 
         check_removed_options
-        if append_to.is_a?(Array) && append_to.any?
+        # Any record, also nil, such as the nil result of a category that keeps nils.
+        if append_to.is_a?(Array) && !append_to.empty?
           raise(ArgumentError, "Output category #{name}: cannot append rows in the #{output_format.inspect} format to " \
                                "the lines that Rocket Job 7 wrote, so retry the slice from its first record")
         end
