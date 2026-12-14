@@ -3079,6 +3079,10 @@ uploaded as records.
 input_category format: :csv, invalid_characters: :raise
 ~~~
 
+A spreadsheet (`.xlsx` or `.xlsm`) or a Parquet file is not text, so its rows are read as IOStreams
+gives them, without the category's `encoding`, the removal of non-printable characters, or its
+`invalid_characters`: a tab in a cell of a spreadsheet, for example, is kept.
+
 Fixed width files are read as ASCII, as most are written by programs whose sizes count bytes, such as
 those on a mainframe. A file with any other character raises `IOStreams::Errors::InvalidEncoding` and
 nothing is uploaded, until its encoding is set: for example the input category's `encoding:
@@ -3285,12 +3289,12 @@ Input category options:
 | Option             | Default     | Description
 |:-------------------|:------------|:------------
 | `name`             | `:main`     | Name of the category. Use additional names for secondary input collections.
-| `slice_size`       | `100`       | Number of records per slice.
+| `slice_size`       | `100`       | Number of records per slice, an Integer greater than 0.
 | `serializer`       | `:compress` | Slice serialization: `:none`, `:compress`, or `:encrypt`. See [Compression and encryption](#compression-and-encryption).
 | `format`           | `nil`       | Parse each record before `perform`: `nil` (raw line), `:auto`, or a tabular format such as `:csv`. See [Reading tabular files](#reading-tabular-files).
 | `schema`           | `nil`       | The fields of each record and their types, and which columns a file can and must have. Also gives the position of each field of a `:fixed` file. See [Typed values with a schema](#typed-values-with-a-schema) and [Validating columns](#validating-columns).
-| `encoding`         | `nil`       | The encoding of the files, such as `"Windows-1252"`, which is converted to UTF-8. `nil` reads UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`. See [Files](#files).
-| `invalid_characters` | `nil`     | What to do with a character that is not valid in the file's encoding, or in a line that the block of `upload` writes in the category's `format`: `:remove`, `:replace` with U+FFFD, or `:raise`. `nil` removes them from tabular formats, such as CSV, and raises for `:fixed` and lines.
+| `encoding`         | `nil`       | The encoding of the files, such as `"Windows-1252"`, which is converted to UTF-8. `nil` reads UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`. Not used for spreadsheets (`.xlsx`, `.xlsm`) or Parquet files, which are not text. See [Files](#files).
+| `invalid_characters` | `nil`     | What to do with a character that is not valid in the file's encoding, or in a line that the block of `upload` writes in the category's `format`: `:remove`, `:replace` with U+FFFD, or `:raise`. `nil` removes them from tabular formats, such as CSV, and raises for `:fixed` and lines. Not used for spreadsheets (`.xlsx`, `.xlsm`) or Parquet files.
 | `validate_rows`    | `nil`       | Parse each row of a file in the category's `format` while it is uploaded, so that a file with a row that cannot be read is rejected before processing starts. Needs a `format`. A job, Dirmon entry or `UploadFileJob` that v7 saved with `mode: :hash` and a `format` is read with `validate_rows: true`.
 | `columns`          | `nil`       | The header row of a file that Rocket Job 7 uploaded without a `schema`, which the workers read its lines by. Not set by v8, since each slice holds the header row of its file.
 
@@ -3341,8 +3345,10 @@ When an upload fails, such as when the file cannot be read to its end, its recor
 the job can upload the file again when it is retried. The records of the files uploaded before it
 are kept.
 
-When a batch job restarts, such as the next run of a scheduled job, its input categories keep their
-settings, and each run reads the header row of its own file.
+When a batch job restarts, such as the next run of a scheduled job, an input category whose format is
+`:auto` in the job class reads the file of each run by its own name, since the format that an upload
+put in place of `:auto` is not copied to the next run. A format set on the job in place of `:auto`,
+such as `job.input_category.format = :psv`, is kept. Each run reads the header row of its own file.
 
 ## Collecting output
 
@@ -3410,9 +3416,9 @@ The `output_category` class method accepts these options:
 |:-----------------|:------------|:------------
 | `name`           | `:main`     | Name of the category. Register additional names for [multiple output files](#multiple-output-files).
 | `serializer`     | `:compress` | Slice serialization: `:none`, `:compress`, `:encrypt`, `:bz2`, or `:encrypted_bz2`. See [Fast bzip2 output files](#fast-bzip2-output-files).
-| `format`         | `nil`       | Render each result: `nil`, `:auto`, or a tabular format such as `:csv`. See [Writing tabular files](#writing-tabular-files).
+| `format`         | `nil`       | Render each result: `nil`, `:auto`, or a format whose rows are lines of text, such as `:csv` or `:json`. See [Writing tabular files](#writing-tabular-files).
 | `schema`         | `nil`       | The fields that are written, in order, and their types. Also gives the position of each field of a `:fixed` file. See [Typed values with a schema](#typed-values-with-a-schema) and [Writing tabular files](#writing-tabular-files).
-| `encoding`       | `nil`       | The encoding to write the file in, such as `"ISO-8859-1"`. `nil` writes UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`.
+| `encoding`       | `nil`       | The encoding to write the file in, such as `"ISO-8859-1"`. `nil` writes UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`. Not used for a file that is not text, such as `.xlsx`.
 | `nils`           | `false`     | When `true`, store `nil` results too; when `false`, skip them.
 
 A `:csv`, `:psv` or `:fixed` output category needs a `schema`, whose fields are the columns that it
@@ -3628,7 +3634,7 @@ Columns that do not match the schema raise `IOStreams::Errors::InvalidHeader`:
   before any worker runs.
 * A format without a header row, such as JSON, supplies the keys of each record, so they are matched
   and checked as each record is processed. With `format: :auto` the schema therefore still applies
-  when a `.csv` file is renamed to `.json`.
+  when the same records arrive as a `.json` file rather than a `.csv` file.
 * A column that could be either of two fields, or two columns that are the same field, such as `id`
   and `ID`, also raise, rather than one value silently replacing the other.
 
@@ -3701,6 +3707,24 @@ order, such as `[u.login, u.updated_at]`. In a category with a format, `perform`
 `String` raises `ArgumentError`, since IOStreams writes the line. A `nil` is skipped, unless the
 category sets `nils: true`, which writes an empty row. A CSV, PSV or fixed width output category needs
 a schema, whose fields are the columns that it writes.
+
+An output category's format must be one whose rows are lines of text, such as CSV, PSV, JSON or fixed
+width. With `format: :auto`, each slice writes its rows, as it is processed, in the format of the
+output category's `file_name`, or as CSV without one, so set the file name before the job runs:
+
+~~~ruby
+job = ExportUsersJob.new
+job.output_category.format    = :auto
+job.output_category.file_name = "users.json"
+job.upload(User.where(locked: true))
+job.save!
+# ... once complete ...
+job.download("users.json")
+~~~
+
+Downloading such output into a file of another format, such as `users.psv` for rows written as JSON,
+raises `ArgumentError`, since the slices already hold the rows in the format that they were written
+in.
 
 ### Filtering output columns
 
@@ -3859,7 +3883,8 @@ end
 Things to know:
 
 * The output file name must end in `.bz2`. `download` uses the file name to recognize that the
-  file is bzip2 compressed, and writes the already compressed slices into it.
+  file is bzip2 compressed, and writes the already compressed slices into it. When the output is
+  downloaded into an IO, rather than a file name, the compressed data is written into that IO.
 * A header line, such as the CSV header row above, is compressed and written at the start of the file.
 * The text is written in the output category's `encoding`, or the format's own, such as ASCII for
   fixed width, since it is converted before it is compressed. A character that the encoding does not
@@ -3877,7 +3902,8 @@ Things to know:
 
 When exchanging files with another system, an open standard like PGP is ideal. Because `download`
 accepts an [IOStreams](https://iostreams.reidmorrison.com) path, the output file can be PGP
-encrypted for a recipient on the way out:
+encrypted for a recipient on the way out. The `.pgp` extension of the file name selects the PGP
+stream, and `option` gives that stream the recipient's key:
 
 ~~~ruby
 class ExportJob < RocketJob::Job
@@ -3904,12 +3930,15 @@ class ExportJob < RocketJob::Job
   end
 
   def download_file
-    path = IOStreams.path("names.csv")
+    path = IOStreams.path("names.csv.pgp")
     path.option(:pgp, import_and_trust_key: pgp_public_key)
     download(path)
   end
 end
 ~~~
+
+`option` only sets the options of a stream that the extensions of the file name select, so on
+`names.csv` it is ignored, and the file is written as plain CSV.
 
 ## Throttling concurrent workers
 
@@ -3968,7 +3997,8 @@ the reason shown in Mission Control while slices are throttled. It is recorded o
 ### Processing windows
 
 `RocketJob::Batch::ThrottleWindows` restricts when slices may be processed, which is useful for a
-long-running job that should only run outside business hours. It supports up to two windows. The
+long-running job that should only run outside business hours. It supports up to two windows, and
+slices are processed while either one is open; each window can also be used on its own. The
 windows only gate slice processing; the job can still start and finish at any time.
 
 ~~~ruby
@@ -4124,7 +4154,7 @@ slice.to_a                        # Array of records in this slice
 slice.size                        # Number of records in the slice
 slice.first_record_number         # Record number of the first record in its upload
 slice.failure_count               # How many times this slice has failed
-slice.worker_name                 # Worker that last processed the slice
+slice.exception.worker_name       # Worker that was processing the slice when it failed
 slice.failed_record               # The specific record that raised the exception
 ~~~
 
@@ -4233,10 +4263,11 @@ final bookkeeping, as shown in the [single output file](#single-output-file-via-
 [lower priority](#lowering-priority-for-large-jobs) examples.
 
 A job that fails, or whose server dies, while its `before_batch` callbacks run, runs them again when
-it is retried or requeued. Before they run again, the job removes the slices that they uploaded, and
-puts back the `record_count` and the input categories as they were when the callbacks started,
-including the header row that an upload read. So uploading in `before_batch` does not duplicate the
-input, and slices uploaded before the job started are kept.
+it is retried or requeued. Before they run again, the job removes the slices that they uploaded, with
+`upload` or `upload_slice`, and puts back the `record_count`, and the file name and format of each
+input category, as they were when the callbacks started, so that a format of `:auto`, which an upload
+replaces with the format of its file, is `:auto` again. So uploading in `before_batch` does not
+duplicate the input, and slices uploaded before the job started are kept.
 
 ## Gathering statistics
 
@@ -4303,7 +4334,7 @@ Including `RocketJob::Batch` adds these fields:
 | Field          | Description
 |:---------------|:------------
 | `record_count` | Total number of input records. Set automatically by `upload`. Until it is set, workers process slices but do not complete the job, which allows processing to begin while data is still uploading.
-| `sub_state`    | Read-only. Breaks the `running` state into `:before`, `:processing`, `:after`, and `:complete`.
+| `sub_state`    | Read-only. Breaks the `running` state into `:before`, `:processing`, and `:after`, and is cleared when the job completes.
 
 `percent_complete`, `worker_count`, and `worker_names` are all batch-aware. The `status` hash adds
 slice-level counts (`queued_slices`, `active_slices`, `failed_slices`, `output_slices`) and, while
@@ -4338,12 +4369,15 @@ stateDiagram-v2
     completed --> [*]
 
     running --> failed : a slice (or callback) fails
-    failed --> queued : retry (was in before_batch)
+    queued --> failed : fail
+    paused --> failed : fail
+    failed --> queued : retry (failed before processing)
     failed --> running : retry (re-run failed slices / after_batch)
 
     queued --> paused : pause
     running --> paused : pause (only during processing)
-    paused --> running : resume
+    paused --> running : resume (if paused while running)
+    paused --> queued : resume (if paused while queued)
 
     running --> queued : requeue (worker died, in before_batch)
     running --> running : requeue (worker died, processing / after_batch)
@@ -4360,7 +4394,7 @@ The three `running` sub-states, exposed on the read-only `sub_state` field:
 * **`before`**: the job has started and its `before_batch` callbacks are running on a single worker.
   This is where input is typically uploaded.
 * **`processing`**: slices are being claimed and processed concurrently by many workers. This is the
-  only sub-state in which a batch job is [pausable](#throttling-concurrent-workers).
+  only sub-state in which a running batch job can be [paused](guide.html#the-job-lifecycle).
 * **`after`**: every slice has finished, and the `after_batch` callbacks are running on a single
   worker (downloading results, final bookkeeping). `complete` then clears `sub_state` and moves the
   job to `completed`.
@@ -4369,10 +4403,11 @@ How batch jobs differ from simple jobs in this diagram:
 
 * **`fail`**: if any slice raises and only failed slices remain, the job as a whole becomes `failed`
   (see [Error handling](#error-handling)). Individual slices carry their own state and exceptions.
-* **`retry`** is sub-state aware: a job that failed during `before_batch` retries back to `queued`,
-  without what `before_batch` uploaded (see [Batch callbacks](#batch-callbacks)), while one that
-  failed during or after processing retries straight to `running` and reprocesses only the failed
-  slices, leaving already-completed records untouched.
+* **`retry`** is sub-state aware: a job that failed before processing, such as during `before_batch`,
+  retries back to `queued`, without what `before_batch` uploaded (see
+  [Batch callbacks](#batch-callbacks)), while one that failed during or after processing retries
+  straight to `running` and reprocesses only the failed slices, leaving already-completed records
+  untouched.
 * **`requeue`** (automatic when a worker's server dies) also depends on sub-state: work interrupted
   during `before_batch` goes back to `queued`, also without what it uploaded; work interrupted during processing or `after_batch` is
   requeued within `running` so the running slices are reclaimed by other workers.
@@ -5720,8 +5755,9 @@ rest of the cluster (the `rocketjob` and `rocketjob_slices` clients) so that it 
 writes the same jobs and slices. See [Installation](installation.html) for the Mongoid
 setup.
 
-Because it only needs `railties` and not a full Rails stack, Mission Control can be mounted
-into a minimal app dedicated to operations. It exposes destructive actions (aborting jobs,
+Mission Control needs `railties` and an asset pipeline, `sprockets-rails` or `propshaft`, to
+serve its stylesheets and scripts, rather than a full Rails stack, so it can be mounted into a
+minimal app dedicated to operations. It exposes destructive actions (aborting jobs,
 stopping servers, editing slice data), so put it behind your own authentication and
 authorization before exposing it outside a trusted network. The next section covers the
 built-in authorization.
@@ -5752,8 +5788,8 @@ before tuning the rules:
 
 #### The default roles
 
-Mission Control defines seven roles over the `RocketJob::Job`, `RocketJob::DirmonEntry`,
-`RocketJob::Server`, and `RocketJob::Worker` documents:
+Mission Control defines seven roles over jobs (`RocketJob::Job`), Dirmon entries
+(`RocketJob::DirmonEntry`), servers (`RocketJob::Server`), and workers (`RocketJob::Worker`):
 
 | Role | Grants |
 | --- | --- |
@@ -5762,7 +5798,7 @@ Mission Control defines seven roles over the `RocketJob::Job`, `RocketJob::Dirmo
 | `operator` | Stop, kill, pause, resume, and destroy servers; destroy zombies; request thread dumps. |
 | `manager` | Edit, pause, resume, retry, abort, fail, update, and run jobs now. |
 | `dirmon` | Create, edit, update, copy, replicate, enable, and disable Dirmon entries. |
-| `user` | Edit, pause, resume, retry, abort, and update jobs, but only the user's own jobs (where the job's `login` matches). |
+| `user` | Edit, pause, resume, retry, abort, and update jobs, but only the user's own jobs: those of a job class that defines `login`, where it matches the user's. |
 | `view` | Read-only access to jobs, Dirmon entries, servers, and workers. |
 
 Roles are **hierarchical**. They are ordered from most to least privileged (`admin`,
@@ -5771,8 +5807,11 @@ every role below it. So an `admin` can do everything, a `manager` also gets `dir
 and `view` permissions, and a `view` user gets read-only access and nothing more.
 
 The `user` role is special: its permissions are scoped by a `login`, so a user granted that
-role can only act on jobs whose `login` matches their own. Supply the current user's login
-from the configuration callback described below.
+role can only act on jobs whose `login` matches their own. `RocketJob::Job` has no `login`
+field, so the role only applies to the job classes that define one, such as
+`field :login, type: String`, which the application sets to the login of the user that the job
+belongs to. Supply the current user's login from the configuration callback described below:
+without one, the role matches every such job whose `login` is nil.
 
 **When no authorization is configured, every request is treated as a full `admin`.** This
 keeps development friction-free, and makes wiring up your own authorization an opt-in step.
@@ -5795,30 +5834,49 @@ RocketJobMissionControl::Engine.config.rocket_job_mission_control.authorization_
 
 The callback:
 
-* Returns a hash with `roles` (an array of role names from the table above) and, optionally,
-  a `login` used to scope the `user` role.
-* Is evaluated in the controller instance (`instance_exec`), so it can read `session`,
-  `request`, and any `current_user`-style helper your authentication layer provides. This is
-  how per-request, per-user roles are computed.
-* Returning an empty `roles` array grants no permissions (read nothing, do nothing), which is
-  the safe default for an unauthenticated request.
+* Returns a hash with `roles`, an array of role names from the table above as Symbols, such as
+  `[:manager, :dirmon]`, and, optionally, a `login` used to scope the `user` role.
+* Is evaluated in Mission Control's controller instance (`instance_exec`), which inherits from
+  `ActionController::Base`, not from the host application's `ApplicationController`. So it can
+  read `session`, `request`, and a helper that your authentication gem adds to every
+  controller, but not one that is defined only in `ApplicationController`. This is how
+  per-request, per-user roles are computed.
+* Returning an empty `roles` array still grants read-only access, since the shipped policy
+  gives the `view` role to every request: it can read every job, Dirmon entry, server, and
+  worker. So authenticate in the host application, and reject an unauthenticated request
+  before it reaches the engine, such as with a constraint around its `mount` in `routes.rb`.
 
-Supplying an unknown role name raises an `ArgumentError`, so typos surface immediately rather
-than silently granting or denying access.
+Supplying an unknown role name, or a role name as a String, such as `"manager"`, raises an
+`ArgumentError`, so typos surface immediately rather than silently granting or denying access.
 
 To change the permissions themselves rather than who receives which role, supply your own
-policy class. Define a class that includes `AccessGranted::Policy` (subclassing the shipped
-`RocketJobMissionControl::AccessPolicy` is the easiest starting point) and point the engine
-at it:
+policy class, which includes `AccessGranted::Policy`, and point the engine at it. Its
+`configure` method defines every role itself, without calling `super`, since access-granted
+raises `AccessGranted::DuplicateRole` when a shipped role is defined again. Use the role names
+from the table above, since the callback can only return those, and give each role the
+condition `{name: true}`, such as `{manager: true}`, so that it applies only to a user granted
+that role, or one above it. A role without a condition applies to every request, as the
+shipped `view` role does. Start from a copy of the shipped
+[`RocketJobMissionControl::AccessPolicy`](https://github.com/reidmorrison/rocketjob_mission_control/blob/main/app/models/rocket_job_mission_control/access_policy.rb):
 
 ~~~ruby
-class MyAccessPolicy < RocketJobMissionControl::AccessPolicy
-  def configure
-    super # keep the built-in roles, then add or override below
+class MyAccessPolicy
+  include AccessGranted::Policy
 
-    role :auditor do
-      can :read, RocketJob::Job
+  def configure
+    role :admin, {admin: true} do
+      can %i[create destroy], RocketJob::Job
+      can :destroy, RocketJob::DirmonEntry
     end
+
+    # The editor and operator roles of the shipped policy go here.
+
+    # A manager can retry or abort a job, but not edit it.
+    role :manager, {manager: true} do
+      can %i[pause resume retry abort fail run_now], RocketJob::Job
+    end
+
+    # The dirmon, user, and view roles of the shipped policy go here.
   end
 end
 
@@ -5834,7 +5892,8 @@ shipped policy is all a custom policy needs.
 
 ### Monitoring jobs
 
-The interface opens on the list of running jobs, newest first. Each entry shows:
+The interface opens on the list of running jobs, highest priority first, and then oldest
+first. Each entry shows:
 
 * The class name of the job.
 * An icon indicating the job's state.
@@ -5842,7 +5901,7 @@ The interface opens on the list of running jobs, newest first. Each entry shows:
     * **Completed:** how long the job took to run.
     * **Queued:** how long it has been waiting.
     * **Running:** how long it has been processing.
-    * **Failed or aborted:** how long it ran before it stopped.
+    * **Paused, failed or aborted:** how long ago it stopped.
 * For running jobs, a progress bar showing percent complete.
 
 Jobs are grouped by state, each on its own tab in the left sidebar:
@@ -5895,18 +5954,21 @@ active, failed, and completed slices at a glance.
 
 The available actions are:
 
-* **Retry** restarts a failed job from where it left off. For [batch jobs](batch.html) only
-  the unprocessed and failed slices are run again, so retrying a large job does not reprocess
-  records that already succeeded.
-* **Pause** temporarily stops a running or queued job; it resumes only when **Resume** is
-  selected. Batch jobs can be paused mid-flight because they are pre-empted between slices.
-  A simple (non-batch) job is only checked between runs, so pausing one does not interrupt a
-  `#perform` that is already in progress.
+* **Retry** runs a failed job again. A simple job runs `#perform` again from the start, while a
+  [batch job](batch.html) picks up where it left off: only the unprocessed and failed slices are
+  run again, so retrying a large job does not reprocess records that already succeeded.
+* **Pause** temporarily stops a queued or running job; it resumes only when **Resume** is
+  selected. Any queued job can be paused. A running batch job can be paused mid-flight, since
+  it is pre-empted between slices, but not while its `before_batch` or `after_batch` callbacks
+  run. A running simple job can be paused only when its class sets `self.pausable = true`, and
+  pausing it does not interrupt a `#perform` that is already in progress.
 * **Resume** continues a paused job.
-* **Fail** stops a running or queued job and marks it failed. A failed job can be retried
-  later.
-* **Abort** stops a running or queued job permanently; an aborted job cannot be retried.
-  Aborting or failing a batch job cleans up its input and output slice collections.
+* **Fail** stops a queued, running or paused job and marks it failed. A failed job can be
+  retried later.
+* **Abort** stops a queued, running, paused or failed job permanently; an aborted job cannot be
+  retried.
+  Aborting or destroying a batch job drops its input and output slices, while failing one keeps
+  them, so that it can be retried.
 * **Destroy** removes the job from the system entirely.
 
 A failed job shows the captured exception so the cause can be diagnosed before retrying. The
@@ -5928,11 +5990,12 @@ slice failed for the same reason or for several different ones.
 
 Select an exception class to open its detail page. It shows the class name, message, and the
 record number that triggered the failure, along with the backtrace (with a **Full Backtrace**
-toggle for the complete stack). The arrows at the top step through the other failed
-exceptions on the job.
+toggle for the complete stack). The arrows at the top step through the other failed slices
+whose exception is of the same class.
 
 
-Select **View Slice** to see the actual records in the failed slice. The record that raised
+To see the actual records in a failed slice, select **View Slice** beside its exception class
+in the job page's **Exceptions** table, which needs the `editor` role. The record that raised
 the exception is highlighted, and every record has an **Edit** button.
 
 
@@ -5950,9 +6013,10 @@ succeeded.
 ### Monitoring workers
 
 The **Workers** view lists every active worker across the cluster and the job each one is
-currently processing. Each row shows the worker name (in `hostname:pid:worker-NNN` form), the
-job class it is running (linked to that job), the job's description, and how long the worker
-has been on its current work. It is the quickest way to see whether the cluster is busy and
+currently processing. Each row shows the worker name (such as `host:1234:3`: the host name and
+process id of its server, then the worker's number), the server and its state, the job class it
+is running (linked to that job), the job's description, and how long the worker has been on its
+current work. It is the quickest way to see whether the cluster is busy and
 where its capacity is going right now.
 
 
@@ -5970,15 +6034,17 @@ current and maximum worker counts, when the server started, and when it last che
 
 Servers can be controlled from here without shell access to the hosts:
 
-* **Pause** / **Resume** an individual server to stop or restart it pulling new work.
-* **Stop** an individual server to shut it down gracefully.
-* **Pause All**, **Resume All**, and **Stop All** apply the same actions to every server at
-  once, which is useful for draining the cluster before a deploy and bringing it back
-  afterward.
+* **pause** / **resume** on a server's row stop or restart it pulling new work.
+* **stop** on a server's row shuts it down gracefully.
+* The **Pause**, **Resume**, and **Stop** buttons above the list apply the same actions to every
+  server at once, after a confirmation that asks about ALL servers, which is useful for
+  draining the cluster before a deploy and bringing it back afterward. **Kill** stops every
+  server, killing the workers that have not stopped within a few seconds, and
+  **Destroy zombies** removes every zombie server, see below.
 
-These actions are delivered to the servers over Rocket Job's MongoDB-backed
-[pub/sub mechanism](events.html), so they take effect across every process in the cluster
-without a separate message broker.
+Apart from **Destroy zombies**, these actions are delivered to the servers over Rocket Job's
+MongoDB-backed [pub/sub mechanism](events.html), so they take effect across every process in
+the cluster without a separate message broker.
 
 #### Zombie servers
 
@@ -5988,10 +6054,12 @@ its process was terminated abnormally rather than shut down gracefully, is flagg
 
 
 Zombies matter because a job that was being processed by a server that died would otherwise
-sit stalled. Rocket Job's `HousekeepingJob` watches for zombie servers and re-queues any jobs
-they were processing so another worker can pick them up. You can also clear them by hand:
-**Destroy zombies** removes all of them at once, or use the per-row action to destroy a
-single one.
+sit stalled. Destroying a zombie server re-queues the jobs that it was processing, so another
+worker can pick them up. The `HousekeepingJob` does so each time it runs, every 15 minutes by
+default, once the application creates it, since Rocket Job does not create it on its own, see
+[Housekeeping Job](jobs.html#housekeeping-job). You can also clear them by hand:
+**Destroy zombies** removes all of them at once. A server in the stopping state also has a
+**destroy** action on its row, which removes that one server.
 
 ### Managing directory monitors
 
@@ -6000,16 +6068,19 @@ directory monitor. A Dirmon entry watches a path pattern and starts a job whenev
 file appears, so the files and schedules a system reacts to can be changed from the web UI
 without a code deploy.
 
-The **Directory Monitoring** view lists every entry with its name, job class, and the file
-pattern it watches. Entries are grouped in the sidebar by state (pending, enabled, failed,
-disabled), and each entry's name is colored and icon-tagged by its state.
+The **Directory Monitoring** link opens the list of enabled entries, with the name, job class,
+and file pattern of each. The sidebar lists the entries by state (pending, enabled, failed,
+disabled), and **All** lists every entry. Each entry's name is colored and icon-tagged by its
+state.
 
 
-Select **Create** to add a new entry. At minimum an entry needs a name, the job class to
-start, and a pattern (a glob such as `input_files/orders/*.{csv,txt}`) identifying the files
-to watch. An optional archive directory tells Rocket Job where to move each file after it has
-been queued. The **properties** button reveals the job's own fields so their default values
-can be set on the entry.
+Select **Create** to add a new entry. An entry needs the job class to start, a pattern (a glob
+such as `input_files/orders/*.{csv,txt}`) identifying the files to watch, and an archive
+directory, `archive` by default, where Rocket Job moves each file before it creates the job for
+it, so that the file is not picked up again. A file whose job cannot be started is left where it
+was found. The name identifies the entry in the lists, and, like the pattern, must be unique.
+The **properties** button reveals the job's own fields so their default values can be set on
+the entry.
 
 
 Selecting an entry opens its detail page, showing its current state, job class, pattern,
@@ -6327,11 +6398,15 @@ and stored entirely as a single document, so everything about it lives in one pl
 Because the job only lives in one document, its status is immediately visible in
 [Mission Control](mission_control.html) without updating any separate store.
 
-The single-document approach is made efficient by MongoDB's
-[`find_and_modify`](https://www.mongodb.com/docs/manual/reference/command/findAndModify/), which
-atomically finds the highest-priority ready job and marks it as running in one operation. This lets
-any of hundreds of workers claim work without the locking contention that a relational database
-would suffer, and without a separate message broker. MongoDB is both the queue and the system of
+The single-document approach is made efficient by MongoDB's atomic
+[`find_and_modify`](https://www.mongodb.com/docs/manual/reference/command/findAndModify/). A worker
+reads the highest-priority job that has work for it: a queued job, or a batch job that is processing
+its slices. It claims a queued job by its id, with a `find_and_modify` that only matches while the
+job is still queued and marks it as running, and when another worker claimed it first, it reads the
+next one. It joins a running batch job without writing to the job's document, and claims one of its
+slices at a time, with a `find_and_modify` that marks a queued slice as running. This lets any of
+hundreds of workers claim work without the locking contention that a relational database would
+suffer, and without a separate message broker. MongoDB is both the queue and the system of
 record, and it spills from memory to disk, so a single job can hold far more input and output than
 fits in RAM.
 
@@ -6405,7 +6480,9 @@ Run a quick test with `bundle exec rocketjob_batch_perf -c 1000`, or the full te
   :duration           => 93.411,
   :records_per_second => 107053.773,
   :workers            => 15,
-  :worker_processes   => 3
+  :servers            => 3,
+  :compress           => false,
+  :encrypt            => false
 }
 ~~~
 
@@ -6422,8 +6499,8 @@ implements `#perform`. Queuing, downloading results, and the documented
 remain stable.
 
 Everything else, the plugin modules under `RocketJob::Plugins`, the slicing machinery under
-`RocketJob::Sliced`, and the runtime classes (`Supervisor`, `Server`, `WorkerPool`, `Worker`,
-`Subscriber`), is internal. It is documented here for contributors extending Rocket Job, not for
+`RocketJob::Sliced`, the runtime classes (`Supervisor`, `Server`, `WorkerPool`, `Worker`), and the
+`Subscriber` concern, is internal. It is documented here for contributors extending Rocket Job, not for
 callers using it, and may change between minor releases as long as the public job interface is
 preserved.
 
@@ -6461,7 +6538,7 @@ A running process is driven by the `Supervisor`, started via `bin/rocketjob` (`R
 registers a `Server` document, manages a `WorkerPool` of `Worker` threads (`ThreadWorker`), handles
 OS signals, and runs the listeners. Cross-process coordination (shutdown, pause, log-level changes)
 does not use a separate broker: it rides on MongoDB through [`RocketJob::Event`](events.html) and the
-`Subscriber` / `Subscribers::*` classes.
+`Subscribers::*` classes, each of which includes the `RocketJob::Subscriber` concern.
 
 ## Class diagram
 
@@ -6479,7 +6556,7 @@ classDiagram
     class Document["Plugins::Document"] {
         <<concern>>
         store_in client rocketjob
-        +find_and_update()
+        -find_and_update()
     }
     MongoidDocument <|.. Document : includes
 
@@ -6530,12 +6607,17 @@ classDiagram
     %% ===== Sliced storage (rocketjob_slices) =====
     class Slices["Sliced::Slices"] {
         +slice_size +collection_name
-        +upload download
+        +insert() +each()
     }
-    class SlicedInput["Sliced::Input"]
-    class SlicedOutput["Sliced::Output"]
+    class SlicedInput["Sliced::Input"] {
+        +upload() +next_slice()
+    }
+    class SlicedOutput["Sliced::Output"] {
+        +download()
+    }
     class Slice["Sliced::Slice"] {
-        Array of records + state
+        +records IOStreams::Slice or Array
+        +state
     }
     Slices <|-- SlicedInput
     Slices <|-- SlicedOutput
@@ -6569,14 +6651,16 @@ classDiagram
 
     %% ===== Coordination (pub/sub over MongoDB) =====
     class Event["RocketJob::Event"]
-    class Subscriber["RocketJob::Subscriber"]
+    class Subscriber["RocketJob::Subscriber"] {
+        <<concern>>
+    }
     class SubServer["Subscribers::Server"]
     class SubWorker["Subscribers::Worker"]
     class SubLogger["Subscribers::Logger"]
     Document <|.. Event : includes
-    Subscriber <|-- SubServer
-    Subscriber <|-- SubWorker
-    Subscriber <|-- SubLogger
+    Subscriber <|.. SubServer : includes
+    Subscriber <|.. SubWorker : includes
+    Subscriber <|.. SubLogger : includes
     Supervisor ..> Event : listens
     Subscriber ..> Event : publishes/consumes
 ~~~
@@ -6644,7 +6728,7 @@ upgrade Semantic Logger first, on v7.3, see
 
 Upgrade every server that runs workers at the same time, rather than running v7 and v8 workers
 together. A v7 worker reads the jobs that v8 saves, but ignores the options that v8 adds, such as a
-category's `schema` or `encoding`. A file that v8 uploads into an input category with a `format`, such
+category's `encoding`. A file that v8 uploads into an input category with a `format`, such
 as CSV, is stored in slices that a v7 worker cannot read, so it fails each one, and they can be
 retried once every worker runs v8.
 
@@ -6661,7 +6745,8 @@ v8 removes the category options that v7.1 and v7.2 deprecate, since a category's
   the `columns` of a file without a header row, and an output category's `columns`, see
   [Replace the column options with a schema](#replace-the-column-options-with-a-schema). The same
   options supplied to `upload`, such as `allowed_columns:` or `cleanse_header:`, raise
-  `ArgumentError`. A `:csv`, `:psv` or `:fixed` output category needs a schema, whose fields are the
+  `ArgumentError`, and `Category::Input#cleanse_header!`, which cleansed the `columns`, is removed.
+  A `:csv`, `:psv` or `:fixed` output category needs a schema, whose fields are the
   columns that it writes, in order.
 * An input category's `mode`, and the `stream_mode:` of `upload`: `validate_rows` replaces
   `mode: :hash`, see
@@ -6707,10 +6792,10 @@ one, with the schema that replaces it, see
 ### A header row is cleansed as IOStreams 3.0 cleanses it
 
 Without a schema, the columns of a header row are cleansed as IOStreams 3.0 cleanses them, which keeps
-the letters that are not ASCII, and treats whitespace that is not ASCII, such as a no-break space, as a
-space. So the column `Prénom` is `prénom`, where it was `prnom`, which changes the keys of the records
-that `#perform` receives. With a schema, the keys of each record are the names of its fields, which
-the columns are matched to whatever their case, spaces and punctuation.
+the letters and digits that are not ASCII, and treats whitespace that is not ASCII, such as a no-break
+space, as a space. So the column `Prénom` is `prénom`, where it was `prnom`, which changes the keys of
+the records that `#perform` receives. With a schema, the keys of each record are the names of its
+fields, which the columns are matched to whatever their case, spaces and punctuation.
 
 ### Each slice holds the header row of its file
 
@@ -6728,13 +6813,14 @@ same Hash for each line, so most jobs need no change, but:
 * A file in a format is uploaded as its lines in every mode, see
   [Replace the :hash mode with validate_rows](#replace-the-hash-mode-with-validate_rows).
 * The block of `upload` writes the lines of a file into a category with a format: its header row
-  first, when the file has one, then its rows. Writing anything else raises `ArgumentError`, such as an
-  Array of the values of each row of CSV, after the Array of its header row, or a Hash into a JSON
-  category, which v7 read as it read a line. Write each row as a line of the format instead, such as
-  `row.to_csv` or `hash.to_json`, or upload it into a category without a format, whose `#perform`
-  receives it as it was written. The `:hash` format, whose rows are Ruby objects, and formats whose
-  rows are not lines, such as Parquet, still upload each record. In the `:hash` and `:array`
-  formats `#perform` receives a `Date` as a `Date`, where v7 gave a `Time`, a Symbol as a String,
+  first, when the file has one, then its rows. As its first record says, it can instead write a Hash
+  for each record, or an Array of the values of each row, after the Array of its header row, or, with
+  a schema, of the values of its fields in order. Hashes and Arrays are held as they are, as in the
+  `:hash` and `:array` formats, and read by the category's schema. A record of another kind than the
+  first, such as a Hash after a line, raises `ArgumentError`. The `:hash` format, whose rows are Ruby
+  objects, and formats whose rows are not lines, such as Parquet, still upload each record. In the
+  `:hash` and `:array` formats, and for the Hashes and Arrays that the block writes into a category in
+  another format, `#perform` receives a `Date` as a `Date`, where v7 gave a `Time`, a Symbol as a String,
   also in an Array or as the key of a nested Hash, and a `Time` with its offset. A schema casts its values
   when it is uploaded, and each slice keeps the schema, so `#perform` receives each value as the type
   of its field, such as a date as a `Date` and a duration as an `ActiveSupport::Duration`, and
@@ -6765,12 +6851,19 @@ same Hash for each line, so most jobs need no change, but:
   `upload` uploaded a file are not read by its header row, which the category no longer keeps, so a
   worker raises `ArgumentError` for them. Write them to the block of `upload` instead, after the
   header row. Hashes, and the lines of a format without a header row, such as JSON, are still read.
+* The records of a slice that v7 uploaded, or that `upload_slice` uploads into a category with a
+  format, are read by IOStreams together, as the rows of a file are, rather than one at a time, so
+  they must all be of one kind, such as all lines or all Hashes. An Array with more values than the
+  columns that v7 uploaded raises `IOStreams::Errors::InvalidHeader`, where v7 dropped its extra
+  values, as does a Hash that holds none of the columns, where v7 read it as `{}`.
+  `Category::Input#tabular` and `#parse_record` are removed: `#parse` still parses one record.
 * A slice of an input category holds an `IOStreams::Slice` of rows, rather than an Array, for code
   that reads the records of a slice itself, such as Mission Control, whatever was uploaded, apart from
-  the slices that `upload_slice` uploads, so a worker of v7 fails each slice that v8 uploads. An `IOStreams::Slice` is not an
-  Array, so read the records through the slice itself, such as with `slice.each` or `slice.to_a`,
-  and change them with `slice.replace_record` and `slice.delete_record`, which keep the line and
-  record number of each row in its file.
+  the slices that `upload_slice` uploads, and those of the block of `upload` in a category without a
+  format, which hold an Array, as in v7. A worker of v7 fails each slice that holds an
+  `IOStreams::Slice`. An `IOStreams::Slice` is not an Array, so read the records through the slice
+  itself, such as with `slice.each` or `slice.to_a`, and change them with `slice.replace_record` and
+  `slice.delete_record`, which keep the line and record number of each row in its file.
 * The next run of a batch job that `RocketJob::Plugins::Cron` creates after the job uploaded its
   file, such as one with `cron_after_start: false`, whose next run is created when it completes or
   fails, reads the header row of its own upload. v7 copied the header row that the upload read into
@@ -6819,8 +6912,8 @@ job.upload("people.csv", validate_rows: true)
 * The next time v8 saves such a job, entry or `UploadFileJob`, such as when a job runs, or Mission
   Control edits it, it saves `validate_rows` in place of `mode`, so that Mission Control shows it, and
   it can be changed like any other setting. The next run of a scheduled job is saved with it.
-* A job class that still sets `mode: :hash` raises `ArgumentError`, as does a Dirmon entry or an
-  `UploadFileJob` that is created with it, as for the other removed options, see
+* A job class that still sets `mode: :hash` raises `ArgumentError`, and a Dirmon entry or an
+  `UploadFileJob` that is created with it fails validation, as for the other removed options, see
   [The deprecated category options are removed](#the-deprecated-category-options-are-removed). v7.2
   reports a deprecation warning for it, see
   [Replace the :hash mode and stream_mode](#replace-the-hash-mode-and-stream_mode).
@@ -6880,6 +6973,116 @@ streams, rather than with `find_each`, which built a model for each row, see
 * A relation that loads associations with `includes`, `preload` or `eager_load` raises
   `ArgumentError`, since no models are built. Join their tables with `joins` instead.
 
+### Output in a format is written by IOStreams
+
+IOStreams writes the results of each slice into an output category with a `format`, such as CSV, by
+the category's schema, and the download writes the header row once, rather than the category
+rendering each result as a line:
+
+* `#perform` returns a Hash, or, with a schema, an Array of the values of its fields, in order. Any
+  other result, such as a String, raises `ArgumentError`, which fails the slice, where v7 raised
+  `IOStreams::Errors::TypeMismatch` for a String, and treated a blank one as `nil`. An Array without
+  a schema raises too.
+* A `nil` that the category keeps, with `nils: true`, is written as an empty row, such as `,` in CSV,
+  where v7 wrote a blank line.
+* A `Time` is written in ISO 8601, with all of its fraction of a second, and none for a whole second,
+  such as `2026-10-13T09:30:00.123456Z` or `2026-10-13T09:30:00Z`. Without a schema, v7 wrote
+  `2026-10-13 09:30:00 UTC` to CSV, PSV and fixed width output, and three digits of the fraction to
+  JSON, such as `2026-10-13T09:30:00.000Z`. Check that what reads the files accepts it, or return the
+  text that it expects, such as `time.utc.strftime("%Y-%m-%d %H:%M:%S UTC")`.
+* `Category::Output#render` and `#render_header` are removed. `#header_line` returns the header row.
+
+Output that v7 wrote is still downloaded line for line.
+
+### Uploading a range of integers
+
+* Uploading a range, such as `upload(200..421)`, returns, and adds to `record_count`, the number of
+  integers in it, 222, where v7 returned the number of ranges, one for each slice of `slice_size`
+  integers, 3. Each slice still holds one `[first_id, last_id]` record. So `percent_complete` follows
+  the ranges as they are processed, where it stayed 0 until the job completed, and what reads
+  `record_count` counts the integers too: `RocketJob::Batch::LowerPriority` lowers the priority of
+  such a job by one for each `lower_priority_count` integers, rather than ranges, and the
+  `records_per_hour` of its `status` is the integers processed per hour. Change code that reads the
+  count that `upload` returns, or `record_count`, as the number of ranges.
+* A range that excludes its end, such as `upload(200...421)`, does not upload that end, where v7
+  uploaded it, as if the range were `200..421`. Write `200..421` where the end is to be processed.
+* A range without an end or a beginning, such as `200..`, raises `ArgumentError`, where v7 raised
+  `RangeError`.
+
+### Text is read as UTF-8, and fixed width files as ASCII
+
+IOStreams 3.0 reads the text of each file that is uploaded as UTF-8, and removes a UTF-8 byte order
+mark at its start, as v7.3 already read a file without a format, or with a schema:
+
+* A file in a format without a schema, such as CSV, keeps its characters that are not ASCII, such as
+  `José`, where v7 removed them. Code that expects only ASCII, such as a system that rejects other
+  characters, now receives them. To keep removing them, read the file as ASCII, such as
+  `job.upload(IOStreams.path("people.csv").encoding("US-ASCII"))`.
+* A character that is not valid in the file's encoding is removed from a tabular format, such as CSV,
+  also with a schema, where v7.1 to v7.3 raised `IOStreams::Errors::InvalidEncoding` with one. Set the
+  input category's `invalid_characters: :raise` to keep rejecting such a file.
+* A spreadsheet (`.xlsx` or `.xlsm`) or a Parquet file is not text, so its rows are read as IOStreams
+  gives them, without the category's `encoding`, the removal of non-printable characters, or its
+  `invalid_characters`. So a tab in a cell of a spreadsheet uploaded into a category with a format is
+  kept, where v7 removed it.
+
+IOStreams 3.0 reads and writes the fixed width format as ASCII, since most fixed width files are
+written by programs whose sizes count bytes, such as those on a mainframe:
+
+* A fixed width file with a character that is not ASCII raises `IOStreams::Errors::InvalidEncoding`
+  when it is uploaded, and nothing is uploaded. v7 turned each byte of such a character into a space,
+  or, with a schema, read the file as UTF-8. Set the file's encoding, such as the input category's
+  `encoding: "ISO-8859-1"`, or `"IBM037"` for EBCDIC, or `"UTF-8"` when its sizes count UTF-8
+  characters, as a schema did in v7, or set `encoding(replace: " ")` on the path to replace such
+  characters with spaces, as a layout did.
+* Fixed width output with a value that is not ASCII raises `Encoding::UndefinedConversionError` when
+  it is downloaded, where v7 wrote it as UTF-8, so a line with such a character was longer, in bytes,
+  than its layout. Set the output category's `encoding`, such as `"ISO-8859-1"`, or the encoding of
+  the download path, such as `IOStreams.path("people.txt").encoding(replace: " ")`.
+* Output that the `:bz2` and `:encrypted_bz2` serializers write is converted to the output category's
+  `encoding`, or to ASCII for fixed width, when each slice is written, so a value that is not ASCII
+  fails its slice. Set the output category's `encoding`. An encoding set on the download path of such
+  output raises `ArgumentError`, where v7 converted the compressed data.
+* A fixed width category reads and writes by its schema, since v8 removes `format_options`. A value
+  that is not of the type of its field, such as `N/A` in an `integer` field, fails its record with
+  `IOStreams::Errors::InvalidValue`, where a layout read it as `0`, or as the number that its leading
+  digits make, and writing a fraction to an `integer` field fails the slice, where a layout truncated
+  it. See [Replace format_options with a schema](#replace-format_options-with-a-schema).
+
+### Dirmon entries and Upload File Jobs
+
+Dirmon only skips the files in an entry's archive directory, and in the directories within it: within
+a directory named as a relative `archive_directory`, such as `archive`, below the directory that the
+entry's pattern starts in, or within an absolute one. v7 skipped every file whose path held the name of
+the archive directory anywhere, such as `archived_orders.csv`, the files in `/data/archive_2026`, or
+every file that a pattern such as `/srv/archive/incoming/*.csv` matched. So v8 starts a job for each of
+those files: move them elsewhere before upgrading if they must not be processed.
+
+A Dirmon entry, and an `UploadFileJob`, check the category properties that they hold for a batch job
+when they are saved: the value of each one, such as an `encoding` that is not valid, or an
+`invalid_characters` that is not one of its values, the name of each one, and that the job defines
+each category. `input_categories` and `output_categories` must each be a list of the properties of
+each category, and a job without categories rejects them. So an entry that v7 saved with a property
+that is not valid fails validation, and must be corrected before it can be saved again, such as in
+Mission Control. Each error names the category, such as
+`Input category main: Unknown property: blah`. An `UploadFileJob` checks its job class and
+properties only when it is created, or when they change, so one that v7 saved can still be aborted,
+retried or paused, and fails when it runs until they are corrected. Once v8 is deployed, and before
+its servers start, list both from a console:
+
+~~~ruby
+RocketJob::DirmonEntry.all.each do |entry|
+  next if entry.valid?
+
+  puts "#{entry.name}: #{entry.errors.full_messages.join(', ')}"
+end
+
+RocketJob::Jobs::UploadFileJob.where(:state.in => %w[queued paused failed]).each do |job|
+  errors = RocketJob::Jobs::UploadFileJob.job_errors(job.job_class_name, job.properties)
+  puts "#{job.id}: #{errors.join(', ')}" if errors.any?
+end
+~~~
+
 ### A paused Singleton job is active
 
 A job that includes `RocketJob::Plugins::Singleton` is not valid while another job of its class is
@@ -6896,6 +7099,21 @@ if active.size > 1
   end
 end
 ~~~
+
+### Transaction and ThrottleDependentJobs apply to the slices of a batch job
+
+`RocketJob::Plugins::Transaction` wraps each slice of a batch job in a transaction, and
+`RocketJob::Plugins::ThrottleDependentJobs` throttles its slices, whether the job includes them
+before or after `RocketJob::Batch`. v7 did so only when the job included them after it: a job that
+included `Transaction` first had a transaction around each record, and one that included
+`ThrottleDependentJobs` first did not throttle its slices. So check each batch job that includes
+one of them before `RocketJob::Batch`:
+
+* With `Transaction`, a record that raises now also rolls back the changes that the records of its
+  slice before it made, and the transaction stays open while the whole slice is processed, so lower
+  the `slice_size` where a transaction must stay short.
+* With `ThrottleDependentJobs`, the job's slices are not processed while one of its
+  `dependent_jobs` is running, where v7 only kept the job from starting.
 
 ### A job paused while queued resumes to queued
 
@@ -7132,6 +7350,14 @@ These were deprecated or unused, and are removed in v8:
 * The `delimiter:`, `buffer_size:` and `embedded_within:` options of `upload`, deprecated in v7.2,
   which raise `ArgumentError`, as does any other option that `upload` does not take. See
   [Line options of upload](#line-options-of-upload).
+* The `format:`, `format_options:` and `default_format:` options of `upload`, which v7 applied only
+  with `stream_mode:`, and which raise `ArgumentError`, as `schema:` does, since IOStreams 3.0 reads
+  them only from the path. Set the format and the schema on the input category instead, see
+  [Replace the :hash mode with validate_rows](#replace-the-hash-mode-with-validate_rows). With
+  `format: :auto`, the category reads the format that the path gives, so set it on the path for a file
+  whose name does not give it, such as `job.upload(IOStreams.path("orders.txt").format(:psv))`, in
+  place of `default_format:`. A schema set on the path raises `ArgumentError` too, unless it is the
+  category's.
 
 ## Upgrading to v7.3
 
@@ -7684,8 +7910,9 @@ lists each Dirmon entry and `UploadFileJob` whose properties name a category tha
 not define, see [Check the database before upgrading to v8](#check-the-database-before-upgrading-to-v8).
 
 Fix such an entry before upgrading to v8. v8 does not save a Dirmon entry or an `UploadFileJob`
-whose properties name a category that its job class does not define, so an entry saved before v8
-fails when it picks up a file, after archiving it, without starting an `UploadFileJob` for it.
+whose properties name a category that its job class does not define, so Dirmon fails an entry saved
+before v8 when it picks up a file for it, and leaves the file where it was found, without archiving
+it or starting an `UploadFileJob` for it.
 
 ### Declare the file name of a simple job as a path
 
