@@ -485,7 +485,8 @@ job.upload(1_000_000..1)
 ~~~
 
 Each integer counts as one record in the job's `record_count`, so `percent_complete` follows the ranges
-as they are processed.
+as they are processed. A range has no columns, so `upload` raises `ArgumentError` for a range with
+`columns:`.
 
 In an input category without a format, `#perform` receives each `[first_id, last_id]` as it is. In a
 format without a header row, such as JSON, it receives a Hash of the two values,

@@ -340,6 +340,8 @@ Output that v7 wrote is still downloaded line for line.
   uploaded it, as if the range were `200..421`. Write `200..421` where the end is to be processed.
 * A range without an end or a beginning, such as `200..`, raises `ArgumentError`, where v7 raised
   `RangeError`.
+* A range with `columns:`, such as `upload(200..421, columns: [:id])`, raises `ArgumentError`, where
+  v7 ignored `columns:`, since a range has no columns. Remove `columns:` from such an upload.
 
 ### Text is read as UTF-8, and fixed width files as ASCII
 
