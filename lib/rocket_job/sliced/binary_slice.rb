@@ -8,11 +8,12 @@ module RocketJob
     class BinarySlice < ::RocketJob::Sliced::Slice
       private
 
+      # A slice without records is saved as an empty array, see #serialize_records. Records that were not read, such as
+      # with `only(...)`, are left as nil, as Slice leaves them, so that a save leaves the saved records as they are.
       def parse_records
-        # A slice without records is saved as an empty array, see #serialize_records
         binary = attributes.delete("records")
         read_records do
-          next [] unless binary.is_a?(BSON::Binary)
+          next binary unless binary.is_a?(BSON::Binary)
 
           records_from_document(Hash.from_bson(BSON::ByteBuffer.new(decode_records(binary.data))))
         end

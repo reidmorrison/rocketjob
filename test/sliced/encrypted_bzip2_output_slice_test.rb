@@ -87,6 +87,14 @@ module Sliced
           assert found_slice = slices.find(slice_with_records.id)
           assert_equal [compressed_dataset], found_slice.to_a
         end
+
+        it "keeps the records of a slice that was read without them" do
+          slice_with_records.save!
+          found_slice = slices.only(:state).find(slice_with_records.id)
+
+          assert found_slice.save!
+          assert_equal [compressed_dataset], slices.find(slice_with_records.id).to_a
+        end
       end
 
       # Returns [String] the text of the supplied compressed records, which can hold more than one BZip2 stream.
