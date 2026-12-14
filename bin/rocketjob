@@ -4,5 +4,5 @@ require "semantic_logger"
 require "rocket_job/cli"
 
 # Start a rocketjob server instance from the command line
-# Allow Ruby to catch and display any startup exceptions
+# Allow Ruby to display any exception that stops the server, at startup or later, and to exit with a failure status
 RocketJob::CLI.new(ARGV).run
