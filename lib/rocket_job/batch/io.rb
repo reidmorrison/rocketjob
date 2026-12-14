@@ -114,6 +114,8 @@ module RocketJob
       # * The number of records uploaded is added to the record_count of the job.
       # * If an exception is raised while uploading data, the records that this upload stored are removed, so that
       #   if the job is retried, its data is not duplicated. The records of earlier uploads are kept.
+      # * A block that breaks out with `break` keeps the records that it wrote before, which are added to the
+      #   record_count of the job, as when it ends, while `upload` returns what `break` gives, as Ruby does.
       # * Files are read as UTF-8 text, since MongoDB only stores UTF-8 strings. A UTF-8 byte order mark at
       #   the start of the file is removed. Data that is not valid UTF-8 raises
       #   Encoding::UndefinedConversionError and nothing is uploaded, unless the file's encoding is set, either
@@ -193,17 +195,7 @@ module RocketJob
 
           category = input_category(category)
           category.check_upload(validate_rows)
-
-          # Restores the file name that the upload sets when it raises, see Category::Input#uploading.
-          count =
-            category.uploading do
-              category.file_name = file_name if file_name
-              # IOStreams writes the records that the block writes to the slices, as the category says.
-              input_collection.upload(upload_id: rocketjob_upload_id) do |writer|
-                category.write_slices(writer, validate_rows: validate_rows, contract: input_contract_for(category), &block)
-              end
-            end
-          return rocketjob_add_record_count(count)
+          return rocketjob_upload_block(input_collection, category, file_name, validate_rows, &block)
         end
 
         # The options that only apply to a file, which a range or a query rejects: `validate_rows: false` asks for
@@ -499,6 +491,37 @@ module RocketJob
 
         raise(ArgumentError, "Unknown keyword #{args.size == 1 ? 'argument' : 'arguments'} " \
                              "#{args.keys.map(&:inspect).join(', ')} when uploading a file")
+      end
+
+      # Uploads the records that the supplied block of #upload writes into the supplied input category, as it says, see
+      # Category::Input#write_slices, and adds them to `record_count`.
+      #
+      # Returns [Integer] the number of records uploaded.
+      #
+      # A block that breaks out keeps the records that it wrote before, which are counted too, as when it ends, while
+      # #upload returns what `break` gives, as Ruby does. When the block raises, they are removed instead, see
+      # Sliced::Input#upload.
+      def rocketjob_upload_block(input_collection, category, file_name, validate_rows, &block)
+        store  = nil
+        broken = true
+        # Restores the file name that the upload sets when it raises, see Category::Input#uploading.
+        count =
+          category.uploading do
+            category.file_name = file_name if file_name
+            # IOStreams writes the records that the block writes to the slices, as the category says.
+            input_collection.upload(upload_id: rocketjob_upload_id) do |writer|
+              store = writer
+              category.write_slices(writer, validate_rows: validate_rows, contract: input_contract_for(category), &block)
+            end
+          end
+        broken = false
+        rocketjob_add_record_count(count)
+      rescue Exception
+        broken = false
+        raise
+      ensure
+        # The store has written every slice of the records by now, see Sliced::Writer::Input.collect.
+        rocketjob_add_record_count(store.record_count) if broken && store
       end
 
       # Uploads the file that the supplied path reads into the supplied input category, which has a format, in the slices
