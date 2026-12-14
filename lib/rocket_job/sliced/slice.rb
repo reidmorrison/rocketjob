@@ -364,29 +364,42 @@ module RocketJob
       end
 
       # Fail this slice if an exception occurs during processing.
+      #
+      # Saves only the failure, see #save_failure, rather than the records, which the processing may have changed.
       def fail_on_exception!(re_raise_exceptions = false, &)
         SemanticLogger.named_tagged(slice: id.to_s, &)
       rescue Exception => e
         SemanticLogger.named_tagged(slice: id.to_s) do
           if failed? || !may_fail?
             self.exception = JobException.from_exception(e, worker_name: worker_name)
-            save! unless new_record? || destroyed?
-          elsif new_record? || destroyed?
-            fail(e)
           else
-            fail!(e)
+            # The fail event of the state machine, rather than Kernel#fail, which raises.
+            self.fail(e)
           end
+          save_failure unless new_record? || destroyed?
           raise e if re_raise_exceptions
         end
       end
 
       private
 
-      # Always add records to any updates.
+      # Always add records to any updates, apart from the save of a failure, see #save_failure.
       def atomic_updates(*args)
         r = super
-        (r["$set"] ||= {})["records"] = serialize_records if @records
+        (r["$set"] ||= {})["records"] = serialize_records if @records && !@saving_failure
         r
+      end
+
+      # Saves the failure of this slice, see #fail_on_exception!: the changes that failing it made, such as to its
+      # state, exception, failure count and worker, and to the record that it points at, see #processing_at_record, but
+      # not its records, see #atomic_updates. `#perform` receives the records of this slice themselves, such as its
+      # Strings, which it can change in place: saving them would retry the changed records, and raise for a record that
+      # MongoDB cannot store, such as text made binary, leaving the slice running, without its failure.
+      def save_failure
+        @saving_failure = true
+        save!
+      ensure
+        @saving_failure = false
       end
 
       def parse_records
