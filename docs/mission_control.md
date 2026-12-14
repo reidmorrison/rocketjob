@@ -370,9 +370,9 @@ Servers can be controlled from here without shell access to the hosts:
   server, killing the workers that have not stopped within a few seconds, and
   **Destroy zombies** removes every zombie server, see below.
 
-These actions are delivered to the servers over Rocket Job's MongoDB-backed
-[pub/sub mechanism](events.html), so they take effect across every process in the cluster
-without a separate message broker.
+Apart from **Destroy zombies**, these actions are delivered to the servers over Rocket Job's
+MongoDB-backed [pub/sub mechanism](events.html), so they take effect across every process in
+the cluster without a separate message broker.
 
 #### Zombie servers
 
@@ -383,8 +383,10 @@ its process was terminated abnormally rather than shut down gracefully, is flagg
 ![Zombie servers](images/rjmc/servers/zombie.png "Zombie servers")
 
 Zombies matter because a job that was being processed by a server that died would otherwise
-sit stalled. Rocket Job's `HousekeepingJob` watches for zombie servers and re-queues any jobs
-they were processing so another worker can pick them up. You can also clear them by hand:
+sit stalled. Destroying a zombie server re-queues the jobs that it was processing, so another
+worker can pick them up. The `HousekeepingJob` does so each time it runs, every 15 minutes by
+default, once the application creates it, since Rocket Job does not create it on its own, see
+[Housekeeping Job](jobs.html#housekeeping-job). You can also clear them by hand:
 **Destroy zombies** removes all of them at once. A server in the stopping state also has a
 **destroy** action on its row, which removes that one server.
 
