@@ -220,11 +220,11 @@ module RocketJob
     # Whether the supplied job has been throttled and should be ignored.
     def throttled_job?(job)
       # Evaluate job throttles, if any.
-      throttle = job.rocket_job_throttles.matching_throttle(job)
+      throttle, filter = job.rocket_job_throttles.matching_throttle_and_filter(job)
       return false unless throttle
 
       Metrics.throttled(job.rocket_job_class_name, throttle.name)
-      add_to_current_filter(throttle.extract_filter(job))
+      add_to_current_filter(filter)
       # Restore retrieved job so that other workers can process it later, recording
       # why it was throttled so it is visible in Mission Control. This reuses the
       # write that requeues the job, so it adds no extra database round trip.

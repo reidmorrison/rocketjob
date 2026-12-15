@@ -44,6 +44,10 @@ module RocketJob
         #     Name of method to call to return the filter when the throttle has been exceeded.
         #     Or, a block that will return the filter.
         #     Default: :throttle_filter_class (Throttle all jobs of this class)
+        #     The filter is a Hash of criteria that the worker that checked the throttle leaves out of the jobs
+        #     that it looks for, until it checks again, every `RocketJob::Config.re_check_seconds`.
+        #     A filter of nil or false throttles nothing: the slice is processed, as though the throttle was
+        #     not exceeded, and the throttles defined after it are not checked.
         #
         #   description: [String|Proc]
         #     Human readable reason why the job is throttled, persisted to `throttled_by`

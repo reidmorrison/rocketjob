@@ -1048,6 +1048,18 @@ define_throttle :mysql_throttle_exceeded?,
 When no `description:` is given, a humanized form of the method name is used. The same `description:`
 option is available on `define_batch_throttle` for batch jobs.
 
+Pass a `filter:` to choose which jobs the worker that found the throttle exceeded leaves out until it
+checks again. By default it leaves out every job of the class (`:throttle_filter_class`), while
+`:throttle_filter_id` leaves out only this job. A `filter:` can also name a method of the job, or be a
+Proc that receives the job, that returns MongoDB criteria as a Hash. A filter that returns `nil`
+throttles nothing: the job runs, as though the throttle was not exceeded, and the throttles defined
+after it are not checked.
+
+~~~ruby
+define_throttle :mysql_throttle_exceeded?,
+                filter: :throttle_filter_id
+~~~
+
 ## Transactions
 
 The `RocketJob::Plugins::Transaction` plugin wraps every `perform` call in an Active Record

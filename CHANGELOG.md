@@ -621,6 +621,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   claim the slice before the exception marked it failed, without a worker, while that worker processed it. The job could
   then fail as though only failed slices were left. Its filter and its description now see the slice as the throttle
   does: still running, and held by the worker.
+- A throttle whose filter returns `nil` or `false` throttles nothing, as in Rocket Job 6: the job runs, or the batch
+  job processes the slice, as though the throttle was not exceeded, and the throttles defined after it are not checked.
+  Since 7.0.0 the worker raised `NoMethodError` for such a filter, which failed the job, or the slice of a batch job.
+  The guides now describe `filter:`.
 - The records that the block of `upload` writes before it breaks out with `break` are added to the job's
   `record_count`, as when the block ends. They were kept in the input without being counted, so that a job with no
   other upload, whose `record_count` stayed `nil`, never completed. `upload` still returns what `break` gives, as Ruby

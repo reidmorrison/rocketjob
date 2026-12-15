@@ -91,7 +91,8 @@ module RocketJob
       end
 
       def rocket_job_batch_throttled?(slice, worker)
-        throttle = self.class.rocket_job_batch_throttles.matching_throttle(self, slice)
+        # A throttle whose filter is nil throttles nothing, see ThrottleDefinitions#matching_throttle_and_filter.
+        throttle, filter = self.class.rocket_job_batch_throttles.matching_throttle_and_filter(self, slice)
         unless throttle
           rocket_job_clear_throttled
           return false
@@ -101,7 +102,7 @@ module RocketJob
         # description. Such an exception fails the slice (see #rocket_job_work), which must then still be held by this
         # worker, so the slice is given back last, after everything else that can raise: once given back, another
         # worker can claim it.
-        worker.add_to_current_filter(throttle.extract_filter(self, slice))
+        worker.add_to_current_filter(filter)
         rocket_job_set_throttled(throttle.extract_description(self, slice))
         RocketJob::Metrics.throttled(rocket_job_class_name, throttle.name)
         # Restore retrieved slice so that other workers can process it later.
