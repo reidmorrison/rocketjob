@@ -113,6 +113,20 @@ module Jobs
           assert_match(/\AFailed to parse :before_code, syntax error, unexpected .end' \(line 1\)\z/, job.errors[:before_code].first)
         end
 
+        it "names an embedded document without its end on the last line of the before_code, which JRuby's Ripper fails to read" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: "true\n=begin")
+
+          refute_predicate job, :valid?
+          assert_equal ["Failed to parse :before_code, embedded document meets end of file (line 2)"], job.errors[:before_code]
+        end
+
+        it "names a backslash at the end of the before_code, which only a newline after it would make valid" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: "x = 1 \\")
+
+          refute_predicate job, :valid?
+          assert_match(/\AFailed to parse :before_code, .* \(line 1\)\z/, job.errors[:before_code].first)
+        end
+
         it "names a next in the before_code, outside of a block, which cannot run" do
           job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: "next")
 
