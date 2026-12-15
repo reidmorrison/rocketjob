@@ -110,6 +110,11 @@ module RocketJob
         output_categories << RocketJob::Category::Output.new(**args)
       end
 
+      # The text before and after the code in the method #perform that #load_perform_code defines, see #perform_source.
+      PERFORM_START = "def perform(row)\n".freeze
+      PERFORM_END   = "\nend".freeze
+      private_constant :PERFORM_START, :PERFORM_END
+
       private
 
       def load_perform_code
@@ -119,7 +124,7 @@ module RocketJob
       # Returns [String] the source of the method #perform that #load_perform_code defines: the code as its body, as
       # the job runs it, see StoredCode#code_to_run.
       def perform_source
-        "def perform(row)\n#{code_to_run(code)}\nend"
+        "#{PERFORM_START}#{code_to_run(code)}#{PERFORM_END}"
       end
 
       def run_before_code
@@ -133,7 +138,7 @@ module RocketJob
       def validate_code
         return if code.nil?
 
-        validate_code_to_run(:code, line: 0) { perform_source }
+        validate_code_to_run(:code, before: PERFORM_START, after: PERFORM_END) { code_to_run(code) }
       end
 
       # The before_code and the after_code are checked as they run, without a method around them, see #run_before_code.

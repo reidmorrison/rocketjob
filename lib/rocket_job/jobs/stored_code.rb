@@ -27,11 +27,12 @@ module RocketJob
       #
       # Parameters:
       #   field [Symbol]
-      #   line [Integer] the number of the first line of the code, such as 0 for code that starts with a line that the
-      #     job adds, such as `def perform`, see RubySyntax.error.
-      def validate_code_to_run(field, line: 1)
+      #   before [String] the text that the job runs before the code, such as `def perform` and a newline for code that
+      #     is the body of a method, see RubySyntax.error.
+      #   after [String] the text that the job runs after the code, such as a newline and `end`.
+      def validate_code_to_run(field, before: "", after: "")
         code  = yield
-        error = code.valid_encoding? ? RubySyntax.error(code, line: line) : "invalid byte sequence in UTF-8"
+        error = code.valid_encoding? ? RubySyntax.error(code, before: before, after: after) : "invalid byte sequence in UTF-8"
         errors.add(field, "Failed to parse :#{field}, #{error}") if error
       rescue EncodingError => e
         errors.add(field, "Failed to parse :#{field}, #{e.message}")

@@ -161,6 +161,14 @@ module Jobs
           assert_equal 1, job.errors[:code].size
           assert_match(/\AFailed to parse :code, syntax error, unexpected ','.* \(line 2\)\z/, job.errors[:code].first)
         end
+
+        it "names the last line of code whose last line is unfinished, rather than the end that the job adds after it" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "x = row\nif x")
+
+          refute_predicate job, :valid?
+          assert_equal 1, job.errors[:code].size
+          assert_match(/\AFailed to parse :code, syntax error, unexpected end-of-(input|file)\b.* \(line 2\)\z/, job.errors[:code].first)
+        end
       end
 
       describe "#perform" do

@@ -26,6 +26,36 @@ module Jobs
           assert_match(/\AFailed to parse :code, syntax error, unexpected ','.* \(line 2\)\z/, job.errors[:code].first)
         end
 
+        it "names the last line of code whose last line is unfinished, rather than the end that the job adds after it" do
+          job = RocketJob::Jobs::OnDemandJob.new(code: "x = 1\nif x")
+
+          refute_predicate job, :valid?
+          assert_equal 1, job.errors[:code].size
+          assert_match(/\AFailed to parse :code, syntax error, unexpected end-of-(input|file)\b.* \(line 2\)\z/, job.errors[:code].first)
+        end
+
+        it "names the last line of unfinished code that ends with a newline" do
+          job = RocketJob::Jobs::OnDemandJob.new(code: "x = [1,\n  2,\n")
+
+          refute_predicate job, :valid?
+          assert_equal 1, job.errors[:code].size
+          assert_match(/\AFailed to parse :code, syntax error, unexpected end-of-(input|file)\b.* \(line 2\)\z/, job.errors[:code].first)
+        end
+
+        it "names the line of an end too many in the code, which closes the method before the end that the job adds" do
+          job = RocketJob::Jobs::OnDemandJob.new(code: "x = 1\nend")
+
+          refute_predicate job, :valid?
+          assert_equal ["Failed to parse :code, syntax error, unexpected 'end' (line 2)"], job.errors[:code]
+        end
+
+        it "names an embedded document without its end on the last line of the code" do
+          job = RocketJob::Jobs::OnDemandJob.new(code: "puts 1\n=begin")
+
+          refute_predicate job, :valid?
+          assert_equal ["Failed to parse :code, embedded document meets end of file (line 2)"], job.errors[:code]
+        end
+
         %w[break next retry].each do |statement|
           it "names a #{statement} outside of a block or a rescue, which cannot run" do
             job = RocketJob::Jobs::OnDemandJob.new(code: "x = 1\n#{statement}")
