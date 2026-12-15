@@ -17,20 +17,44 @@ module RocketJob
       RIPPER_FAILURES = (defined?(JRUBY_VERSION) ? [Java::JavaLang::RuntimeException] : []).freeze
       private_constant :RIPPER_FAILURES
 
-      # Returns [String] the first syntax error in the supplied Ruby code, with its line, or nil when it has none.
+      # Returns [String] the first syntax error in the supplied Ruby code, with its line in the code, counted from its
+      # first line, or nil when it has none.
+      #
+      # Checks the code as a job runs it, between the supplied text before and after it, such as `def perform` and
+      # `end` around code that is the body of the method #perform. An error after the code, in the text after it, is
+      # the error of the code itself, such as that of code whose last line is unfinished, which leaves that `end` to
+      # close what the code opened, or of code with an `end` too many, which closes the method before that `end`. So it
+      # is given as the code alone has it, on a line of the code, naming what the code lacks, rather than the text that
+      # the code never shows, or on the last line of the code, when the code alone has none.
       #
       # Parameters:
       #   code [String]
-      #   line [Integer] the number of its first line, such as 0 for code that starts with a line that a job adds,
-      #     such as `def perform`, so that the lines are counted from the first line that the user wrote.
-      def self.error(code, line: 1)
+      #   before [String] the text before the code, ending with a newline, such as "def perform\n".
+      #   after [String] the text after the code, starting with a newline, such as "\nend".
+      def self.error(code, before: "", after: "")
+        message, line = first_error_of(before + code + after, 1 - before.count("\n"))
+        last_line     = code.lines.count
+        if line && line > last_line
+          alone_message, alone_line = first_error_of(code, 1)
+          message, line             = alone_line ? [alone_message, alone_line] : [message, last_line]
+        end
+        line ? "#{message} (line #{line})" : message
+      end
+
+      # Returns [Array(String, Integer)] the first syntax error in the supplied code, and its line, which is nil for an
+      # error that names none, or nil when the code has none, see #first_error.
+      #
+      # Parameters:
+      #   code [String]
+      #   line [Integer] the number of its first line.
+      def self.first_error_of(code, line)
         syntax = new(code, "(code)", line)
         syntax.parse
       rescue ArgumentError => e
         # MRI's Ripper raises, without naming the line, for code that Ruby cannot read, such as code whose magic
         # comment names an encoding that Ruby does not know, `# encoding: foo`, for which Ruby raises as well once it
         # runs the code, where JRuby's Ripper reports it as a syntax error.
-        e.message.lines.first.to_s.strip
+        [e.message.lines.first.to_s.strip, nil]
       rescue *RIPPER_FAILURES
         # JRuby's Ripper raises a Java exception for some code, rather than report its syntax error: such as
         # java.lang.ArrayIndexOutOfBoundsException for code whose last line is `=begin`, without a newline after it, an
@@ -41,10 +65,11 @@ module RocketJob
         # a newline, which can change what code means: a backslash at its end is an error, which a newline turns into
         # the continuation of its last line. JRuby's compiler can name a line after that of the error, such as the line
         # after `?\x`, as it does when it runs the code.
-        (error("#{code}\n", line: line) unless code.end_with?("\n")) || syntax.compiled_error
+        (first_error_of("#{code}\n", line) unless code.end_with?("\n")) || syntax.compiled_error
       else
-        syntax.error
+        syntax.first_error
       end
+      private_class_method :first_error_of
 
       # Parameters, see Ripper.new:
       #   code [String]
@@ -56,24 +81,24 @@ module RocketJob
         @line = line
       end
 
-      # Returns [String] the first syntax error in the code, once it has been parsed, see Ripper#parse: as Ripper
-      # reports it, or a message of its own when Ripper gave none, otherwise as compiling the code reports it, see
-      # #compile, or nil when it has none.
-      def error
-        return @error || "syntax error" if error?
+      # Returns [Array(String, Integer)] the first syntax error in the code, once it has been parsed, see Ripper#parse,
+      # and its line: as Ripper reports it, or a message of its own when Ripper gave none, otherwise as compiling the
+      # code reports it, see #compile; or nil when it has none. The line is nil when the error names none.
+      def first_error
+        return [@message || "syntax error", @message_line] if error?
 
         compiled_error
       end
 
-      # Returns [String] the first syntax error that compiling the code finds, see #compile, with its line, or nil when
-      # it has none, without parsing it first, such as for code that Ripper fails to read, see .error. On JRuby,
-      # compiling code whose last line is `=begin`, without a newline after it, raises
-      # java.lang.ArrayIndexOutOfBoundsException, as its Ripper does.
+      # Returns [Array(String, Integer)] the first syntax error that compiling the code finds, see #compile, and its
+      # line, which is nil for an error that names none, or nil when it has none, without parsing it first, such as for
+      # code that Ripper fails to read, see .first_error_of. On JRuby, compiling code whose last line is `=begin`, without
+      # a newline after it, raises java.lang.ArrayIndexOutOfBoundsException, as its Ripper does.
       def compiled_error
         compile
         nil
       rescue SyntaxError => e
-        compile_error_message(e)
+        compile_failure(e)
       end
 
       private
@@ -81,7 +106,10 @@ module RocketJob
       # Ripper calls these with the message of a syntax error, followed by the code in error for some.
       %i[on_parse_error compile_error on_alias_error on_assign_error on_class_name_error on_param_error].each do |event|
         define_method(event) do |message, *|
-          @error ||= "#{message} (line #{lineno})"
+          return if @message
+
+          @message      = message
+          @message_line = lineno
         end
       end
 
@@ -114,13 +142,14 @@ module RocketJob
         (THROW_BEFORE_RUNNING + @code.b.delete_prefix(BYTE_ORDER_MARK)).force_encoding(encoding)
       end
 
-      # Returns [String] the error that the supplied SyntaxError names, with its line, as Ripper's errors are given:
-      # from the first line of its message, which names the line, since the lines after it, such as those of the code
-      # around the error that Prism shows, would also show the BEGIN block that #compile adds.
-      def compile_error_message(exception)
+      # Returns [Array(String, Integer)] the error that the supplied SyntaxError names, and its line, as Ripper's errors
+      # are given: from the first line of its message, which names the line, since the lines after it, such as those of
+      # the code around the error that Prism shows, would also show the BEGIN block that #compile adds. The line is nil
+      # when that first line does not name one.
+      def compile_failure(exception)
         first         = exception.message.lines.first.to_s.strip
         line, message = first.match(/\A#{Regexp.escape(filename)}:(-?\d+): (.+)\z/)&.captures
-        line ? "#{message} (line #{line})" : first
+        line ? [message, line.to_i] : [first, nil]
       end
     end
   end

@@ -89,6 +89,11 @@ module RocketJob
 
       before_perform :load_code
 
+      # The text before and after the code in the method #perform that #load_code defines, see #perform_source.
+      PERFORM_START = "def perform\n".freeze
+      PERFORM_END   = "\nend".freeze
+      private_constant :PERFORM_START, :PERFORM_END
+
       private
 
       def load_code
@@ -98,12 +103,12 @@ module RocketJob
       # Returns [String] the source of the method #perform that #load_code defines: the code as its body, as the job
       # runs it, see StoredCode#code_to_run.
       def perform_source
-        "def perform\n#{code_to_run(code)}\nend"
+        "#{PERFORM_START}#{code_to_run(code)}#{PERFORM_END}"
       end
 
       # Checks the code as the job runs it, as the body of #perform, see StoredCode#validate_code_to_run.
       def validate_code
-        validate_code_to_run(:code, line: 0) { perform_source }
+        validate_code_to_run(:code, before: PERFORM_START, after: PERFORM_END) { code_to_run(code) }
       end
 
       # Allow multiple instances of this job to run with the same cron schedule

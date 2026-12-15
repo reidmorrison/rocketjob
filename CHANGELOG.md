@@ -590,9 +590,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   pattern, such as `in/**/*`, skips the files that it archived. It archives the file `in/east/orders.csv` in
   `in/archive`, where the pattern found it on the next scan, started its job again, and archived it again, forever.
 - `RocketJob::Jobs::OnDemandJob` and `RocketJob::Jobs::OnDemandBatchJob` validate their code without running it, and
-  name the syntax error and its line. They loaded the code to validate it, so code that ends the method that it is
-  loaded into, such as `end; File.delete(name); def again`, ran wherever the job was validated, such as when it was
-  created or edited in Mission Control. An `OnDemandBatchJob` checks its `before_code` and `after_code` as they run,
+  name the syntax error and its line in the code, also for code whose last line is unfinished, or that has an `end`
+  too many, rather than the `end` that the job adds after it. They loaded the code to validate it, so code that ends
+  the method that it is loaded into, such as `end; File.delete(name); def again`, ran wherever the job was validated,
+  such as when it was created or edited in Mission Control. An `OnDemandBatchJob` checks its `before_code` and `after_code` as they run,
   without a method around them, so code that only fails within a method, such as a class definition, is valid, and
   code that closes a method is not, as running it fails.
 - `provider_job_id` returns the id of the Rocket Job job within the `perform` of an Active Job job that Rocket Job
