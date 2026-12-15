@@ -262,6 +262,16 @@ module RocketJob
         self.processing_at_record = nil
       end
 
+      # Points this slice after its last record, as though the records after the one being processed were processed,
+      # and ends the attempt that holds changes, if any, see #hold_changes, so that a failure after it has no failed
+      # record, see #failed_record, and its retry processes none of the records again, see #each_unprocessed_record.
+      # Such as once a slice callback rescued the exception of a record, which leaves the slice done, see
+      # RocketJob::Batch::Worker#rocket_job_process_slice.
+      def skip_unprocessed_records
+        self.processing_at_record = record_number_at(size - 1) + 1 if size.positive?
+        self.uncommitted          = nil
+      end
+
       # Starts an attempt whose changes last only once it commits them, see #commit_changes, such as one within a
       # transaction, see RocketJob::Plugins::Transaction. When an earlier one did not commit, such as when its
       # transaction rolled back, or its server died, nothing that its records changed is left, so this attempt processes

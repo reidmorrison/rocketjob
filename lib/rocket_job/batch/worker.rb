@@ -161,6 +161,12 @@ module RocketJob
       # fails, once the callbacks returned, rather than with a `throw` from within them, which Active Record takes as a
       # transaction block that completed, and commits.
       #
+      # An around_slice callback that rescues the exception of a record, such as the transaction of
+      # RocketJob::Plugins::Transaction rescues ActiveRecord::Rollback, leaves the slice done, as though the records
+      # after it were processed. So when the slice then fails, such as in an after_slice callback that runs outside that
+      # callback, it is pointed after its last record, see Sliced::Slice#skip_unprocessed_records, as a slice that fails
+      # once every record is processed: it has no failed record, and its retry processes none of its records again.
+      #
       # Records how long the slice took, see RocketJob::Metrics.slice, unless it was given back.
       def rocket_job_process_slice(slice, &block)
         @rocket_job_slice = slice
@@ -181,6 +187,10 @@ module RocketJob
               @rocket_job_slice_halted = false
               count = rocket_job_perform_slice(slice, &block)
               true
+            rescue Exception => e
+              # Only the records can raise here.
+              rocket_job_records_ended_by(e)
+              raise
             end
             if @rocket_job_slice_halted
               # A callback that also stopped the job, such as by pausing it, leaves the slice to be given back.
@@ -202,9 +212,40 @@ module RocketJob
           input.give_back(slice)
         end
         count
+      rescue Exception => e
+        # The slice was done once a callback rescued the exception that ended its records, so an exception that is not
+        # that one, nor raised while it was being rescued, see #rocket_job_records_rescued?, fails a slice whose records
+        # were all processed, such as that of an after_slice callback outside the callback that rescued it.
+        slice.skip_unprocessed_records if rocket_job_records_rescued?(e)
+        raise
       ensure
-        @rocket_job_slice        = nil
-        @rocket_job_slice_halted = nil
+        @rocket_job_slice             = nil
+        @rocket_job_slice_halted      = nil
+        @rocket_job_records_exception = nil
+      end
+
+      # Records the supplied exception as the one that ended the records of the slice being processed, see
+      # #rocket_job_records_rescued?: the exception that one of them raised, see #rocket_job_process_slice, or one that
+      # undid what they changed, such as the exception that rolled back the transaction of the slice, see
+      # RocketJob::Plugins::Transaction, also once a callback within the transaction rescued the exception of a record,
+      # so that a slice that fails with it is not done, and its retry processes its records again.
+      def rocket_job_records_ended_by(exception)
+        @rocket_job_records_exception = exception
+      end
+
+      # Returns [true|false] whether a slice callback rescued the exception that ended the records of the slice being
+      # processed, see #rocket_job_records_ended_by, rather than raised the supplied exception for it: true once one of
+      # its records raised, and the supplied exception is neither that exception, nor one that has it as its cause, as
+      # Ruby sets the cause of an exception raised while another is being rescued, such as one that wraps it.
+      #
+      # So an around_slice callback that rescues the exception of a record, and then raises another once its rescue
+      # clause has ended, fails the slice as done, as it would have left it without raising, so that the retry of the
+      # slice processes none of its records again.
+      def rocket_job_records_rescued?(exception)
+        return false unless @rocket_job_records_exception
+
+        exception = exception.cause until exception.nil? || exception.equal?(@rocket_job_records_exception)
+        exception.nil?
       end
 
       # Returns [true|false] whether the slice callbacks halted before the records of the slice being processed, see

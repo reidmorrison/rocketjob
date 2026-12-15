@@ -13,7 +13,8 @@ module RocketJob
     # committed, such as in an after_slice callback that runs outside the transaction, is not
     # processed again. A slice whose records are not processed, such as once a before_slice callback
     # paused the job, rolls back too, while a record that raises ActiveRecord::Rollback rolls back the
-    # slice and leaves it done.
+    # slice and leaves it done: a failure after it, such as in an after_slice callback outside the
+    # transaction, processes none of its records again.
     #
     # Example:
     #   # Update User and create an Audit entry as a single database transaction.
@@ -66,12 +67,27 @@ module RocketJob
       # slice, see Batch::Worker#rocket_job_slice_halted?, such as once a before_slice callback threw :abort or paused
       # the job, since they run again when the slice is processed, once its job is retried or resumed. A record that
       # raises ActiveRecord::Rollback rolls back the transaction too, which rescues it, but the slice is then done, as
-      # though the records after it were processed, so the attempt ends, as one that committed.
+      # though the records after it were processed, so the attempt ends, as one that committed, and a failure after it,
+      # such as in an after_slice callback outside the transaction, processes none of the records of the slice again,
+      # see Batch::Worker#rocket_job_process_slice.
+      #
+      # The exception that rolls back the transaction once the records ran undid what they changed, so it ended them,
+      # see Batch::Worker#rocket_job_records_ended_by: also once a callback within the transaction rescued the
+      # exception of a record, which leaves the slice done, and then something else within it failed, such as an
+      # after_slice callback, or the commit, since the slice then failed without the changes that it was done with,
+      # and its retry processes every record again. Active Record raises the exception of an after_commit callback from
+      # the transaction too, once it committed, which is taken as one that rolled it back, so the retry of such a slice
+      # processes every record again, as it does for a slice without a rescued record.
       def rocket_job_slice_transaction
         rocket_job_slice.hold_changes
-        rocket_job_transaction do
-          yield
-          raise(ActiveRecord::Rollback) if rocket_job_slice_halted?
+        begin
+          rocket_job_transaction do
+            yield
+            raise(ActiveRecord::Rollback) if rocket_job_slice_halted?
+          end
+        rescue Exception => e
+          rocket_job_records_ended_by(e) unless rocket_job_slice_halted?
+          raise
         end
         rocket_job_slice.commit_changes unless rocket_job_slice_halted?
       end

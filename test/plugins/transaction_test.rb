@@ -297,6 +297,110 @@ module Plugins
       end
     end
 
+    # Its perform rolls back the transaction of its slice at the login that `rollback_on` names, which the transaction
+    # rescues, so the slice is done. Its after_slice callback, registered before the plugin, runs outside the
+    # transaction, and raises once `fail_after` is set.
+    class RollbackOuterAfterSliceJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+      output_category
+
+      field :rollback_on, type: String
+      field :fail_after, type: Mongoid::Boolean
+
+      after_slice :notify
+
+      include RocketJob::Plugins::Transaction
+
+      def perform(login)
+        User.create!(login: login)
+        raise(ActiveRecord::Rollback) if login == rollback_on
+
+        login
+      end
+
+      private
+
+      def notify
+        raise(ArgumentError, "Failed after the slice") if fail_after
+      end
+    end
+
+    # Its around_slice callback, registered before the plugin, runs outside the transaction, and rescues the exception
+    # of the login that `fail_on` names, once the transaction rolled back, which ends the slice, as done. Its after_slice
+    # callback, registered before both, raises once `fail_after` is set.
+    class RescueOutsideTransactionJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+      output_category
+
+      field :fail_on, type: String
+      field :fail_after, type: Mongoid::Boolean
+
+      after_slice :notify
+      around_slice :rescue_failure
+
+      include RocketJob::Plugins::Transaction
+
+      def perform(login)
+        User.create!(login: login)
+        raise(ArgumentError, "Failed on #{login}") if login == fail_on
+
+        login
+      end
+
+      private
+
+      def rescue_failure
+        yield
+      rescue ArgumentError
+        nil
+      end
+
+      def notify
+        raise(ArgumentError, "Failed after the slice") if fail_after
+      end
+    end
+
+    # Its around_slice callback, registered after the plugin, runs within the transaction, and rescues the exception of
+    # the login that `fail_on` names, which ends the slice, as done. Its after_slice callback, registered after the
+    # plugin and before the around_slice callback, runs within the transaction, outside that callback, and raises once
+    # `fail_after` is set, which rolls back the transaction.
+    class RescueBetweenTransactionJob < RocketJob::Job
+      include RocketJob::Batch
+      include RocketJob::Plugins::Transaction
+
+      self.destroy_on_complete = false
+      output_category
+
+      field :fail_on, type: String
+      field :fail_after, type: Mongoid::Boolean
+
+      after_slice :notify
+      around_slice :rescue_failure
+
+      def perform(login)
+        User.create!(login: login)
+        raise(ArgumentError, "Failed on #{login}") if login == fail_on
+
+        login
+      end
+
+      private
+
+      def rescue_failure
+        yield
+      rescue ArgumentError
+        nil
+      end
+
+      def notify
+        raise(ArgumentError, "Failed after the slice") if fail_after
+      end
+    end
+
     class TransactionSubclassBatchJob < CommitTransactionJob
       include RocketJob::Batch
 
@@ -497,6 +601,35 @@ module Plugins
           assert_equal({"users" => 1}, @job.reload.statistics)
         end
 
+        it "processes none of its records again once it failed outside its transaction, after a record raised ActiveRecord::Rollback" do
+          @job = RollbackOuterAfterSliceJob.new(rollback_on: "b", fail_after: true)
+
+          fail_and_retry(@job, rollback_on: nil, fail_after: false) do
+            assert_equal 0, User.count
+            slice = @job.input.first
+
+            assert_equal "Failed after the slice", slice.exception.message
+            assert_nil slice.failed_record, "Has no failed record, as once every record is processed"
+          end
+
+          # As though the after_slice callback had not failed: the records after the one that rolled back are never
+          # processed, and the records before it keep their output, without what they changed.
+          assert_equal 0, User.count
+          assert_equal %w[a], @job.output.flat_map(&:to_a)
+        end
+
+        it "processes none of its records again once it failed after a callback outside its transaction rescued a record" do
+          @job = RescueOutsideTransactionJob.new(fail_on: "b", fail_after: true)
+
+          fail_and_retry(@job, fail_on: nil, fail_after: false) do
+            assert_equal 0, User.count
+            assert_nil @job.input.first.failed_record
+          end
+
+          assert_equal 0, User.count, "Does not process again the records whose transaction rolled back"
+          assert_equal %w[a], @job.output.flat_map(&:to_a)
+        end
+
         it "commits what its records changed once a callback within its transaction rescued the exception of a record" do
           @job = RescueWithinTransactionJob.new(fail_on: "b")
           @job.upload do |records|
@@ -508,6 +641,39 @@ module Plugins
           assert_predicate @job, :completed?, -> { @job.as_document.ai }
           assert_equal %w[a b], User.order(:id).pluck(:login), "Commits what the records before the slice ended changed"
           assert_equal 0, @job.input.count
+        end
+
+        it "processes every record again once a failure within its transaction rolled back the records, after a callback within it rescued a record" do
+          @job = RescueBetweenTransactionJob.new(fail_on: "b", fail_after: true)
+
+          fail_and_retry(@job, fail_after: false) do
+            assert_equal 0, User.count
+            assert_equal "Failed after the slice", @job.input.first.exception.message
+          end
+
+          # As though the after_slice callback had not failed: commits what the records before the slice ended changed.
+          assert_equal %w[a b], User.order(:id).pluck(:login)
+          assert_equal %w[a], @job.output.flat_map(&:to_a)
+        end
+
+        it "processes every record again once its commit failed, after a callback within its transaction rescued a record" do
+          @job = RescueWithinTransactionJob.new(fail_on: "b")
+          @job.upload do |records|
+            %w[a b c].each { |login| records << login }
+          end
+          @job.start
+          ActiveRecord::Base.connection.stub(:commit_db_transaction, -> { raise("Commit failed") }) do
+            @job.rocket_job_work(RocketJob::Worker.new, false)
+          end
+
+          assert_predicate @job, :failed?
+          assert_equal 0, User.count
+
+          @job.retry!
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :completed?, -> { @job.as_document.ai }
+          assert_equal %w[a b], User.order(:id).pluck(:login), "Commits what the records before the slice ended changed"
         end
 
         it "rolls back what a before_slice callback changed once it paused the job, and is processed once resumed" do

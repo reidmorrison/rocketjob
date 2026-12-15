@@ -1070,8 +1070,13 @@ transaction. If `perform` raises an exception, any database changes are rolled b
 rolled back, whether the job includes the plugin before or after `RocketJob::Batch`.
 
 A slice whose transaction rolled back, because one of its records raised, or a slice callback that
-runs within the transaction, is processed again from its first record when it is retried, and the
-results of that attempt replace the output that the failed attempt stored. With
+runs within the transaction, or its commit, failed, is processed again from its first record when it
+is retried, and the results of that attempt replace the output that the failed attempt stored. So is
+a slice whose `around_slice` callback within the transaction rescued the exception of a record, which
+leaves the slice done, once something else within the transaction fails, since it rolls back what the
+records changed. An `around_slice` callback outside the transaction that rescues the exception that
+rolled it back leaves the slice done, without what its records changed, so a failure after that
+processes none of its records again. With
 [`RocketJob::Batch::Statistics`](batch.html#gathering-statistics), the counts of an attempt that
 rolled back are not kept, so each record is counted once. A slice that fails after its transaction
 committed, such as in an `after_slice` callback that was registered before the job included the
@@ -1085,8 +1090,9 @@ what the callbacks within its transaction changed, since they run again when the
 `ActiveRecord::Rollback` is the exception that Active Record rescues to roll a transaction back
 without an error. Raised in `perform`, it rolls back what the job, or the whole slice, changed, and
 the job completes as though `perform` had returned. In a batch job the slice is then done, so its
-records after the one that raised it are never processed. Raise another exception to fail the job,
-or the slice, instead.
+records after the one that raised it are never processed, also when the slice then fails, such as in
+an `after_slice` callback that runs outside the transaction: its retry processes none of its records
+again. Raise another exception to fail the job, or the slice, instead.
 
 ~~~ruby
 # Update a User and create an Audit entry as a single database transaction.
