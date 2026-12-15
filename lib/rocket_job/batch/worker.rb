@@ -97,11 +97,14 @@ module RocketJob
           return false
         end
 
+        # The filter and the description of the throttle can be methods of the job, which can raise, as can saving the
+        # description: an exception fails the slice, see #rocket_job_work, which must then still be this worker's, so
+        # the slice is given back only once nothing is left to raise. Once given back, another worker can claim it.
+        worker.add_to_current_filter(throttle.extract_filter(self, slice))
+        rocket_job_set_throttled(throttle.extract_description(self, slice))
         RocketJob::Metrics.throttled(rocket_job_class_name, throttle.name)
         # Restore retrieved slice so that other workers can process it later.
         input.give_back(slice)
-        worker.add_to_current_filter(throttle.extract_filter(self, slice))
-        rocket_job_set_throttled(throttle.extract_description(self, slice))
         true
       end
 
