@@ -1071,8 +1071,9 @@ what the callbacks within its transaction changed, since they run again when the
 `ActiveRecord::Rollback` is the exception that Active Record rescues to roll a transaction back
 without an error. Raised in `perform`, it rolls back what the job, or the whole slice, changed, and
 the job completes as though `perform` had returned. In a batch job the slice is then done, so its
-records after the one that raised it are never processed. Raise another exception to fail the job,
-or the slice, instead.
+records after the one that raised it are never processed, also when the slice then fails, such as in
+an `after_slice` callback that runs outside the transaction: its retry processes none of its records
+again. Raise another exception to fail the job, or the slice, instead.
 
 ~~~ruby
 # Update a User and create an Audit entry as a single database transaction.

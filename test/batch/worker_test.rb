@@ -422,6 +422,53 @@ module Batch
       end
     end
 
+    # Its around_slice callback rescues the exception of the record that `fail_on` names, which leaves the slice done,
+    # unless `rescue_with` says otherwise: "wrap" raises another exception for it within its rescue clause, and "raise
+    # later" raises another once its rescue clause ended. Its after_slice callback, registered before the around_slice
+    # callback, so that it runs once that one returned, raises once `fail_after` is set. Not fields, which a worker
+    # reloads, such as once only failed slices are left.
+    class RescueRecordInSliceJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+      output_category
+
+      attr_accessor :fail_on, :fail_after, :rescue_with
+
+      after_slice :fail_after_slice
+      around_slice :rescue_record
+
+      # Returns [Array] the records that #perform processed, in the order that it processed them.
+      def processed
+        @processed ||= []
+      end
+
+      def perform(record)
+        processed << record
+        raise(ArgumentError, "Failed on #{record}") if record == fail_on
+
+        record
+      end
+
+      private
+
+      def rescue_record
+        failure = nil
+        begin
+          yield
+        rescue ArgumentError => e
+          raise("Wrapped: #{e.message}") if rescue_with == "wrap"
+
+          failure = e
+        end
+        raise("Raised later: #{failure.message}") if failure && rescue_with == "raise later"
+      end
+
+      def fail_after_slice
+        raise("Failed after the slice") if fail_after
+      end
+    end
+
     describe RocketJob::Batch::Worker do
       before do
         RocketJob::Job.destroy_all
@@ -1095,6 +1142,80 @@ module Batch
                 assert_each_record_once(job, remove_by, failures)
               end
             end
+          end
+        end
+
+        describe "a slice callback that rescues the exception of a record" do
+          let(:job) do
+            job = RescueRecordInSliceJob.new
+            job.upload { |records| %w[a b c].each { |record| records << record } }
+            job.start!
+            job
+          end
+
+          let(:worker) { RocketJob::Worker.new }
+
+          # Fails the slice of the job's records, then retries it once its records no longer fail, and asserts that the
+          # slice failed with the supplied message, at the supplied failed record.
+          def fail_and_retry(job, worker, message:, failed_record:)
+            job.fail_on = "b"
+            job.rocket_job_work(worker, false)
+
+            assert_predicate job, :failed?, -> { job.as_document.ai }
+            slice = job.input.first
+
+            assert_equal message, slice.exception.message
+            if failed_record
+              assert_equal failed_record, slice.failed_record
+            else
+              assert_nil slice.failed_record, "Has no failed record, as once every record is processed"
+            end
+
+            assert_equal %w[a b], job.processed
+
+            job.fail_on    = nil
+            job.fail_after = false
+            job.retry!
+            job.rocket_job_work(worker, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+          end
+
+          it "completes the slice, without the records after the one whose exception it rescued" do
+            job.fail_on = "b"
+            job.rocket_job_work(worker, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal %w[a b], job.processed
+            assert_equal %w[a], job.output.flat_map(&:to_a)
+          end
+
+          it "processes none of its records again once it failed after the callback that rescued the exception returned" do
+            job.fail_after = true
+
+            fail_and_retry(job, worker, message: "Failed after the slice", failed_record: nil)
+
+            assert_equal %w[a b], job.processed, "Processes none of the records of the slice that was done"
+            assert_equal %w[a], job.output.flat_map(&:to_a)
+          end
+
+          it "processes none of its records again once the callback raised another exception after its rescue clause ended" do
+            job.rescue_with = "raise later"
+
+            fail_and_retry(job, worker, message: "Raised later: Failed on b", failed_record: nil)
+
+            assert_equal %w[a b], job.processed
+            assert_equal %w[a], job.output.flat_map(&:to_a)
+          end
+
+          it "fails at the record whose exception the callback wrapped, and resumes at it once retried" do
+            job.rescue_with = "wrap"
+            job.fail_after  = true
+
+            fail_and_retry(job, worker, message: "Wrapped: Failed on b", failed_record: "b")
+
+            assert_equal %w[a b b c], job.processed
+            assert_equal %w[a b c], job.output.flat_map(&:to_a)
           end
         end
 

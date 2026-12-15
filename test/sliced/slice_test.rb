@@ -425,6 +425,25 @@ module Sliced
           assert_empty unprocessed(slice)
         end
 
+        it "yields no record once it skipped those it did not process, also in an attempt that held changes" do
+          slice.first_record_number = 51
+          slice.records             = %w[a b c]
+          slice.hold_changes
+          slice.processing_at_record = 52
+          slice.skip_unprocessed_records
+
+          assert_equal 54, slice.processing_at_record
+          refute_predicate slice, :uncommitted?, "Ends the attempt that held changes"
+
+          slice.exception = RocketJob::JobException.new(message: "Failed after the slice")
+
+          assert_nil slice.failed_record, "Has no failed record, as once every record is processed"
+
+          slice.hold_changes
+
+          assert_empty unprocessed(slice)
+        end
+
         it "resumes after the records that an attempt processed once it committed their changes" do
           slice.records = %w[a b c]
           slice.hold_changes
