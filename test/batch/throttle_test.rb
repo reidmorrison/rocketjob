@@ -95,6 +95,34 @@ module Batch
       end
     end
 
+    # Its batch throttle is always exceeded, and its filter is nil, or false once `false_filter` is set, so that it
+    # throttles nothing. Records the slices that `#perform` processed.
+    class NilFilterThrottleJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+      input_category slice_size: 1
+      output_category
+
+      field :false_filter, type: Mongoid::Boolean, default: false
+
+      define_batch_throttle :always_exceeded?, filter: :no_filter
+
+      def perform(record)
+        record
+      end
+
+      private
+
+      def always_exceeded?(_slice)
+        true
+      end
+
+      def no_filter(_slice)
+        false_filter ? false : nil
+      end
+    end
+
     describe RocketJob::Batch::Throttle do
       before do
         skip("Throttle tests fail intermittently on Travis CI") if ENV["TRAVIS"]
@@ -283,6 +311,26 @@ module Batch
           refute job.rocket_job_work(worker, true)
           assert_equal 0, job.input.count, -> { job.input.first.attributes.ai }
           assert_predicate job, :completed?, -> { job.ai }
+        end
+      end
+
+      describe "#rocket_job_work with a batch throttle whose filter is nil or false" do
+        [false, true].each do |false_filter|
+          it "processes every slice, as though the throttle was not exceeded, when the filter is #{false_filter ? 'false' : 'nil'}" do
+            nil_filter_job = NilFilterThrottleJob.new(false_filter: false_filter)
+            nil_filter_job.upload do |stream|
+              stream << "first"
+              stream << "second"
+            end
+            nil_filter_job.throttled_by = "Throttled earlier"
+            nil_filter_job.start!
+
+            refute nil_filter_job.rocket_job_work(worker, true)
+            assert_predicate nil_filter_job, :completed?, -> { nil_filter_job.ai }
+            assert_equal %w[first second], nil_filter_job.output.flat_map(&:to_a)
+            assert_empty worker.current_filter
+            assert_nil nil_filter_job.reload.throttled_by, "Clears the reason, as when no throttle was exceeded"
+          end
         end
       end
 
