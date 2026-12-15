@@ -134,6 +134,26 @@ module Jobs
           end
         end
 
+        it "names the line of a next outside of a block in the before_code, also when Ruby finds another error after it" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: "next\nfoo(")
+
+          refute_predicate job, :valid?
+          assert_equal 1, job.errors[:before_code].size
+          # MRI 3.4 and later report the next first, while MRI 3.2 and JRuby report it only once they compile the code.
+          assert_match(
+            /\AFailed to parse :before_code, (Invalid next.* \(line 1\)|syntax error, .* \(line 2\))\z/,
+            job.errors[:before_code].first
+          )
+        end
+
+        it "names the unfinished line of after_code that ends with blank lines, rather than the last blank line" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", after_code: "x = 1\n\nif x\n\n\n")
+
+          refute_predicate job, :valid?
+          assert_equal 1, job.errors[:after_code].size
+          assert_match(/\AFailed to parse :after_code, syntax error, .* \(line 3\)\z/, job.errors[:after_code].first)
+        end
+
         it "names a backslash at the end of the before_code, which only a newline after it would make valid" do
           job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: "x = 1 \\")
 
@@ -164,6 +184,14 @@ module Jobs
 
         it "names the last line of code whose last line is unfinished, rather than the end that the job adds after it" do
           job = RocketJob::Jobs::OnDemandBatchJob.new(code: "x = row\nif x")
+
+          refute_predicate job, :valid?
+          assert_equal 1, job.errors[:code].size
+          assert_match(/\AFailed to parse :code, syntax error, unexpected end-of-(input|file)\b.* \(line 2\)\z/, job.errors[:code].first)
+        end
+
+        it "names the error of unfinished code as the job reads it, in #perform, where `row` is its argument" do
+          job = RocketJob::Jobs::OnDemandBatchJob.new(code: "z = row ?x : 1\nif z")
 
           refute_predicate job, :valid?
           assert_equal 1, job.errors[:code].size
