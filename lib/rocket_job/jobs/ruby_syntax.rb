@@ -12,6 +12,11 @@ module RocketJob
     # such as a `redo` outside of a block, or a `yield` outside of a method: on JRuby, code with one of them is valid,
     # and fails when the job runs it.
     class RubySyntax < Ripper
+      # The exceptions that JRuby's Ripper raises for code that it fails to read, rather than report its error, see
+      # .error. None on MRI.
+      RIPPER_FAILURES = (defined?(JRUBY_VERSION) ? [Java::JavaLang::IndexOutOfBoundsException] : []).freeze
+      private_constant :RIPPER_FAILURES
+
       # Returns [String] the first syntax error in the supplied Ruby code, with its line, or nil when it has none.
       #
       # Parameters:
@@ -26,6 +31,14 @@ module RocketJob
         # comment names an encoding that Ruby does not know, `# encoding: foo`, for which Ruby raises as well once it
         # runs the code, where JRuby's Ripper reports it as a syntax error.
         e.message.lines.first.to_s.strip
+      rescue *RIPPER_FAILURES
+        raise if code.end_with?("\n")
+
+        # JRuby's Ripper raises java.lang.ArrayIndexOutOfBoundsException for code whose last line is `=begin`, without
+        # a newline after it: an embedded document without its `=end`, which a newline leaves without one, so the code
+        # is read again ending with a newline, which reports that error. Only then, since a newline can change what code
+        # means: a backslash at its end is an error, which a newline turns into the continuation of its last line.
+        error("#{code}\n", line: line)
       else
         syntax.error
       end
