@@ -77,9 +77,9 @@ module Batch
         raise(ArgumentError, "The #{part} of the throttle failed")
       end
 
-      # Saves the description of the throttle, unless `raise_in` names its save.
+      # Saves the description of the throttle, unless `raise_in` names the save of the description.
       def rocket_job_set_throttled(reason)
-        claim_and_raise("save")
+        claim_and_raise("save of the description")
         super
       end
 
@@ -287,7 +287,7 @@ module Batch
       end
 
       describe "#rocket_job_work with a batch throttle that raises" do
-        %w[filter description save].each do |part|
+        ["filter", "description", "save of the description"].each do |part|
           it "fails the slice that its worker still holds once the #{part} of the throttle raises" do
             raising_job = RaisingThrottleJob.new(raise_in: part)
             raising_job.upload { |stream| stream << "first" }

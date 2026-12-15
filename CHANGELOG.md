@@ -8,10 +8,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 ### Fixes
 
 - A batch throttle whose filter or description raises, such as a filter method of the job or a description Proc, or
-  whose description cannot be saved, fails the slice that its worker still holds. Since 7.0.0, the worker gave the
-  slice back to the queue before it asked the throttle for them, so another worker could claim the slice before the
-  exception marked it failed while that worker processed it, and the job could fail as though only failed slices were
-  left.
+  whose description cannot be saved, fails the slice that its worker still holds. Since 7.0.0, the worker gave the slice
+  back to the queue before it asked the throttle for its filter and description and saved the description, so another
+  worker could claim the slice before the exception marked it failed while that worker processed it. The job could then
+  fail as though only failed slices were left. Its filter and its description now see the slice as the throttle does:
+  still running, and held by the worker, as the filter did before 7.0.0.
 
 ## [7.3.0] 2026-12-13
 
