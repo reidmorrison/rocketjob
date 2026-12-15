@@ -15,31 +15,70 @@ module RocketJob
       # The exceptions that JRuby's Ripper raises for code that it fails to read, rather than report its error, see
       # .error. None on MRI.
       RIPPER_FAILURES = (defined?(JRUBY_VERSION) ? [Java::JavaLang::RuntimeException] : []).freeze
-      private_constant :RIPPER_FAILURES
+
+      # Ripper's messages for a `break`, `next` or `redo` outside of a block, which MRI's Ripper reports once the method
+      # that holds it ends, on the line of its `end`, rather than on its own line, as it does outside of a method, see
+      # .error.
+      LATE_ERRORS = /\AInvalid (break|next|redo)\z/
+      private_constant :RIPPER_FAILURES, :LATE_ERRORS
 
       # Returns [String] the first syntax error in the supplied Ruby code, with its line in the code, counted from its
       # first line, or nil when it has none.
       #
       # Checks the code as a job runs it, between the supplied text before and after it, such as `def perform` and
       # `end` around code that is the body of the method #perform. An error after the code, in the text after it, is
-      # the error of the code itself, such as that of code whose last line is unfinished, which leaves that `end` to
-      # close what the code opened, or of code with an `end` too many, which closes the method before that `end`. So it
-      # is given as the code alone has it, on a line of the code, naming what the code lacks, rather than the text that
-      # the code never shows, or on the last line of the code, when the code alone has none.
+      # the error of the code itself, so it is given on a line of the code, see .error_in_code, as is one on the blank
+      # lines that end the code, such as at the end of unfinished code. An error that MRI's Ripper reports once the
+      # method that holds it ends, see LATE_ERRORS, is given on the line that compiling the code names for it, where
+      # Prism finds it, when it is a line of the code that is not after the one that Ripper named, since Prism names
+      # the line of the first error that it found, which can be another one, when the code has more than one.
       #
       # Parameters:
       #   code [String]
       #   before [String] the text before the code, ending with a newline, such as "def perform\n".
       #   after [String] the text after the code, starting with a newline, such as "\nend".
       def self.error(code, before: "", after: "")
-        message, line = first_error_of(before + code + after, 1 - before.count("\n"))
-        last_line     = code.lines.count
-        if line && line > last_line
-          alone_message, alone_line = first_error_of(code, 1)
-          message, line             = alone_line ? [alone_message, alone_line] : [message, last_line]
+        source        = before + code + after
+        first_line    = 1 - before.count("\n")
+        message, line = first_error_of(source, first_line)
+        if message&.match?(LATE_ERRORS)
+          compiled = compiled_line(source, first_line)
+          line     = compiled if compiled&.between?(1, [line, code.lines.count].min)
         end
+        last_line     = [code.rstrip.lines.count, 1].max
+        message, line = error_in_code(message, code, last_line, before: before) if line && line > last_line
         line ? "#{message} (line #{line})" : message
       end
+
+      # Returns [Array(String, Integer)] the supplied error, which Ripper reported after the supplied last line of the
+      # code that is not blank, such as in the text after the code, see .error, on a line of the code, at most that
+      # one:
+      # - As the code has it without the text after it, still after the text before it, as the job reads it, naming
+      #   what the code lacks, rather than the text that the code never shows, such as for code whose last line is
+      #   unfinished, which leaves the `end` after it to close what it opened.
+      # - Or on the last line of the code, when it has no error without that text, such as code with an `end` too many,
+      #   which closes the method before the `end` after it.
+      def self.error_in_code(message, code, last_line, before:)
+        without_after, without_after_line = first_error_of(before + code, 1 - before.count("\n"))
+        without_after_line ? [without_after, [without_after_line, last_line].min] : [message, last_line]
+      end
+      private_class_method :error_in_code
+
+      # Returns [Integer] the line of the first syntax error that compiling the supplied code finds, see
+      # #compiled_error, or nil when it finds none, or names no line, or Ripper fails to read the code.
+      #
+      # Parameters:
+      #   code [String]
+      #   line [Integer] the number of its first line.
+      def self.compiled_line(code, line)
+        syntax = new(code, "(code)", line)
+        # Reads the encoding that a magic comment names, which the code is compiled in, see #source_to_compile.
+        syntax.parse
+        syntax.compiled_error&.last
+      rescue ArgumentError, *RIPPER_FAILURES
+        nil
+      end
+      private_class_method :compiled_line
 
       # Returns [Array(String, Integer)] the first syntax error in the supplied code, and its line, which is nil for an
       # error that names none, or nil when the code has none, see #first_error.

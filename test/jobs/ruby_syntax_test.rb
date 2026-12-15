@@ -15,14 +15,26 @@ module Jobs
           assert_match(/\Asyntax error, unexpected ','.* \(line 2\)\z/, error)
         end
 
-        it "names the error as the code alone has it when the error is in the text after the code" do
-          error = RocketJob::Jobs::RubySyntax.error("x = 1\nx = [", before: "def perform\n", after: "\nend")
+        it "names the error as the code has it without the text after it when the error is in that text" do
+          error = RocketJob::Jobs::RubySyntax.error("x = 1\nif x", before: "def perform\n", after: "\nend")
 
           assert_match(/\Asyntax error, unexpected end-of-(input|file)\b.* \(line 2\)\z/, error)
         end
 
-        it "names the last line of the code for an error in the text after it that the code alone does not have" do
+        it "names the last line of the code for an error in the text after it that the code does not have without it" do
           assert_equal "syntax error, unexpected 'end' (line 2)", RocketJob::Jobs::RubySyntax.error("x = 1\nx", after: "\nend")
+        end
+
+        it "names the line of an error that Ruby reports once the method around the code ends, such as for a break" do
+          error = RocketJob::Jobs::RubySyntax.error("break\nx = 1", before: "def perform\n", after: "\nend")
+
+          assert_match(/\AInvalid break.* \(line 1\)\z/, error)
+        end
+
+        it "names the error as the code has it after the text before it, which the job reads it after" do
+          error = RocketJob::Jobs::RubySyntax.error("z = row /2\nif z", before: "def perform(row)\n", after: "\nend")
+
+          assert_match(/\Asyntax error, unexpected end-of-(input|file)\b.* \(line 2\)\z/, error)
         end
       end
     end

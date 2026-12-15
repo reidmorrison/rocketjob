@@ -39,14 +39,22 @@ module Jobs
 
           refute_predicate job, :valid?
           assert_equal 1, job.errors[:code].size
-          assert_match(/\AFailed to parse :code, syntax error, unexpected end-of-(input|file)\b.* \(line 2\)\z/, job.errors[:code].first)
+          assert_match(/\AFailed to parse :code, syntax error, .* \(line 2\)\z/, job.errors[:code].first)
         end
 
-        it "names the line of an end too many in the code, which closes the method before the end that the job adds" do
+        it "names the last line of code with an end too many, which closes the method before the end that the job adds" do
           job = RocketJob::Jobs::OnDemandJob.new(code: "x = 1\nend")
 
           refute_predicate job, :valid?
           assert_equal ["Failed to parse :code, syntax error, unexpected 'end' (line 2)"], job.errors[:code]
+        end
+
+        it "names the error of unfinished code as the job reads it, in #perform, where it can yield" do
+          job = RocketJob::Jobs::OnDemandJob.new(code: "x = 1\nyield\nif x")
+
+          refute_predicate job, :valid?
+          assert_equal 1, job.errors[:code].size
+          assert_match(/\AFailed to parse :code, syntax error, unexpected end-of-(input|file)\b.* \(line 3\)\z/, job.errors[:code].first)
         end
 
         it "names an embedded document without its end on the last line of the code" do
@@ -54,6 +62,41 @@ module Jobs
 
           refute_predicate job, :valid?
           assert_equal ["Failed to parse :code, embedded document meets end of file (line 2)"], job.errors[:code]
+        end
+
+        it "names the line of a break that Ruby finds once the method ends, rather than the end that the job adds" do
+          job = RocketJob::Jobs::OnDemandJob.new(code: "break\nx = 1")
+
+          refute_predicate job, :valid?
+          assert_equal 1, job.errors[:code].size
+          assert_match(/\AFailed to parse :code, Invalid break.* \(line 1\)\z/, job.errors[:code].first)
+        end
+
+        it "names the line of a break in code that ends the method itself" do
+          job = RocketJob::Jobs::OnDemandJob.new(code: "x = 1\nbreak\nend")
+
+          refute_predicate job, :valid?
+          assert_match(/\AFailed to parse :code, Invalid break.* \(line 2\)\z/, job.errors[:code].first)
+        end
+
+        it "names a line of the error that it describes, also when Ruby finds another error first" do
+          job = RocketJob::Jobs::OnDemandJob.new(code: "x = 1\nretry\nif x")
+
+          refute_predicate job, :valid?
+          assert_equal 1, job.errors[:code].size
+          # MRI reports the retry outside of a rescue first, while JRuby reports it only once it compiles the code.
+          assert_match(
+            /\AFailed to parse :code, (Invalid retry.* \(line 2\)|syntax error, unexpected end-of-(input|file)\b.* \(line 3\))\z/,
+            job.errors[:code].first
+          )
+        end
+
+        it "names the unfinished line of code that ends with blank lines, rather than the last blank line" do
+          job = RocketJob::Jobs::OnDemandJob.new(code: "x = 1\n\nif x\n\n\n")
+
+          refute_predicate job, :valid?
+          assert_equal 1, job.errors[:code].size
+          assert_match(/\AFailed to parse :code, syntax error, .* \(line 3\)\z/, job.errors[:code].first)
         end
 
         %w[break next retry].each do |statement|
