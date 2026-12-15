@@ -31,7 +31,10 @@ module RocketJob
       # lines that end the code, such as at the end of unfinished code. An error that MRI's Ripper reports once the
       # method that holds it ends, see LATE_ERRORS, is given on the line that compiling the code names for it, where
       # Prism finds it, when it is a line of the code that is not after the one that Ripper named, since Prism names
-      # the line of the first error that it found, which can be another one, when the code has more than one.
+      # the line of the first error that it found, which can be another one, when the code has more than one. MRI 3.3
+      # compiles with parse.y rather than Prism, which for code that ends the method itself, such as
+      # `x = 1\nbreak\nend`, finds the `end` too many in the text after the code first, so there the error stays on the
+      # line that Ripper named, that of the `end` in the code.
       #
       # Parameters:
       #   code [String]
