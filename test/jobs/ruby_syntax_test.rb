@@ -22,7 +22,8 @@ module Jobs
         end
 
         it "names the last line of the code for an error in the text after it that the code does not have without it" do
-          assert_equal "syntax error, unexpected 'end' (line 2)", RocketJob::Jobs::RubySyntax.error("x = 1\nx", after: "\nend")
+          # Ruby 3.3 quotes the token as `end'.
+          assert_match(/\Asyntax error, unexpected [`']end' \(line 2\)\z/, RocketJob::Jobs::RubySyntax.error("x = 1\nx", after: "\nend"))
         end
 
         it "names the line of an error that Ruby reports once the method around the code ends, such as for a break" do

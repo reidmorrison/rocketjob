@@ -46,7 +46,9 @@ module Jobs
           job = RocketJob::Jobs::OnDemandJob.new(code: "x = 1\nend")
 
           refute_predicate job, :valid?
-          assert_equal ["Failed to parse :code, syntax error, unexpected 'end' (line 2)"], job.errors[:code]
+          assert_equal 1, job.errors[:code].size
+          # Ruby 3.3 quotes the token as `end'.
+          assert_match(/\AFailed to parse :code, syntax error, unexpected [`']end' \(line 2\)\z/, job.errors[:code].first)
         end
 
         it "names the error of unfinished code as the job reads it, in #perform, where it can yield" do
@@ -72,11 +74,15 @@ module Jobs
           assert_match(/\AFailed to parse :code, Invalid break.* \(line 1\)\z/, job.errors[:code].first)
         end
 
-        it "names the line of a break in code that ends the method itself" do
+        it "names the line of a break in code that ends the method itself, or on MRI 3.3 the line of that end" do
           job = RocketJob::Jobs::OnDemandJob.new(code: "x = 1\nbreak\nend")
 
           refute_predicate job, :valid?
-          assert_match(/\AFailed to parse :code, Invalid break.* \(line 2\)\z/, job.errors[:code].first)
+          # MRI 3.3 compiles with parse.y, which finds the end that the job adds after the code first, see
+          # RocketJob::Jobs::RubySyntax.error.
+          line = RUBY_ENGINE == "ruby" && Gem::Version.new(RUBY_VERSION) < Gem::Version.new("3.4") ? 3 : 2
+
+          assert_match(/\AFailed to parse :code, Invalid break.* \(line #{line}\)\z/, job.errors[:code].first)
         end
 
         it "names a line of the error that it describes, also when Ruby finds another error first" do
