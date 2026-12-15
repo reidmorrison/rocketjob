@@ -49,6 +49,38 @@ module Batch
       end
     end
 
+    # Its after_slice callbacks run as their options say.
+    class ConditionalAfterSliceJob < RocketJob::Job
+      include RocketJob::Batch
+
+      field :call_list, type: Array, default: []
+
+      # Options that can be shared, such as by a constant, which after_slice must not change.
+      UNLESS_RUN_AFTER_SLICE = {unless: :run_after_slice?}.freeze
+
+      after_slice :after_slice_if, if: :run_after_slice?
+      after_slice :after_slice_unless, UNLESS_RUN_AFTER_SLICE
+      after_slice(if: -> { call_list.any? }) { call_list << "after_slice_block" }
+
+      def perform(record)
+        call_list << "perform#{record}"
+      end
+
+      private
+
+      def run_after_slice?
+        false
+      end
+
+      def after_slice_if
+        call_list << "after_slice_if"
+      end
+
+      def after_slice_unless
+        call_list << "after_slice_unless"
+      end
+    end
+
     # This job adds each callback as they run into an array
     class BatchCallbacksJob < RocketJob::Job
       include RocketJob::Batch
@@ -114,6 +146,16 @@ module Batch
           expected = befores + performs[0..4] + afters + befores + performs[5..] + afters
 
           assert_equal expected, @job.call_list, "Sequence of slice callbacks is incorrect"
+        end
+
+        it "runs an after_slice callback as its options say, once the records of the slice are processed, and keeps them" do
+          @job = ConditionalAfterSliceJob.new
+          @job.upload { |stream| stream << 1 }
+          @job.perform_now
+
+          assert_predicate @job, :completed?, @job.attributes.ai
+          assert_equal %w[perform1 after_slice_block after_slice_unless], @job.call_list
+          assert_equal({unless: :run_after_slice?}, ConditionalAfterSliceJob::UNLESS_RUN_AFTER_SLICE)
         end
       end
 

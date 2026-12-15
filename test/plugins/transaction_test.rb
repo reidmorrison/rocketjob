@@ -216,6 +216,87 @@ module Plugins
       end
     end
 
+    # Its before_slice callback, registered after the plugin, runs within the transaction: it creates a user, then stops
+    # the job, or halts the slice callbacks, once, as `stop_with` names: "pause" pauses the job, and "abort" throws
+    # :abort. Not a field, which a worker reloads, such as once only failed slices are left.
+    class StopWithinTransactionJob < RocketJob::Job
+      include RocketJob::Batch
+      include RocketJob::Plugins::Transaction
+
+      self.destroy_on_complete = false
+      output_category
+
+      attr_accessor :stop_with
+
+      before_slice :create_and_stop
+
+      def perform(login)
+        User.create!(login: login)
+        login
+      end
+
+      private
+
+      def create_and_stop
+        return unless stop_with
+
+        User.create!(login: "before_slice")
+        event          = stop_with
+        self.stop_with = nil
+        event == "abort" ? throw(:abort) : pause!
+      end
+    end
+
+    # Its perform rolls back the transaction of its slice at the login that `rollback_on` names, which the transaction
+    # rescues, so the slice is done. Counts each user, with the statistics within the transaction.
+    class RollbackSliceJob < RocketJob::Job
+      include RocketJob::Batch
+      include RocketJob::Plugins::Transaction
+      include RocketJob::Batch::Statistics
+
+      self.destroy_on_complete = false
+      output_category
+
+      field :rollback_on, type: String
+
+      def perform(login)
+        statistics_inc("users")
+        User.create!(login: login)
+        raise(ActiveRecord::Rollback) if login == rollback_on
+
+        login
+      end
+    end
+
+    # Its around_slice callback, registered after the plugin, runs within the transaction, and rescues the exception of
+    # the login that `fail_on` names, which ends the slice, as done.
+    class RescueWithinTransactionJob < RocketJob::Job
+      include RocketJob::Batch
+      include RocketJob::Plugins::Transaction
+
+      self.destroy_on_complete = false
+      output_category
+
+      field :fail_on, type: String
+
+      around_slice :rescue_failure
+
+      def perform(login)
+        User.create!(login: login)
+        raise(ArgumentError, "Failed on #{login}") if login == fail_on
+
+        login
+      end
+
+      private
+
+      def rescue_failure
+        yield
+      rescue ArgumentError
+        nil
+      end
+    end
+
     class TransactionSubclassBatchJob < CommitTransactionJob
       include RocketJob::Batch
 
@@ -389,6 +470,80 @@ module Plugins
           assert_equal "b", @job.input.first.failed_record
 
           @job.fail_on = nil
+          @job.retry!
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :completed?, -> { @job.as_document.ai }
+          assert_equal %w[a b c], User.order(:id).pluck(:login)
+          assert_equal %w[a b c], @job.output.flat_map(&:to_a)
+        end
+
+        it "is done once a record raised ActiveRecord::Rollback, which rolled back what its records changed" do
+          @job = RollbackSliceJob.new(rollback_on: "b")
+          @job.upload do |records|
+            %w[a b c].each { |login| records << login }
+          end
+          # Saved, since an unsaved job keeps its statistics in memory.
+          @job.save!
+          @job.start
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :completed?, -> { @job.as_document.ai }
+          assert_equal 0, User.count
+          assert_equal 0, @job.input.count
+          # As though its perform returned: the results of the records before it are kept, as are their statistics, and
+          # the records after it are never processed.
+          assert_equal %w[a], @job.output.flat_map(&:to_a)
+          assert_equal({"users" => 1}, @job.reload.statistics)
+        end
+
+        it "commits what its records changed once a callback within its transaction rescued the exception of a record" do
+          @job = RescueWithinTransactionJob.new(fail_on: "b")
+          @job.upload do |records|
+            %w[a b c].each { |login| records << login }
+          end
+          @job.start
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :completed?, -> { @job.as_document.ai }
+          assert_equal %w[a b], User.order(:id).pluck(:login), "Commits what the records before the slice ended changed"
+          assert_equal 0, @job.input.count
+        end
+
+        it "rolls back what a before_slice callback changed once it paused the job, and is processed once resumed" do
+          @job           = StopWithinTransactionJob.new
+          @job.stop_with = "pause"
+          @job.upload do |records|
+            %w[a b c].each { |login| records << login }
+          end
+          @job.start
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :paused?
+          assert_equal 0, User.count, "Rolls back the user that the callback created"
+          assert_equal({"queued" => 1}, @job.slices_left)
+
+          @job.resume!
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :completed?, -> { @job.as_document.ai }
+          assert_equal %w[a b c], User.order(:id).pluck(:login)
+          assert_equal %w[a b c], @job.output.flat_map(&:to_a)
+        end
+
+        it "rolls back what a before_slice callback changed once it halted the slice callbacks, and is processed once retried" do
+          @job           = StopWithinTransactionJob.new
+          @job.stop_with = "abort"
+          @job.upload do |records|
+            %w[a b c].each { |login| records << login }
+          end
+          @job.start
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :failed?
+          assert_equal 0, User.count, "Rolls back the user that the callback created"
+          assert_equal "RocketJob::Batch::Worker::SliceHalted", @job.input.first.exception.class_name
+
           @job.retry!
           @job.rocket_job_work(RocketJob::Worker.new, false)
 

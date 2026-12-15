@@ -14,8 +14,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   records had been processed, so they were lost without a word, and the job could complete without them. The
   `after_slice` callbacks no longer run once a `before_slice` callback halted, until a retry processes the slice, while
   an `around_slice` callback that does not yield skips only those registered after it, and a slice whose callback also
-  paused, failed or aborted the job goes back to the queue, as when a `before_slice` callback only stops the job. To
-  skip the records of a slice on purpose, skip them in `#perform` instead, see the upgrade guide.
+  paused, failed or aborted the job goes back to the queue, as when a `before_slice` callback only stops the job. In a
+  job that includes `RocketJob::Plugins::Transaction`, the transaction of such a slice rolls back what its callbacks
+  changed, where Rocket Job 7 committed it. To skip the records of a slice on purpose, skip them in `#perform` instead,
+  see the upgrade guide.
 - `upload` of a Range, such as `upload(200..421, columns: [:id])`, raises `ArgumentError` for `columns:` before it
   uploads anything, where Rocket Job 7 ignored it, since a range has no columns: it uploads one `[first_id, last_id]`
   record per slice. Remove `columns:` from the upload of a range.
@@ -583,14 +585,17 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - `provider_job_id` returns the id of the Rocket Job job within the `perform` of an Active Job job that Rocket Job
   runs, as it does once the job is queued, and as Sidekiq and Solid Queue give it, rather than `nil`, since the
   adapter serializes the Active Job job before the Rocket Job job has an id.
-- A slice whose `before_slice` callback fails, pauses or aborts its batch job, such as with `pause!`, goes back to
-  the queue, so that the job processes it once it is resumed or retried. The slice stayed `running` under the name of
-  its worker, which went on to claim each other queued slice of the job the same way, running their `before_slice`
-  callbacks, and since neither `resume!` nor `retry!` requeues a running slice, the job then stayed `running` until
-  the server whose worker claimed them went away. The worker now stops working on the job once it is no longer
-  running, and such a slice is not recorded in the `rocket_job.slice.duration` metric until it is processed. Such a
-  slice, or a throttled one, goes back only while its worker still holds it, rather than also once another server
-  requeued it and another worker claimed it, such as when it destroyed the server of the worker as a zombie.
+- A slice whose `before_slice` callback fails, pauses or aborts its batch job, such as with `pause!`, goes back to the
+  queue, so that the job processes it once it is resumed or retried. The `before_slice` callbacks after that one, and
+  the `after_slice` callbacks, do not run, and in a job that includes `RocketJob::Plugins::Transaction` the transaction
+  of the slice rolls back what its callbacks changed, since they run again once the slice is processed, where Active
+  Record 7.2 and later committed it. The slice stayed `running` under the name of its worker, which went on to claim
+  each other queued slice of the job the same way, running their `before_slice` callbacks, and since neither `resume!`
+  nor `retry!` requeues a running slice, the job then stayed `running` until the server whose worker claimed them went
+  away. The worker now stops working on the job once it is no longer running, and such a slice is not recorded in the
+  `rocket_job.slice.duration` metric until it is processed. Such a slice, or a throttled one, goes back only while its
+  worker still holds it, rather than also once another server requeued it and another worker claimed it, such as when it
+  destroyed the server of the worker as a zombie.
 - A batch job keeps the `retry` and `requeue` callbacks registered before it includes `RocketJob::Batch`, such as the
   `after_retry` callbacks of its parent class, or the `before_retry` callback of `RocketJob::Plugins::ProcessingWindow`
   when that plugin is included first, so that a job retried outside its processing window waits for the next one,

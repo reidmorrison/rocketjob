@@ -146,14 +146,19 @@ module RocketJob
       # Once the slice has been successfully processed it will be removed from the input collection
       # Returns [Integer] the number of records successfully processed
       #
-      # A before_slice callback can fail, pause or abort the job, which leaves the slice unprocessed: it is queued
-      # again, as it was before its worker claimed it, to be processed once the job runs again, such as after it is
-      # retried or resumed.
+      # A before_slice callback can fail, pause or abort the job, which halts the slice callbacks, see
+      # Batch::Callbacks::SLICE_TERMINATOR, and leaves the slice unprocessed: it is queued again, as it was before its
+      # worker claimed it, to be processed once the job runs again, such as after it is retried or resumed.
       #
       # A slice callback that halts the slice callbacks while the job still runs, such as a before_slice callback that
       # calls `throw(:abort)`, or an around_slice callback that does not yield, leaves the slice unprocessed too: it
       # raises SliceHalted, which fails the slice, as an exception in a before_slice callback does, so that its records
       # are processed once it is retried, rather than removed as though they were processed.
+      #
+      # An around_slice callback, such as the transaction of RocketJob::Plugins::Transaction, can ask whether the slice
+      # callbacks halted before the records, once it yielded, see #rocket_job_slice_halted?. A slice is given back, or
+      # fails, once the callbacks returned, rather than with a `throw` from within them, which Active Record takes as a
+      # transaction block that completed, and commits.
       #
       # Records how long the slice took, see RocketJob::Metrics.slice, unless it was given back.
       def rocket_job_process_slice(slice, &block)
@@ -162,16 +167,21 @@ module RocketJob
 
         processed =
           RocketJob::Metrics.slice(rocket_job_class_name) do
-            # Until the callbacks run the block, which they never do once a callback halted them.
-            halted = true
+            # Until the callbacks run the block while the job runs, which they never do once a callback halted them.
+            @rocket_job_slice_halted = true
             run_callbacks(:slice) do
-              halted = false
-              # Skips the after_slice callbacks too.
-              throw(RocketJob::Metrics::SLICE_NOT_PROCESSED) unless running?
+              # An around_slice callback can stop the job, and still yield: its after_slice callbacks are skipped too,
+              # see Batch::Callbacks::SLICE_PROCESSED.
+              next false unless running?
 
+              # Before the records, since an around_slice callback can rescue the exception of a record, such as the
+              # transaction of RocketJob::Plugins::Transaction rescues ActiveRecord::Rollback: the slice is then done,
+              # as though the records after it were processed.
+              @rocket_job_slice_halted = false
               count = rocket_job_perform_slice(slice, &block)
+              true
             end
-            if halted
+            if @rocket_job_slice_halted
               # A callback that also stopped the job, such as by pausing it, leaves the slice to be given back.
               throw(RocketJob::Metrics::SLICE_NOT_PROCESSED) unless running?
 
@@ -192,7 +202,16 @@ module RocketJob
         end
         count
       ensure
-        @rocket_job_slice = nil
+        @rocket_job_slice        = nil
+        @rocket_job_slice_halted = nil
+      end
+
+      # Returns [true|false] whether the slice callbacks halted before the records of the slice being processed, see
+      # #rocket_job_process_slice: true until they run them while the job runs, such as once a before_slice callback
+      # threw :abort or stopped the job, or an around_slice callback did not yield, and false once they run them, also
+      # when a record then raises, whose exception an around_slice callback can rescue.
+      def rocket_job_slice_halted?
+        @rocket_job_slice_halted == true
       end
 
       # Perform individual slice without callbacks

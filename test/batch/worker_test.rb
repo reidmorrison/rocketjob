@@ -202,7 +202,8 @@ module Batch
       end
     end
 
-    # Its first before_slice callback fires the event named by `stop_with` on the job, such as pause or fail.
+    # Its first before_slice callback fires the event named by `stop_with` on the job, such as pause or fail, and its
+    # second counts its calls.
     class StopInBeforeSliceJob < RocketJob::Job
       include RocketJob::Batch
 
@@ -217,7 +218,15 @@ module Batch
       # Called before the event is fired, such as to do what another server does meanwhile.
       attr_accessor :before_stop
 
+      # Not a field, which a worker reloads, such as once the job completes.
+      attr_writer :later_before_slice_calls
+
       before_slice :stop_job
+      before_slice :count_later_before_slice
+
+      def later_before_slice_calls
+        @later_before_slice_calls ||= 0
+      end
 
       def perform(record)
         record
@@ -232,11 +241,16 @@ module Batch
         before_stop&.call
         public_send("#{event}!") if event
       end
+
+      def count_later_before_slice
+        self.later_before_slice_calls += 1
+      end
     end
 
     # Its slice callbacks halt once, before the records of the slice are processed, as `halt_with` names: "abort"
     # throws :abort in a before_slice callback, "skip" is an around_slice callback that does not yield, and "pause"
-    # pauses the job in a before_slice callback, and then throws :abort.
+    # pauses the job in a before_slice callback, and then throws :abort. Its around_slice callback can also pause the
+    # job and still yield, once, as "pause_and_yield" names.
     class HaltInSliceJob < RocketJob::Job
       include RocketJob::Batch
 
@@ -247,10 +261,11 @@ module Batch
 
       # Not fields, which a worker reloads, such as once only failed slices are left.
       attr_accessor :halt_with
-      attr_writer :after_slice_calls
+      attr_writer :after_slice_calls, :inner_before_slice_calls
 
       before_slice :halt_before_slice
       around_slice :skip_slice
+      before_slice :count_inner_before_slice
       after_slice :count_after_slice
 
       # Returns [Array] the records that #perform processed, in the order that it processed them.
@@ -260,6 +275,11 @@ module Batch
 
       def after_slice_calls
         @after_slice_calls ||= 0
+      end
+
+      # Returns [Integer] how many times the before_slice callback within the around_slice callback ran.
+      def inner_before_slice_calls
+        @inner_before_slice_calls ||= 0
       end
 
       def perform(record)
@@ -283,7 +303,16 @@ module Batch
           return
         end
 
+        if halt_with == "pause_and_yield"
+          self.halt_with = nil
+          pause!
+        end
+
         yield
+      end
+
+      def count_inner_before_slice
+        self.inner_before_slice_calls += 1
       end
 
       def count_after_slice
@@ -953,6 +982,7 @@ module Batch
             refute job.rocket_job_work(worker, false), "Looks for other work at once"
             assert_predicate job, :paused?
             assert_equal 1, job.before_slice_calls, "Claims no slice once the job is paused"
+            assert_equal 0, job.later_before_slice_calls, "Skips the before_slice callbacks after the one that paused it"
             assert_slices_queued(job)
             assert_nil job.rocket_job_slice
 
@@ -960,6 +990,7 @@ module Batch
             job.rocket_job_work(worker, false)
 
             assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal 3, job.later_before_slice_calls
             assert_equal %w[a b c], job.output.flat_map(&:to_a)
           end
 
@@ -1154,6 +1185,27 @@ module Batch
 
             assert_predicate job, :completed?, -> { job.as_document.ai }
             assert_equal %w[a b c], job.processed
+            assert_equal %w[a b c], job.output.flat_map(&:to_a)
+          end
+
+          it "gives back the slice, unprocessed, whose around_slice callback paused the job and still yielded" do
+            job.halt_with = "pause_and_yield"
+
+            refute job.rocket_job_work(worker, false), "Looks for other work at once"
+            assert_predicate job, :paused?
+            assert_equal({"queued" => 2}, job.slices_left)
+            assert_empty job.processed
+            assert_equal 0, job.inner_before_slice_calls, "Skips the before_slice callbacks within it"
+            assert_equal 0, job.after_slice_calls, "Skips the after_slice callbacks of the slice that was not processed"
+            assert_equal 0, job.output.count
+
+            job.resume!
+            job.rocket_job_work(worker, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal %w[a b c], job.processed
+            assert_equal 2, job.inner_before_slice_calls
+            assert_equal 2, job.after_slice_calls
             assert_equal %w[a b c], job.output.flat_map(&:to_a)
           end
         end
