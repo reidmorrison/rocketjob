@@ -183,12 +183,15 @@ if defined?(ActiveRecord)
           # Returns [true|false] whether the supplied encrypted value, whose decrypted value and header are supplied,
           # was encrypted with a random IV.
           #
-          # A value without an IV in its header was not. An authenticated cipher, such as `aes-256-gcm`, keeps the IV of
-          # every value in its header, also of a value that it encrypted without a random IV, whose IV it derives from
-          # the value, so that the value is always encrypted the same way: such a value is the one that the cipher that
-          # encrypted it returns for it again without a random IV.
+          # A value without an IV in its header was not, and one with an IV in its header was, unless an authenticated
+          # cipher encrypted it. An authenticated cipher, such as `aes-256-gcm`, keeps the IV of every value in its
+          # header, also of a value that it encrypted without a random IV, whose IV it derives from the value, so that
+          # the value is always encrypted the same way: such a value is the one that the cipher that encrypted it returns
+          # for it again without a random IV. Symmetric Encryption 4.6 has no authenticated ciphers, nor
+          # Header#authenticated?.
           def random_iv?(encrypted_value, value, header)
             return false unless header.iv
+            return true unless header.respond_to?(:authenticated?) && header.authenticated?
 
             header.cipher.encrypt(value, random_iv: false, compress: header.compressed?) != encrypted_value
           end

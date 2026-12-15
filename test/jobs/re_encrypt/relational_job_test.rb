@@ -110,9 +110,13 @@ module Jobs
           cipher            = SymmetricEncryption.cipher
           secondary_ciphers = SymmetricEncryption.secondary_ciphers
           begin
-            # Rotated from one aes-256-gcm key to the next, keeping the earlier keys to read what they encrypted.
+            # Rotated from the test cipher, aes-128-cbc, to an aes-256-gcm key, and then to the next, keeping the earlier
+            # keys to read what they encrypted.
             old_key = SymmetricEncryption::Cipher.new(cipher_name: "aes-256-gcm", key: "1" * 32, iv: "1" * 12, version: 2)
             new_key = SymmetricEncryption::Cipher.new(cipher_name: "aes-256-gcm", key: "2" * 32, iv: "2" * 12, version: 3)
+
+            unauthenticated = SymmetricEncryption.encrypt("one", random_iv: false)
+            connection.execute("update relational_job_users set encrypted_name = '#{unauthenticated}' where id = 1")
 
             SymmetricEncryption.cipher = old_key
             compressed = SymmetricEncryption.encrypt("two", random_iv: false, compress: true)
@@ -133,8 +137,11 @@ module Jobs
 
             assert_equal(names, values.map { |value| SymmetricEncryption.decrypt(value) })
             assert_equal([3, 3, 3, 3, 3], values.map { |value| SymmetricEncryption.header(value).version })
-            # As the new key encrypts them without a random IV, which is what a query looks for.
+            # Those encrypted without a random IV as the new key encrypts them without one, which is what a query looks
+            # for, and the others with a random IV.
+            assert_equal SymmetricEncryption.encrypt("one", random_iv: false), values[0]
             assert_equal SymmetricEncryption.encrypt("two", random_iv: false, compress: true), values[1]
+            refute_equal SymmetricEncryption.encrypt("three", random_iv: false), values[2]
             assert_equal SymmetricEncryption.encrypt("four", random_iv: false), values[3]
             refute_equal SymmetricEncryption.encrypt("five", random_iv: false), values[4]
           ensure
