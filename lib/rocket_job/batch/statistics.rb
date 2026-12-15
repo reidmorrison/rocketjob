@@ -79,13 +79,18 @@ module RocketJob
 
       private
 
+      # Adds the statistics that the records of the slice gathered to those of the job once what the records changed
+      # lasts, see Sliced::Slice#once_committed: at once, also when a record raises, since its retry resumes after the
+      # records before it, or, within the transaction of the slice, once it commits, since the retry of an attempt whose
+      # transaction rolled back processes every record again, see Sliced::Slice#hold_changes.
       def rocket_job_statistics_capture
         @rocket_job_perform_statistics = nil
         @rocket_job_slice_statistics   = nil
         yield
       ensure
-        if @rocket_job_slice_statistics && !@rocket_job_slice_statistics.empty?
-          collection.update_one({_id: id}, {"$inc" => @rocket_job_slice_statistics.stats})
+        slice_statistics = @rocket_job_slice_statistics
+        if slice_statistics && !slice_statistics.empty?
+          rocket_job_slice.once_committed { collection.update_one({_id: id}, {"$inc" => slice_statistics.stats}) }
         end
       end
 

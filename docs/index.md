@@ -85,11 +85,14 @@ on any server can pick it up. Because `priority: 5` is well above the default of
 of routine work.
 
 To turn the very same job into one that processes a large file across every available worker, you
-add one module and accept a record per call:
+add one module, say how to read the file, and accept a record per call:
 
 ~~~ruby
 class ImportJob < RocketJob::Job
   include RocketJob::Batch
+
+  # Parse each row of the CSV file into a Hash of its columns
+  input_category format: :csv
 
   def perform(row)
     # Called once per row, spread across all workers
@@ -104,8 +107,7 @@ job.upload("users.csv")
 job.save!
 ~~~
 
-The file is uploaded into MongoDB, sliced, and processed in parallel. Nothing else in the job
-changed.
+The file is uploaded into MongoDB, sliced, and processed in parallel.
 
 ### See everything running
 
@@ -137,9 +139,9 @@ Scheduled jobs replace cron, with full visibility into what is scheduled and whe
 * **Compressed by default, encrypted when you need it.** Batch data is compressed in MongoDB out of
   the box, cutting storage and network bandwidth. Encryption is opt-in and configured per job: turn
   on encryption at rest for a job's slices with
-  [Symmetric Encryption](https://encryption.reidmorrison.com), or encrypt
-  individual fields on any job (batch or not) with `field :ssn, type: String, encrypted: true`, to
-  meet compliance requirements for sensitive data, with no change to your `#perform` code.
+  [Symmetric Encryption](https://encryption.reidmorrison.com), or encrypt individual fields on any
+  job (batch or not) with `field :encrypted_ssn, type: String, encrypted: true`, to meet compliance
+  requirements for sensitive data, with no change to your `#perform` code.
 * **A familiar, ActiveRecord-like API.** `create!`, `field`, `validates`, queries, and callbacks
   all feel like Rails models, because jobs are Mongoid documents.
 * **Cron without a cron server.** Schedule recurring jobs with a `cron_schedule`; there is no
@@ -158,7 +160,7 @@ Rocket Job stores all job data in [MongoDB](https://mongodb.com). The easiest wa
 is Docker:
 
 ~~~bash
-docker run --name rocketjob_mongo -p 27017:27017 -d mongo:6.0
+docker run --name rocketjob_mongo -p 27017:27017 -d mongo:8.0
 ~~~
 
 ### 2. Install the gem
@@ -256,14 +258,15 @@ ReportJob.create!(username: "jbloggs")
 
 ### Encrypt a sensitive field
 
-Any field on any job can be encrypted at rest by adding `encrypted: true`. The value is transparently
-encrypted with [Symmetric Encryption](https://encryption.reidmorrison.com) before it
-is written to MongoDB and decrypted when you read it back, so your code just uses `job.ssn` as usual:
+Any field on any job can be encrypted at rest by giving its name an `encrypted_` prefix and adding
+`encrypted: true`. The value is transparently encrypted with
+[Symmetric Encryption](https://encryption.reidmorrison.com) before it is written to MongoDB and
+decrypted when you read it back, so your code just uses `job.ssn` as usual:
 
 ~~~ruby
 class ReportJob < RocketJob::Job
-  field :username, type: String
-  field :ssn,      type: String, encrypted: true
+  field :username,      type: String
+  field :encrypted_ssn, type: String, encrypted: true
 
   def perform
     logger.info "Building report for #{username}" # ssn is never logged in the clear
@@ -273,7 +276,7 @@ end
 
 ~~~ruby
 job = ReportJob.create!(username: "jbloggs", ssn: "123-45-6789")
-job.ssn # => "123-45-6789" (decrypted), but stored encrypted in MongoDB
+job.ssn # => "123-45-6789" (decrypted), but stored encrypted in MongoDB as encrypted_ssn
 ~~~
 
 ### Set business priority
@@ -292,8 +295,9 @@ ReportJob.create!(username: "jbloggs", run_at: 2.hours.from_now)
 
 ### Run on a schedule (cron replacement)
 
-Mix in the `Cron` plugin and set a schedule. When the job completes it automatically re-schedules
-its next run, with no separate cron daemon to keep alive.
+Mix in the `Cron` plugin and set a schedule. When the job starts it automatically schedules its next
+run, with no separate cron daemon to keep alive. See [Scheduled Jobs](guide.html#scheduled-jobs) to
+keep runs that take longer than the interval from overlapping.
 
 ~~~ruby
 class NightlyReportJob < RocketJob::Job
@@ -386,8 +390,9 @@ that is ready to run, using an atomic `find_and_modify` so that thousands of wor
 servers can claim work without ever colliding or running the same job twice. There is no separate
 message broker: MongoDB is both the queue and the system of record.
 
-For a **simple job**, one worker claims the whole job, runs `perform`, and records the result. Many
-workers share the same queue, so each job is picked up by whichever worker is free next:
+For a **simple job**, one worker claims the whole job, runs `perform`, and records whether it
+completed or failed, with the exception when it failed. Many workers share the same queue, so each
+job is picked up by whichever worker is free next:
 
 ~~~mermaid
 flowchart LR
@@ -430,7 +435,7 @@ runs.
 
 Rocket Job is tested against a matrix of Ruby, Mongoid, and Rails versions:
 
-* **Ruby:** MRI 3.3 (3.3.1 or later), 3.4, and 4.0 are exercised in CI; JRuby 10.0 or newer is also supported. The
+* **Ruby:** MRI 3.3 (3.3.1 or later), 3.4, and 4.0 are exercised in CI; JRuby 10.0 is also supported. The
   authoritative list is the [CI matrix](https://github.com/reidmorrison/rocketjob/blob/main/.github/workflows/ci.yml).
 * **Mongoid:** 8.1, 9.0, and 9.1, as defined in
   [Appraisals](https://github.com/reidmorrison/rocketjob/blob/main/Appraisals).

@@ -6,18 +6,20 @@
 #   source_url:  "/exports/uploads/important.csv.pgp",
 #   target_url:  "sftp://sftp.example.org/uploads/important.csv.pgp",
 #   target_args: {
-#     username: "Jack",
-#     password: "OpenSesame",
-#     ssh_options: {
+#     username:           "Jack",
+#     encrypted_password: SymmetricEncryption.encrypt("OpenSesame"),
+#     ssh_options:        {
 #       IdentityFile: "~/.ssh/secondary"
 #     }
 #   }
 # )
 #
 # Notes:
-# - The password is only encrypted when the Symmetric Encryption gem has been installed.
-# - If `decrypt: true` then the file will be decrypted with Symmetric Encryption,
-#   prior to uploading to the sftp server.
+# - `source_args` and `target_args` are stored in the job as they are given, so a `password` in them is stored as it
+#   is. To keep it out of the job, give it encrypted with Symmetric Encryption as `encrypted_password`, as above, or
+#   the key that holds it in Secret Config as `secret_config_password`, such as `"sftp/password"`: the job decrypts or
+#   fetches it when it runs, see #decode_args.
+# - To copy the decrypted contents of a file that Symmetric Encryption encrypted, set `source_streams: {enc: nil}`.
 module RocketJob
   module Jobs
     class CopyFileJob < RocketJob::Job
@@ -59,7 +61,7 @@ module RocketJob
       field :target_encoding, type: String, user_editable: true
       validates_with EncodingValidator, attributes: %i[source_encoding target_encoding]
 
-      # Data to upload, instead of supplying `:input_file_name` above.
+      # Data to copy to the target, instead of the file at `source_url`.
       # Note: Data must be less than 15MB after compression.
       if defined?(SymmetricEncryption)
         field :encrypted_source_data, type: String, encrypted: {random_iv: true, compress: true}

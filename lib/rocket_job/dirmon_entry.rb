@@ -1,12 +1,13 @@
 require "concurrent"
 require "fileutils"
+require "uri"
 module RocketJob
   class DirmonEntry
     include Plugins::Document
     include Plugins::StateMachine
 
-    # The default archive directory that is used when the job being queued does not respond
-    # to #upload, and does not have an `archive_directory` specified in this entry
+    # The archive directory of an entry that does not set its own `archive_directory`, whether or not its job defines
+    # #upload.
     class_attribute :default_archive_directory
     self.default_archive_directory = "archive".freeze
 
@@ -52,12 +53,13 @@ module RocketJob
     #   { priority: 45 }
     field :properties, type: Hash, default: {}
 
-    # Archive directory to move files to when processed to prevent processing the
-    # file again.
+    # Archive directory to move each file to before its job is started, so that the file is not processed again,
+    # under its name prefixed with the id of its job, see #later.
     #
-    # If supplied, the file will be moved to this directory before the job is started
-    # If the file was in a sub-directory, the corresponding sub-directory will
-    # be created in the archive directory.
+    # A relative archive directory, such as the default `archive`, is relative to the directory of each file, where it
+    # is created when needed, such as `in/east/archive` for the file `in/east/orders.csv`. An absolute one, such as
+    # `/data/archive` or `sftp://sftp.example.org/archive`, holds the files of every directory, without their
+    # sub-directories.
     field :archive_directory, type: String, default: default_archive_directory
 
     # If this DirmonEntry is in the failed state, exception contains the cause
@@ -79,18 +81,22 @@ module RocketJob
 
     before_validation :strip_whitespace
     validates_presence_of :pattern, :job_class_name, :archive_directory
+    validate :url_pattern_without_dot_directories
     validate :job_class_can_be_started
     validate :job_has_properties
     after_initialize :convert_saved_properties, unless: :new_record?
-    validates_uniqueness_of :pattern, :name
+    validates_uniqueness_of :pattern
+    # The name is optional, so any number of entries can leave it out, or blank, as a web form submits it.
+    validates_uniqueness_of :name, allow_blank: true
 
     # State Machine events and transitions
     #
-    # :pending -> :enabled  -> :disabled
-    #                       -> :failed
-    #          -> :failed   -> :active
-    #                       -> :disabled
-    #          -> :disabled -> :active
+    # :pending  -> :enabled  (enable)
+    # :enabled  -> :disabled (disable)
+    #           -> :failed   (fail)
+    # :failed   -> :enabled  (enable)
+    #           -> :disabled (disable)
+    # :disabled -> :enabled  (enable)
     aasm column: :state, whiny_persistence: true do
       # DirmonEntry is `pending` until it is approved
       state :pending, initial: true
@@ -163,13 +169,21 @@ module RocketJob
       path
     end
 
-    # Yields [IOStreams::Path] for each file found that matches the current pattern.
+    # Yields [IOStreams::Path] for each file found that matches the current pattern, by its real path, apart from a
+    # local file that is a symbolic link, see #symbolic_link?, a file in the archive directory, see #archived?, and a
+    # file that is not within the whitelisted paths, see #whitelisted?.
     def each
       SemanticLogger.named_tagged(dirmon_entry: id.to_s) do
         archives = absolute_archive_directories
         starts   = pattern_directories
         # Case insensitive filename matching
         IOStreams.each_child(pattern) do |path|
+          if symbolic_link?(path)
+            logger.warn("Skipping file: #{RocketJob.path_display_name(path)} since it is a symbolic link, which can " \
+                        "refer to a file anywhere")
+            next
+          end
+
           path = existing_realpath(path)
           next unless path
 
@@ -177,8 +191,9 @@ module RocketJob
           next if archived?(path, archives, starts)
 
           # Security check?
-          if whitelist_paths.size.positive? && whitelist_paths.none? { |whitepath| within?(path, whitepath) }
-            logger.warn "Skipping file: #{RocketJob.path_display_name(path)} since it is not in any of the whitelisted paths: #{whitelist_paths.join(', ')}"
+          unless whitelisted?(path)
+            whitelist = whitelist_paths.map { |whitepath| RocketJob.path_display_name(whitepath) }.join(", ")
+            logger.warn "Skipping file: #{RocketJob.path_display_name(path)} since it is not in any of the whitelisted paths: #{whitelist}"
             next
           end
 
@@ -344,42 +359,67 @@ module RocketJob
     # Returns [true|false] whether the supplied file, found by its real path, is in an archive directory, which a file
     # is moved to when its job is queued, see #archive_iopath, or in a directory within it: within the supplied
     # absolute ones, see #absolute_archive_directories, otherwise within a directory named as the relative
-    # `archive_directory` below the directory that the pattern starts in, one of the supplied ones, see
-    # #pattern_directories. A directory above it with the same name, such as `archive` in the pattern
-    # `/srv/archive/incoming/*.csv`, does not make its files archived, nor does a file or directory whose name only
-    # starts with the same characters, such as `archived_orders.csv` or `archive_2026`.
+    # `archive_directory`, see #archive_directory_names, below the directory that the pattern starts in, one of the
+    # supplied ones, see #pattern_directories. A directory above it with the same name, such as `archive` in the
+    # pattern `/srv/archive/incoming/*.csv`, does not make its files archived, nor does a file or directory whose name
+    # only starts with the same characters, such as `archived_orders.csv` or `archive_2026`.
     def archived?(path, archives, starts)
-      return archives.any? { |archive| within?(path, archive) } if archives
+      return archives.any? { |archive| name_within(path, archive) } if archives
 
-      directory = path.directory.to_s.delete_suffix("/")
-      start     = starts.find { |start_directory| within?(directory, start_directory) }
-      directory = directory.delete_prefix(start.delete_suffix("/")) if start
-      "#{directory}/".include?("/#{archive_name}/")
+      archive = archive_directory_names
+      return false unless archive
+
+      directory = path.directory
+      names     = starts.lazy.filter_map { |start| name_within(directory, start) }.first || directory.to_s
+      "/#{names}/".include?("/#{archive}/")
     end
 
-    # Returns [Array<String>] the directory that the pattern starts in, before its first wildcard, as it is written
-    # and by its real path, see #absolute_archive_directories, since the files that a scan finds are compared by
-    # their real paths.
+    # Returns [String] the names of the directories of the relative `archive_directory` that a recursive pattern finds
+    # the archived files in: without its `.` directories, and the `..` directories that it starts with, which name a
+    # directory above that of each file, such as `archive` for `../archive`, which archives the file
+    # `/in/east/orders.csv` in `/in/archive`. Nil when it names no directory of its own, such as `.` or `..`.
+    def archive_directory_names
+      names = IOStreams.path(archive_name).cleanpath.to_s.split("/").drop_while { |name| name == ".." }
+      names.join("/") unless names.empty? || names == ["."]
+    end
+
+    # Returns [String] the name of the supplied path relative to the supplied directory, such as `archive` for
+    # `sftp://host/in/archive` in `sftp://user@host/in`, empty for the directory itself, or nil when the path is not
+    # within the directory, or is in another store. IOStreams compares them, since it knows which parts of a name
+    # identify a file: their stores and their decoded names, without the user name of a url, which the files that it
+    # lists do not have, see IOStreams::Path#relative_path_from.
+    def name_within(path, directory)
+      name = path.relative_path_from(directory)
+      return if name == ".." || name.start_with?("../")
+
+      name == "." ? "" : name
+    rescue ArgumentError
+      nil
+    end
+
+    # Returns [Array<IOStreams::Path>] the directory that the pattern starts in, before its first wildcard, as it is
+    # written and by its real path, see #absolute_archive_directories, since the files that a scan finds are compared
+    # by their real paths.
     def pattern_directories
       fixed     = pattern.to_s[/\A[^*?\[{]*/]
-      directory = fixed.end_with?("/") ? fixed.delete_suffix("/") : File.dirname(fixed)
-      [directory, real_directory(IOStreams.path(directory))].compact.uniq
+      directory = IOStreams.path(fixed.end_with?("/") ? fixed.delete_suffix("/") : File.dirname(fixed))
+      [directory, real_directory(directory)].compact.uniq
     end
 
-    # Returns [Array<String>] an absolute `archive_directory`, as it is set and by its real path, since the files that
-    # a scan finds are compared by their real paths, such as when it is reached through a symbolic link, or nil when it
-    # is relative.
+    # Returns [Array<IOStreams::Path>] an absolute `archive_directory`, as it is set and by its real path, since the
+    # files that a scan finds are compared by their real paths, such as when it is reached through a symbolic link, or
+    # nil when it is relative.
     def absolute_archive_directories
       archive = IOStreams.path(archive_name)
       return if archive.relative?
 
-      [archive.to_s, real_directory(archive)].compact.uniq
+      [archive, real_directory(archive)].compact.uniq
     end
 
-    # Returns [String] the real path of the supplied directory, or nil when it does not exist yet, or its store has
-    # no real paths.
+    # Returns [IOStreams::Path] the real path of the supplied directory, or nil when it does not exist yet, or its store
+    # has no real paths.
     def real_directory(path)
-      path.realpath.to_s
+      path.realpath
     rescue StandardError, NotImplementedError
       nil
     end
@@ -389,12 +429,51 @@ module RocketJob
       (archive_directory || self.class.default_archive_directory).delete_prefix("./").delete_suffix("/")
     end
 
-    # Returns [true|false] whether the supplied path is the supplied directory, or is within it, rather than within a
-    # directory whose name only starts with the same characters, such as `/data/inbox` for `/data/in`.
-    def within?(path, directory)
-      name      = path.to_s
-      directory = directory.to_s.delete_suffix("/")
-      name == directory || name.start_with?("#{directory}/")
+    # Returns [true|false] whether the supplied file, found by its real path, is within one of the whitelisted paths,
+    # or no path is whitelisted. IOStreams compares them, see #name_within, so that a file is within a whitelisted url
+    # with a user name, such as `sftp://user@host/in`, which IOStreams lists without it, and not within a directory
+    # whose name only starts with the same characters, such as `/data/inbox` for `/data/in`.
+    #
+    # A file whose name has a `.` or `..` directory never is, since its name can start with a whitelisted path and still
+    # name a file elsewhere, such as `sftp://host/allowed/../secret/a.csv`: a store other than a local disk, such as
+    # SFTP, has no real paths, so its files keep the names that the pattern gave them. Its name is split with each byte
+    # that is not valid UTF-8 replaced, such as the Latin-1 `é` of `café.csv`, which could not be split otherwise.
+    def whitelisted?(path)
+      return true if whitelist_paths.empty?
+      return false if dot_directory?(path.to_s.scrub.split("/"))
+
+      whitelist_paths.any? { |whitepath| name_within(path, whitepath) }
+    end
+
+    # The names of a path that do not name a directory of their own: the directory itself, and the one above it.
+    DOT_DIRECTORIES = %w[. ..].freeze
+    private_constant :DOT_DIRECTORIES
+
+    # Returns [true|false] whether any of the supplied names of the parts of a path is `.` or `..`.
+    def dot_directory?(names)
+      names.intersect?(DOT_DIRECTORIES)
+    end
+
+    # Validates that a url pattern, such as `sftp://host/in/*.csv`, has no `.` or `..` directory, such as
+    # `sftp://host/allowed/../secret/*.csv`, also percent-encoded, since its store has no real paths that resolve them,
+    # see #whitelisted?. Decoded before it is split into names, since IOStreams decodes an encoded `/` into a separator,
+    # such as that of `..%2Fsecret`, and split with each byte that is not valid UTF-8 replaced, such as the Latin-1 `é`
+    # of `caf%E9`. A local pattern can, since the files that it finds are compared by their real paths. A pattern that
+    # IOStreams cannot split is left for the scan to fail.
+    def url_pattern_without_dot_directories
+      return unless pattern.to_s.include?("://")
+
+      names = URI.decode_uri_component(IOStreams.display_name(pattern)).scrub.split("/")
+      errors.add(:pattern, "cannot have a `.` or `..` directory in a url") if dot_directory?(names)
+    rescue ArgumentError
+      nil
+    end
+
+    # Returns [true|false] whether the supplied file is a symbolic link on a local disk, which #each skips rather than
+    # follows, since the file that it refers to can be anywhere, and would be moved from there, and processed. The files
+    # in a directory that a symbolic link refers to, such as a watched directory, are not links themselves.
+    def symbolic_link?(path)
+      path.is_a?(IOStreams::Paths::File) && ::File.symlink?(path.path)
     end
 
     # Returns [IOStreams::Path] the real path of the supplied file, or nil when it was removed after it was found,

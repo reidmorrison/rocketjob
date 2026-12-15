@@ -369,6 +369,10 @@ uploaded as records.
 input_category format: :csv, invalid_characters: :raise
 ~~~
 
+A spreadsheet (`.xlsx` or `.xlsm`) or a Parquet file is not text, so its rows are read as IOStreams
+gives them, without the category's `encoding`, the removal of non-printable characters, or its
+`invalid_characters`: a tab in a cell of a spreadsheet, for example, is kept.
+
 Fixed width files are read as ASCII, as most are written by programs whose sizes count bytes, such as
 those on a mainframe. A file with any other character raises `IOStreams::Errors::InvalidEncoding` and
 nothing is uploaded, until its encoding is set: for example the input category's `encoding:
@@ -481,7 +485,8 @@ job.upload(1_000_000..1)
 ~~~
 
 Each integer counts as one record in the job's `record_count`, so `percent_complete` follows the ranges
-as they are processed.
+as they are processed. A range has no columns, so `upload` raises `ArgumentError` for a range with
+`columns:`.
 
 In an input category without a format, `#perform` receives each `[first_id, last_id]` as it is. In a
 format without a header row, such as JSON, it receives a Hash of the two values,
@@ -511,6 +516,10 @@ job.upload do |writer|
   end
 end
 ~~~
+
+A block that ends early with `break` keeps the records that it wrote, which are added to the job's
+`record_count` as when the block ends, and `upload` returns what `break` gives. When the block raises,
+`upload` removes the records that it wrote, and raises that error.
 
 Each record must serialize to BSON (`Hash`, `Array`, `String`, `Integer`, `Float`, `Regexp`,
 `Time`). In a category without a format it is read back as it is stored: a `Date` is stored as a
@@ -575,12 +584,12 @@ Input category options:
 | Option             | Default     | Description
 |:-------------------|:------------|:------------
 | `name`             | `:main`     | Name of the category. Use additional names for secondary input collections.
-| `slice_size`       | `100`       | Number of records per slice.
+| `slice_size`       | `100`       | Number of records per slice, an Integer greater than 0. Saving the job rejects any other value, and an upload raises for `nil`, `0` or a negative number, before anything is uploaded.
 | `serializer`       | `:compress` | Slice serialization: `:none`, `:compress`, or `:encrypt`. See [Compression and encryption](#compression-and-encryption).
 | `format`           | `nil`       | Parse each record before `perform`: `nil` (raw line), `:auto`, or a tabular format such as `:csv`. See [Reading tabular files](#reading-tabular-files).
 | `schema`           | `nil`       | The fields of each record and their types, and which columns a file can and must have. Also gives the position of each field of a `:fixed` file. See [Typed values with a schema](#typed-values-with-a-schema) and [Validating columns](#validating-columns).
-| `encoding`         | `nil`       | The encoding of the files, such as `"Windows-1252"`, which is converted to UTF-8. `nil` reads UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`. See [Files](#files).
-| `invalid_characters` | `nil`     | What to do with a character that is not valid in the file's encoding, or in a line that the block of `upload` writes in the category's `format`: `:remove`, `:replace` with U+FFFD, or `:raise`. `nil` removes them from tabular formats, such as CSV, and raises for `:fixed` and lines.
+| `encoding`         | `nil`       | The encoding of the files, such as `"Windows-1252"`, which is converted to UTF-8. `nil` reads UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`. Not used for spreadsheets (`.xlsx`, `.xlsm`) or Parquet files, which are not text. See [Files](#files).
+| `invalid_characters` | `nil`     | What to do with a character that is not valid in the file's encoding, or in a line that the block of `upload` writes in the category's `format`: `:remove`, `:replace` with U+FFFD, or `:raise`. `nil` removes them from tabular formats, such as CSV, and raises for `:fixed` and lines. Not used for spreadsheets (`.xlsx`, `.xlsm`) or Parquet files.
 | `validate_rows`    | `nil`       | Parse each row of a file in the category's `format` while it is uploaded, so that a file with a row that cannot be read is rejected before processing starts. Needs a `format`. A job, Dirmon entry or `UploadFileJob` that v7 saved with `mode: :hash` and a `format` is read with `validate_rows: true`.
 | `columns`          | `nil`       | The header row of a file that Rocket Job 7 uploaded without a `schema`, which the workers read its lines by. Not set by v8, since each slice holds the header row of its file.
 
@@ -631,8 +640,10 @@ When an upload fails, such as when the file cannot be read to its end, its recor
 the job can upload the file again when it is retried. The records of the files uploaded before it
 are kept.
 
-When a batch job restarts, such as the next run of a scheduled job, its input categories keep their
-settings, and each run reads the header row of its own file.
+When a batch job restarts, such as the next run of a scheduled job, an input category whose format is
+`:auto` in the job class reads the file of each run by its own name, since the format that an upload
+put in place of `:auto` is not copied to the next run. A format set on the job in place of `:auto`,
+such as `job.input_category.format = :psv`, is kept. Each run reads the header row of its own file.
 
 ## Collecting output
 
@@ -700,9 +711,9 @@ The `output_category` class method accepts these options:
 |:-----------------|:------------|:------------
 | `name`           | `:main`     | Name of the category. Register additional names for [multiple output files](#multiple-output-files).
 | `serializer`     | `:compress` | Slice serialization: `:none`, `:compress`, `:encrypt`, `:bz2`, or `:encrypted_bz2`. See [Fast bzip2 output files](#fast-bzip2-output-files).
-| `format`         | `nil`       | Render each result: `nil`, `:auto`, or a tabular format such as `:csv`. See [Writing tabular files](#writing-tabular-files).
+| `format`         | `nil`       | Render each result: `nil`, `:auto`, or a format whose rows are lines of text, such as `:csv` or `:json`. See [Writing tabular files](#writing-tabular-files).
 | `schema`         | `nil`       | The fields that are written, in order, and their types. Also gives the position of each field of a `:fixed` file. See [Typed values with a schema](#typed-values-with-a-schema) and [Writing tabular files](#writing-tabular-files).
-| `encoding`       | `nil`       | The encoding to write the file in, such as `"ISO-8859-1"`. `nil` writes UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`.
+| `encoding`       | `nil`       | The encoding to write the file in, such as `"ISO-8859-1"`. `nil` writes UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`. Not used for a file that is not text, such as `.xlsx`.
 | `nils`           | `false`     | When `true`, store `nil` results too; when `false`, skip them.
 
 A `:csv`, `:psv` or `:fixed` output category needs a `schema`, whose fields are the columns that it
@@ -918,7 +929,7 @@ Columns that do not match the schema raise `IOStreams::Errors::InvalidHeader`:
   before any worker runs.
 * A format without a header row, such as JSON, supplies the keys of each record, so they are matched
   and checked as each record is processed. With `format: :auto` the schema therefore still applies
-  when a `.csv` file is renamed to `.json`.
+  when the same records arrive as a `.json` file rather than a `.csv` file.
 * A column that could be either of two fields, or two columns that are the same field, such as `id`
   and `ID`, also raise, rather than one value silently replacing the other.
 
@@ -991,6 +1002,27 @@ order, such as `[u.login, u.updated_at]`. In a category with a format, `perform`
 `String` raises `ArgumentError`, since IOStreams writes the line. A `nil` is skipped, unless the
 category sets `nils: true`, which writes an empty row. A CSV, PSV or fixed width output category needs
 a schema, whose fields are the columns that it writes.
+
+An output category's format must be one whose rows are lines of text, such as CSV, PSV, JSON or fixed
+width. With `format: :auto`, each slice writes its rows, as it is processed, in the format of the
+output category's `file_name`, or as CSV without one, so set the file name before the job runs:
+
+~~~ruby
+job = ExportUsersJob.new
+job.output_category.format    = :auto
+job.output_category.file_name = "users.json"
+job.upload(User.where(locked: true))
+job.save!
+# ... once complete ...
+job.download("users.json")
+~~~
+
+Downloading such output into a file of another format, such as `users.psv` for rows written as JSON,
+raises `ArgumentError`, since the slices already hold the rows in the format that they were written
+in. Its message says to set the output category's `file_name` before the job runs, or to download
+into a file of the format written. A download also raises `ArgumentError` when the `format` of an
+output category was changed after its rows were written, with a message that says to set the format
+back.
 
 ### Filtering output columns
 
@@ -1149,7 +1181,8 @@ end
 Things to know:
 
 * The output file name must end in `.bz2`. `download` uses the file name to recognize that the
-  file is bzip2 compressed, and writes the already compressed slices into it.
+  file is bzip2 compressed, and writes the already compressed slices into it. When the output is
+  downloaded into an IO, rather than a file name, the compressed data is written into that IO.
 * A header line, such as the CSV header row above, is compressed and written at the start of the file.
 * The text is written in the output category's `encoding`, or the format's own, such as ASCII for
   fixed width, since it is converted before it is compressed. A character that the encoding does not
@@ -1167,7 +1200,8 @@ Things to know:
 
 When exchanging files with another system, an open standard like PGP is ideal. Because `download`
 accepts an [IOStreams](https://iostreams.reidmorrison.com) path, the output file can be PGP
-encrypted for a recipient on the way out:
+encrypted for a recipient on the way out. The `.pgp` extension of the file name selects the PGP
+stream, and `option` gives that stream the recipient's key:
 
 ~~~ruby
 class ExportJob < RocketJob::Job
@@ -1194,12 +1228,15 @@ class ExportJob < RocketJob::Job
   end
 
   def download_file
-    path = IOStreams.path("names.csv")
+    path = IOStreams.path("names.csv.pgp")
     path.option(:pgp, import_and_trust_key: pgp_public_key)
     download(path)
   end
 end
 ~~~
+
+`option` only sets the options of a stream that the extensions of the file name select, so on
+`names.csv` it is ignored, and the file is written as plain CSV.
 
 ## Throttling concurrent workers
 
@@ -1258,7 +1295,8 @@ the reason shown in Mission Control while slices are throttled. It is recorded o
 ### Processing windows
 
 `RocketJob::Batch::ThrottleWindows` restricts when slices may be processed, which is useful for a
-long-running job that should only run outside business hours. It supports up to two windows. The
+long-running job that should only run outside business hours. It supports up to two windows, and
+slices are processed while either one is open; each window can also be used on its own. The
 windows only gate slice processing; the job can still start and finish at any time.
 
 ~~~ruby
@@ -1414,7 +1452,7 @@ slice.to_a                        # Array of records in this slice
 slice.size                        # Number of records in the slice
 slice.first_record_number         # Record number of the first record in its upload
 slice.failure_count               # How many times this slice has failed
-slice.worker_name                 # Worker that last processed the slice
+slice.exception.worker_name       # Worker that was processing the slice when it failed
 slice.failed_record               # The specific record that raised the exception
 ~~~
 
@@ -1479,6 +1517,15 @@ corrected record is the next one processed.
 A slice that fails once every record in it is processed, such as in an `after_slice` callback, has no
 `failed_record`, and its retry processes none of its records again, only the slice callbacks.
 
+When the output of a slice cannot be stored, such as output too large for a MongoDB document, its
+retry processes again the records whose output was lost. A slice that is processed again from its
+first record, such as one whose server died during its first attempt, replaces the output that the
+earlier attempt stored.
+
+In a job that includes `RocketJob::Plugins::Transaction`, a slice whose transaction rolled back,
+because a record raised, or a slice callback that runs within the transaction, is processed again
+from its first record when it is retried, see [Transactions](guide.html#transactions).
+
 **Example: fix every record in a slice.**
 Assigning an Array to `records` replaces them all, and is persisted by `save!`. The rows of a file
 keep the header row of their file, but not the line and record number of each row, which then count
@@ -1518,15 +1565,26 @@ slice and batch level:
 * `before_batch`, `after_batch`: run once for the whole job. They run asynchronously. `around_batch`
   is not supported.
 
+A `before_slice` callback that stops the job, such as with `pause!` or `fail!`, gives its slice back
+to the queue, so that the slice is processed once the job is resumed or retried.
+
+A `before_slice` callback that halts the slice callbacks with `throw(:abort)`, or an `around_slice`
+callback that does not yield, keeps the records of the slice from being processed, so the slice fails
+with `RocketJob::Batch::Worker::SliceHalted`, as when a `before_slice` callback raises, and its
+records are processed once the job is retried. A halt in a `before_slice` callback also skips the
+`after_slice` callbacks, while an `around_slice` callback that does not yield skips only those
+registered after it. To skip records on purpose, skip them in `perform`, such as by returning `nil`.
+
 `before_batch` is the place to upload data, and `after_batch` the place to download results or do
 final bookkeeping, as shown in the [single output file](#single-output-file-via-after_batch) and
 [lower priority](#lowering-priority-for-large-jobs) examples.
 
 A job that fails, or whose server dies, while its `before_batch` callbacks run, runs them again when
-it is retried or requeued. Before they run again, the job removes the slices that they uploaded, and
-puts back the `record_count` and the input categories as they were when the callbacks started,
-including the header row that an upload read. So uploading in `before_batch` does not duplicate the
-input, and slices uploaded before the job started are kept.
+it is retried or requeued. Before they run again, the job removes the slices that they uploaded, with
+`upload` or `upload_slice`, and puts back the `record_count`, and the file name and format of each
+input category, as they were when the callbacks started, so that a format of `:auto`, which an upload
+replaces with the format of its file, is `:auto` again. So uploading in `before_batch` does not
+duplicate the input, and slices uploaded before the job started are kept.
 
 ## Gathering statistics
 
@@ -1581,7 +1639,10 @@ statistics_inc("invalid.bad_country")
 Statistics are committed per slice using an atomic MongoDB `$inc`, so thousands of workers can update
 the same counters concurrently. Counts are gathered while a slice is processed and only saved for
 records that complete successfully: if a `perform` raises an exception, the increments from that record
-are discarded, so retrying a failed slice does not double-count.
+are discarded, so retrying a failed slice does not double-count. In a job that includes
+`RocketJob::Plugins::Transaction`, a slice whose transaction rolled back is processed again from its
+first record when it is retried, and the increments of the attempt that rolled back are discarded
+too, so each record is counted once.
 
 The built-in [`OnDemandBatchJob`](jobs.html#on-demand-batch-job) already includes this plugin, so
 `statistics_inc` is available in its `code` without any extra setup.
@@ -1593,7 +1654,7 @@ Including `RocketJob::Batch` adds these fields:
 | Field          | Description
 |:---------------|:------------
 | `record_count` | Total number of input records. Set automatically by `upload`. Until it is set, workers process slices but do not complete the job, which allows processing to begin while data is still uploading.
-| `sub_state`    | Read-only. Breaks the `running` state into `:before`, `:processing`, `:after`, and `:complete`.
+| `sub_state`    | Read-only. Breaks the `running` state into `:before`, `:processing`, and `:after`, and is cleared when the job completes.
 
 `percent_complete`, `worker_count`, and `worker_names` are all batch-aware. The `status` hash adds
 slice-level counts (`queued_slices`, `active_slices`, `failed_slices`, `output_slices`) and, while
@@ -1628,12 +1689,15 @@ stateDiagram-v2
     completed --> [*]
 
     running --> failed : a slice (or callback) fails
-    failed --> queued : retry (was in before_batch)
+    queued --> failed : fail
+    paused --> failed : fail
+    failed --> queued : retry (failed before processing)
     failed --> running : retry (re-run failed slices / after_batch)
 
     queued --> paused : pause
     running --> paused : pause (only during processing)
-    paused --> running : resume
+    paused --> running : resume (if paused while running)
+    paused --> queued : resume (if paused while queued)
 
     running --> queued : requeue (worker died, in before_batch)
     running --> running : requeue (worker died, processing / after_batch)
@@ -1650,7 +1714,7 @@ The three `running` sub-states, exposed on the read-only `sub_state` field:
 * **`before`**: the job has started and its `before_batch` callbacks are running on a single worker.
   This is where input is typically uploaded.
 * **`processing`**: slices are being claimed and processed concurrently by many workers. This is the
-  only sub-state in which a batch job is [pausable](#throttling-concurrent-workers).
+  only sub-state in which a running batch job can be [paused](guide.html#the-job-lifecycle).
 * **`after`**: every slice has finished, and the `after_batch` callbacks are running on a single
   worker (downloading results, final bookkeeping). `complete` then clears `sub_state` and moves the
   job to `completed`.
@@ -1659,10 +1723,11 @@ How batch jobs differ from simple jobs in this diagram:
 
 * **`fail`**: if any slice raises and only failed slices remain, the job as a whole becomes `failed`
   (see [Error handling](#error-handling)). Individual slices carry their own state and exceptions.
-* **`retry`** is sub-state aware: a job that failed during `before_batch` retries back to `queued`,
-  without what `before_batch` uploaded (see [Batch callbacks](#batch-callbacks)), while one that
-  failed during or after processing retries straight to `running` and reprocesses only the failed
-  slices, leaving already-completed records untouched.
+* **`retry`** is sub-state aware: a job that failed before processing, such as during `before_batch`,
+  retries back to `queued`, without what `before_batch` uploaded (see
+  [Batch callbacks](#batch-callbacks)), while one that failed during or after processing retries
+  straight to `running` and reprocesses only the failed slices, leaving already-completed records
+  untouched.
 * **`requeue`** (automatic when a worker's server dies) also depends on sub-state: work interrupted
   during `before_batch` goes back to `queued`, also without what it uploaded; work interrupted during processing or `after_batch` is
   requeued within `running` so the running slices are reclaimed by other workers.

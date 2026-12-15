@@ -45,7 +45,9 @@ Enqueue the job for processing:
 ReportJob.create!
 ~~~
 
-The next available worker on any server picks up the job, runs `perform`, and records the result.
+The next available worker on any server picks up the job and runs `perform`. The job then completes,
+or, when `perform` raises an exception, fails and keeps that exception. The value that `perform`
+returns is not kept, see [Collecting Output](#collecting-output).
 
 ### Changing a job's code
 
@@ -121,6 +123,11 @@ job.perform_now
 first, and it does not need a running Rocket Job server. Validations are still run before `perform`
 is called. This approach is used heavily in tests so that a server is not needed to run them.
 
+A job that was not saved stays in memory, also one that includes the [Cron](#scheduled-jobs)
+plugin, which then does not schedule its next run, or the [ProcessingWindow](#processing-window)
+plugin, which then runs it now, also outside its processing window. Use `create!` to schedule a job,
+or to queue it for its processing window.
+
 ## The Job Lifecycle
 
 Every job moves through a set of states, driven by a state machine. Knowing the states makes the
@@ -132,7 +139,7 @@ rest of this guide, and the [web interface](mission_control.html), easier to fol
 | `running`   | A worker is currently processing the job.
 | `completed` | Finished successfully. This is an end state. By default the job is then destroyed (see [Retention](#retention)).
 | `failed`    | Raised an exception. Retained so it can be retried or aborted.
-| `paused`    | Temporarily halted. Only [batch jobs](batch.html) (and jobs paused before they start) can be paused and later resumed.
+| `paused`    | Temporarily halted, until resumed or aborted. Any job can be paused while `queued`; only [batch jobs](batch.html), and classes that set `self.pausable = true`, while `running`.
 | `aborted`   | Cancelled and cannot be resumed. This is an end state.
 
 The transitions between these states are `start`, `complete`, `fail`, `retry`, `pause`, `resume`,
@@ -171,10 +178,11 @@ Reading the diagram:
   the default `destroy_on_complete` the `completed` job is then destroyed.
 * Any exception during processing triggers `fail`. A `failed` job is retained so it can be `retry`ed
   (back to `queued`) or `abort`ed.
-* `pause` / `resume` temporarily halt a job. Only [batch jobs](batch.html), and any job paused before
-  it starts, are pausable while `running`; a job paused while `queued` resumes to `queued`, even one
-  that ran before, such as a job retried after it failed, and one paused while `running` resumes to
-  `running`.
+* `pause` / `resume` temporarily halt a job. Any job can be paused while `queued`, but only
+  [batch jobs](batch.html) (while they process their slices), and job classes that set
+  `self.pausable = true`, can be paused while `running`. A job paused while `queued` resumes to
+  `queued`, even one that ran before, such as a job retried after it failed, and one paused while
+  `running` resumes to `running`.
 * `requeue` returns a `running` job to `queued`. Rocket Job does this automatically when the server
   (worker) processing the job dies, so the job is retried elsewhere.
 * `abort` cancels a job from almost any state. `completed` and `aborted` are the two end states.
@@ -192,12 +200,12 @@ job.completed?  # => false
 
 Each transition is callable as a method on the job, and every one comes in two forms:
 
-* `job.abort` runs the transition **in memory only**. The state field is updated on the instance,
-  but nothing is written to the database until you call `job.save!` yourself.
+* `job.abort` runs the transition **in memory**. The state field is updated on the instance, but the
+  job is not saved until you call `job.save!` yourself.
 * `job.abort!` (the bang form) runs the transition **and persists** the job in one step.
 
 ~~~ruby
-# In-memory only: the database still shows the old state
+# In memory: the database still shows the old state
 job.abort
 job.save!        # now the change is persisted
 
@@ -210,6 +218,21 @@ This applies to every transition, not just `abort`: `start`/`start!`, `complete`
 the non-bang form when you want to make other changes to the job and save them together; use the bang
 form for a one-shot transition. (Persistence is whiny: a failed save raises rather than returning
 `false`.)
+
+The [callbacks](#callbacks) of a transition run in both forms, and some of them write a saved job to
+the database even in the non-bang form:
+
+* `complete` destroys the job at once when `destroy_on_complete` is true, the default, so any later
+  change to that instance, such as setting a field, raises `FrozenError`.
+* With the [Retry](#automatic-retry) plugin, `fail` saves the job when it schedules a retry.
+* The [Cron](#scheduled-jobs) plugin clears the job's `cron_schedule` in the database, and creates its
+  next instance, when the job starts (or, with `cron_after_start = false`, when it completes, fails,
+  or is aborted), and the [ProcessingWindow](#processing-window) plugin saves a job that starts
+  outside its window back to `queued`.
+
+`requeue` and `requeue!` take the name of a server, such as `job.requeue!("host:1234")`, and return a
+`running` job to `queued` only when its worker is on that server. Without a server name they raise
+`ArgumentError`.
 
 ## Fields
 
@@ -238,7 +261,7 @@ The remaining standard fields are read-only and maintained by Rocket Job itself:
 | `started_at`       | Time    | When processing started.
 | `completed_at`     | Time    | When processing finished (also used for paused / aborted / failed times).
 | `failure_count`    | Integer | Number of times the job has failed.
-| `worker_name`      | String  | Name of the worker processing, or that processed, the job.
+| `worker_name`      | String  | Name of the worker that started the job, while it is `running`. Cleared when the job completes, fails, pauses, or is aborted, retried or requeued, so a job resumed to `running` has none.
 | `percent_complete` | Integer | Estimated progress from 0 to 100. A job can update this while running.
 | `exception`        | Embedded | Details of the last exception, when the job has failed. See [Exception Handling](#exception-handling).
 
@@ -326,8 +349,9 @@ Valid field types:
 `Mongoid::StringifiedSymbol` when a value should behave like a symbol in Ruby but be stored as a
 string.
 
-**Note:** when using the `Hash` type, use only strings for key names, and key names must not contain
-any `.` (periods):
+**Note:** when using the `Hash` type, use only strings for key names, and avoid `.` (periods) in key
+names: a query reads each period as a step into a nested Hash, so a value under such a key cannot be
+found by a query:
 
 ~~~ruby
 class ReportJob < RocketJob::Job
@@ -336,7 +360,7 @@ class ReportJob < RocketJob::Job
   field :statistics, type: Hash
 
   def perform
-    # Fails to save: the key name contains periods
+    # Saves, but cannot be queried: `where("statistics.this.is.bad" => 20)` does not find it
     self.statistics = {"this.is.bad" => 20}
 
     # Saves, but the symbol key is converted to a string. Not recommended:
@@ -572,12 +596,15 @@ they fail and can be retried, and they can be run immediately with the `Run` but
 interface.
 
 Add the `RocketJob::Plugins::Cron` plugin and set a `cron_schedule`. When a scheduled job is
-created, it is queued to run at the next occurrence of the schedule. When that instance completes,
-or fails, a new instance is automatically scheduled for the following occurrence.
+created, it is queued to run at the next occurrence of the schedule. When that instance starts, a new
+instance is automatically scheduled for the following occurrence, so a long run does not delay the
+next one.
 
-The next instance is only created once the current one has finished, so the system never runs two
-instances of the same scheduled job at once. For example, a job that takes 10 minutes but is
-scheduled every 5 minutes runs every 10 minutes.
+A run that takes longer than the interval therefore overlaps the next one: a job that takes 10
+minutes but is scheduled every 5 minutes has two instances running at once. For runs that must not
+overlap, set `self.cron_after_start = false`. The next instance is then created only once the current
+one completes, fails, or is aborted, for the first occurrence after that, so the same job runs every
+15 minutes. See [Scheduling options](#scheduling-options).
 
 There is no centralized scheduler and no scheduler process to start. Any Rocket Job worker can run a
 scheduled job, so there is no single point of failure. With a Linux cron, if the server hosting the
@@ -670,7 +697,6 @@ The `cron_schedule` field has the following format:
 
 * When specifying day of week, both day 0 and day 7 are Sunday.
 * Ranges and lists of numbers are allowed.
-* Ranges or lists of names are not allowed.
 * Ranges can include steps, so `1-9/2` is the same as `1,3,5,7,9`.
 * Months and days of the week can be specified by name, using the first three letters (case does
   not matter).
@@ -689,13 +715,13 @@ The `cron_schedule` field has the following format:
 | Every hour on the hour                                                                        |`0 * * * *`
 | Every day at 2am                                                                              |`0 2 * * *`
 | 5am and 5pm daily                                                                             |`0 5,17 * * *`
-| Every 4 hours                                                                                 |`* */4 * * *`
+| Every 4 hours                                                                                 |`0 */4 * * *`
 | Every month                                                                                   |`0 0 1 * *`
 | On the 5th and the 6th of every month                                                         |`0 0 5,6 * *`
 | Last day of the month                                                                         |`0 12 L * *`
 | 5 days before the end of the month                                                            |`0 0 -5 * *`
-| Every January                                                                                 |`0 0 * Jan *`
-| Every January, May and August                                                                 |`0 0 * Jan,May,Aug *`
+| Every day in January                                                                          |`0 0 * Jan *`
+| Every day in January, May and August                                                          |`0 0 * Jan,May,Aug *`
 | Quarterly                                                                                     |`0 0 1 */3 *`
 | Annually                                                                                      |`0 0 1 1 *`
 | Every Sunday and Friday at 5pm                                                                 |`0 17 * * Sun,Fri`
@@ -706,7 +732,7 @@ The `cron_schedule` field has the following format:
 | 4am and 5pm on Sunday and Monday only                                                          |`0 4,17 * * Sun,Mon`
 | Every night from the 5th to the 12th                                                           |`30 0 5-12 * *`
 | 10 days before the end of the month to 5 days before the end of the month                      |`0 0 -10--5 * *`
-| Every second day, 10 days before the end of the month to 5 days before the end of the month    |`0 0 -10--2/2 * *`
+| Every second day, 10 days before the end of the month to 5 days before the end of the month    |`0 0 -10--5/2 * *`
 
 To try out a cron entry and see when it would next run:
 
@@ -733,7 +759,7 @@ Change the schedule of an existing scheduled job:
 
 ~~~ruby
 job               = MyCronJob.queued.first
-job.cron_schedule = "* 1 * * * America/New_York"
+job.cron_schedule = "0 1 * * * America/New_York"
 job.save!
 ~~~
 
@@ -746,10 +772,14 @@ The Cron plugin adds two further fields:
 
 * `cron_singleton` (default `true`): prevent another instance of this job from being queued, running,
   failed, or paused with the _same_ `cron_schedule`. An instance with a different schedule string is
-  still allowed.
+  still allowed. An instance clears its own `cron_schedule` once it has created its next instance,
+  which by default is when it starts, so a running instance does not count, and this check does not
+  stop runs from overlapping: see `cron_after_start`.
 * `cron_after_start` (default `true`): when `true`, the next instance is scheduled as soon as the
-  current one starts, so a long-running instance does not delay the next occurrence. When `false`,
-  the next instance is only scheduled once the current one completes, fails, or is aborted.
+  current one starts, so a long-running instance does not delay the next occurrence, but can overlap
+  it. When `false`, the next instance is only scheduled once the current one completes, fails, or is
+  aborted, so the next run does not start while this one runs, unless a failed run is retried: it
+  then runs again while the next instance, scheduled when it failed, may run too.
 
 ### Carrying field values across runs
 
@@ -797,8 +827,12 @@ end
   with higher priority jobs, it runs once those finish, or once their priority is lowered.
 * A scheduled job is not rescheduled if it has passed its `expires_at`. This lets a scheduled job
   destroy itself at a future date by setting `expires_at`.
-* When a scheduled job fails, it creates a new scheduled instance and clears the `cron_schedule` on
-  the failed instance, so that retrying the failed instance does not create yet another schedule.
+* A scheduled job creates its next instance when it starts, or, with `cron_after_start = false`, when
+  it completes, fails, or is aborted. At the same time it clears its own `cron_schedule`, so that
+  retrying a failed instance does not create yet another schedule.
+* If the next instance cannot be created, such as when it is not valid after a change to the job
+  class, the job keeps its `cron_schedule`: by default it then fails as it starts, and retrying it,
+  such as from Mission Control, schedules the next instance.
 
 ## Processing Window
 
@@ -830,6 +864,11 @@ class BusinessHoursJob < RocketJob::Job
   end
 end
 ~~~
+
+A job created, or retried, outside its window gets a `run_at` of the start of the next window, so it
+can run as soon as that window opens. A later `run_at`, such as one supplied when the job is
+created, or the back-off of the [Retry](#automatic-retry) plugin, is kept: the job runs then if that
+time is within a window, and otherwise at the start of the next window after it.
 
 **Note:** if a job is created during the window but, due to busy or unavailable workers, is not
 processed before the window closes, it is re-queued for the beginning of the next window.
@@ -881,7 +920,8 @@ ReportJob.create!(retry_limit: 0)
   a failed resource. While waiting to retry, the job appears as `queued` (or `running`), not
   `failed`, in [Mission Control](mission_control.html).
 * A job is not retried if it has expired, if it exceeds its `retry_limit`, or if it fails
-  validations when the retry is attempted (an error is logged and the job is not retried).
+  validations when the retry is attempted (an error is logged, and the job stays `failed`, with its
+  exception).
 * While a job waits to be retried, its `exception` attribute keeps the exception that it failed with.
   Retrying a job by hand, such as from Mission Control, clears it, as for any job.
 
@@ -1014,6 +1054,21 @@ The `RocketJob::Plugins::Transaction` plugin wraps every `perform` call in an Ac
 transaction. If `perform` raises an exception, any database changes are rolled back. For
 [batch jobs](batch.html), the transaction wraps each slice, so an entire slice either succeeds or is
 rolled back, whether the job includes the plugin before or after `RocketJob::Batch`.
+
+A slice whose transaction rolled back, because one of its records raised, or a slice callback that
+runs within the transaction, is processed again from its first record when it is retried, and the
+results of that attempt replace the output that the failed attempt stored. With
+[`RocketJob::Batch::Statistics`](batch.html#gathering-statistics), the counts of an attempt that
+rolled back are not kept, so each record is counted once. A slice that fails after its transaction
+committed, such as in an `after_slice` callback that was registered before the job included the
+plugin, and so runs outside the transaction, processes none of its records again, as in any batch
+job.
+
+`ActiveRecord::Rollback` is the exception that Active Record rescues to roll a transaction back
+without an error. Raised in `perform`, it rolls back what the job, or the whole slice, changed, and
+the job completes as though `perform` had returned. In a batch job the slice is then done, so its
+records after the one that raised it are never processed. Raise another exception to fail the job,
+or the slice, instead.
 
 ~~~ruby
 # Update a User and create an Audit entry as a single database transaction.
@@ -1231,8 +1286,34 @@ Lifecycle (state transition) callbacks, one pair per [state transition](#the-job
 * `before_pause` / `after_pause`
 * `before_resume` / `after_resume`
 * `before_abort` / `after_abort`
+* `before_requeue` / `after_requeue`
 
-Send an email when a job starts, completes, fails, or aborts:
+Send an email when a job starts, completes, fails, or aborts, with an
+[Action Mailer](https://guides.rubyonrails.org/action_mailer_basics.html) mailer:
+
+~~~ruby
+class JobMailer < ActionMailer::Base
+  default from: "jobs@example.com"
+
+  def started(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} started", body: "Job #{job.id} started.")
+  end
+
+  def completed(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} completed", body: "Job #{job.id} completed.")
+  end
+
+  def failed(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} failed", body: job.exception.message)
+  end
+
+  def aborted(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} aborted", body: "Job #{job.id} was aborted.")
+  end
+end
+~~~
+
+The job calls the mailer from its callbacks:
 
 ~~~ruby
 class MyJob < RocketJob::Job
@@ -1250,19 +1331,19 @@ class MyJob < RocketJob::Job
   private
 
   def email_started
-    MyJob.started(email_recipients, self).deliver
+    JobMailer.started(email_recipients, self).deliver_now
   end
 
   def email_completed
-    MyJob.completed(email_recipients, self).deliver
+    JobMailer.completed(email_recipients, self).deliver_now
   end
 
   def email_failed
-    MyJob.failed(email_recipients, self).deliver
+    JobMailer.failed(email_recipients, self).deliver_now
   end
 
   def email_aborted
-    MyJob.aborted(email_recipients, self).deliver
+    JobMailer.aborted(email_recipients, self).deliver_now
   end
 end
 ~~~
@@ -1369,7 +1450,7 @@ determination:
 
 ~~~ruby
 if job.reload.failed?
-  puts "Job failed with: #{job.exception.klass}: #{job.exception.message}"
+  puts "Job failed with: #{job.exception.class_name}: #{job.exception.message}"
   puts "Backtrace:"
   puts job.exception.backtrace.join("\n")
 end
@@ -1393,6 +1474,9 @@ fields and instance variables) is safe. What is not safe is shared mutable state
 
 ~~~ruby
 class ReportJob < RocketJob::Job
+  field :report_date, type: Date, default: -> { Date.today }
+  field :row_count,   type: Integer
+
   def perform
     # Safe: local and instance state, scoped to this job instance / thread
     rows = Report.rows_for(report_date)
@@ -1418,7 +1502,7 @@ module EmailOnFailure
 
   included do
     # Add a persisted, user-editable field to every job that includes this plugin
-    field :email_recipients, type: Array, default: []
+    field :email_recipients, type: Array, default: [], user_editable: true
 
     # Hook into the job lifecycle
     after_fail :email_failure
@@ -1502,10 +1586,12 @@ Rocket Job automatically logs the start and completion of every `perform`, inclu
 How long each job takes is recorded as a metric too, whatever is logged, see [Metrics](#metrics).
 
 The `log_level` field overrides the log level for a single job, which is useful for quietening a
-noisy job or, conversely, turning up logging to `:trace` to debug one job:
+noisy job or, conversely, turning up logging to `:trace` to debug one job. It applies to what is
+logged while `perform` runs; the "Start #perform" and "Completed #perform" entries that Rocket Job
+logs around it are still logged at `:info`:
 
 ~~~ruby
-# Only log warnings and above for this job instance
+# Only log warnings and above from the perform of this job instance
 ReportJob.create!(log_level: :warn)
 ~~~
 
@@ -1702,6 +1788,9 @@ bundle exec rocketjob --where '{"priority":{"$lte":25}}'
 
 **Note:** regular expressions and JSON must be quoted and escaped appropriately for the shell.
 
+A blank filter, such as `--exclude "$EXCLUDE"` with the variable unset, is ignored, as if it was not
+given.
+
 ### Server options
 
 | Option                          | Description
@@ -1715,11 +1804,25 @@ bundle exec rocketjob --where '{"priority":{"$lte":25}}'
 | `-d`, `--dir DIR`               | Directory of the Rails app, if not the current directory.
 | `-e`, `--environment ENV`       | Environment to run in. Default: `RAILS_ENV` or `RACK_ENV` or `development`.
 | `-l`, `--log_level LEVEL`       | Log level: `trace`, `debug`, `info`, `warn`, `error`, or `fatal`.
-| `-f`, `--log_file FILE`         | Log file to write to. Default: `log/<environment>.log`.
+| `-f`, `--log_file FILE`         | Standalone only: log file to write to. Default: `log/<environment>.log`.
 | `--pidfile PATH`                | Write a pidfile to PATH.
-| `-m`, `--mongo FILE`            | Mongoid config file. Default: `config/mongoid.yml`.
-| `-s`, `--symmetric-encryption FILE` | Symmetric Encryption config file. Default: `config/symmetric-encryption.yml`.
+| `-m`, `--mongo FILE`            | Mongoid config file, read when Mongoid has no configuration. Default: `config/mongoid.yml`.
+| `-s`, `--symmetric-encryption FILE` | Symmetric Encryption config file, read with the Mongoid config file. Default: `config/symmetric-encryption.yml`.
 | `-v`, `--version`               | Print the Rocket Job version.
+| `-h`, `--help`                  | Print these options.
+
+The option marked "Standalone only" applies to a server that runs without Rails: in a Rails
+application, Rails Semantic Logger chooses the log file. Mongoid and Symmetric Encryption load
+their own configuration files in a Rails application too, so a server reads the files of `-m` and
+`-s` without Rails, or when Rails configured no Mongoid client. In a Rails application, an option
+given on the command line, such as `--name` or `--workers`, takes the place of the same setting in
+`config.rocket_job`.
+
+Each server needs a name of its own. A server does not start while another server of the same name
+is running: it exits with an error that names that server. A server of the same name that has missed
+its last 4 heartbeats, 60 seconds by default, such as one that was killed, or that has not finished
+starting that long after it was created, is replaced, which requeues its jobs, see
+[Deploy with Docker](deployment.html#deploy-with-docker).
 
 ### Managing running servers
 

@@ -79,9 +79,9 @@ documentation would look like locally after any changes.
 New and updated pages follow a few conventions so the site stays consistent:
 
 * Markdown is rendered with [kramdown](https://kramdown.gettalong.org). Generate the table of
-  contents automatically instead of maintaining it by hand: start the page with a `{:.no_toc}`
-  heading, followed by a `**Contents**` line and a `* TOC` / `{:toc}` block. See `index.md` or
-  `guide.md` for the pattern.
+  contents automatically instead of maintaining it by hand: start the page with a `**Contents**`
+  line and a `* TOC` / `{:toc}` block, with no heading above it, since the theme renders the title
+  in the page's front matter as its heading. See `index.md` or `guide.md` for the pattern.
 * Use tilde code fences (`~~~ruby`, `~~~bash`, `~~~yaml`), not triple backticks.
 * Link between pages with inline relative links to the rendered `.html`, for example
   `[Batch Guide](batch.html)`.

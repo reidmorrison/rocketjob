@@ -4,7 +4,7 @@
 #
 # Example: Iterate over all rows in a table:
 #   code = <<~CODE
-#     User.unscoped.all.order('updated_at DESC').each |user|
+#     User.unscoped.all.order('updated_at DESC').each do |user|
 #       user.cleanse_attributes!
 #       user.save!
 #     end
@@ -17,7 +17,7 @@
 #
 # Example: Test job in a console:
 #   code = <<~CODE
-#     User.unscoped.all.order('updated_at DESC').each |user|
+#     User.unscoped.all.order('updated_at DESC').each do |user|
 #       user.cleanse_attributes!
 #       user.save!
 #     end
@@ -64,14 +64,17 @@
 # Example: Automatically retry up to 5 times on failure:
 #
 #   RocketJob::Jobs::OnDemandJob.create!(
-#     retry_limit: 5
+#     retry_limit: 5,
 #     code:        code
 #   )
+require "rocket_job/jobs/stored_code"
+
 module RocketJob
   module Jobs
     class OnDemandJob < RocketJob::Job
       include RocketJob::Plugins::Cron
       include RocketJob::Plugins::Retry
+      include StoredCode
 
       self.description         = "On Demand Job"
       self.destroy_on_complete = false
@@ -89,13 +92,18 @@ module RocketJob
       private
 
       def load_code
-        instance_eval("def perform\n#{code}\nend", __FILE__, __LINE__)
+        instance_eval(perform_source, __FILE__, __LINE__)
       end
 
+      # Returns [String] the source of the method #perform that #load_code defines: the code as its body, as the job
+      # runs it, see StoredCode#code_to_run.
+      def perform_source
+        "def perform\n#{code_to_run(code)}\nend"
+      end
+
+      # Checks the code as the job runs it, as the body of #perform, see StoredCode#validate_code_to_run.
       def validate_code
-        load_code
-      rescue Exception => e
-        errors.add(:code, "Failed to parse :code, #{e.inspect}")
+        validate_code_to_run(:code, line: 0) { perform_source }
       end
 
       # Allow multiple instances of this job to run with the same cron schedule

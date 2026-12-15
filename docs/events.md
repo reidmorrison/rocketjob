@@ -167,11 +167,13 @@ RocketJob::Subscribers::Server.publish(:thread_dump)
 ~~~
 
 **Targeting a single server.** Instead of acting on every server, supply the
-server's `id` or `name`. Look up the server by its host name, then publish the
-event with its id:
+server's `id` or `name`. A server is named after its host name and process id,
+such as `myhost:1234`, unless it was started with `--name`, or its application
+sets `RocketJob::Config.server_name`. Look up the server by its name, then
+publish the event with its id:
 
 ~~~ruby
-server = RocketJob::Server.where(name: "myhost").first
+server = RocketJob::Server.where(name: "myhost:1234").first
 RocketJob::Subscribers::Server.publish(:stop, server_id: server.id)
 ~~~
 
@@ -183,10 +185,10 @@ above.
 `RocketJob::Subscribers::Worker` controls a single worker thread on a single
 server. These events require both `server_id` and `worker_id`.
 
-Stop worker `1` on the server named `myhost`:
+Stop worker `1` on the server named `myhost:1234`:
 
 ~~~ruby
-server = RocketJob::Server.where(name: "myhost").first
+server = RocketJob::Server.where(name: "myhost:1234").first
 RocketJob::Subscribers::Worker.publish(:stop, worker_id: 1, server_id: server.id)
 ~~~
 
@@ -218,21 +220,27 @@ Secret Config can also configure Rocket Job itself. For example, add the
 following to `config/application.rb`:
 
 ~~~ruby
+# A filter that is blank, such as an empty environment variable, is left unset:
+# a blank exclude_filter would otherwise exclude every job class.
+
 # Limit this server to only those job classes that match this regular expression (case-insensitive).
 # Example: "DirmonJob|WeeklyReportJob"
-if config.secret_config.key?("rocket_job/include_filter")
-  config.rocket_job.include_filter = Regexp.new(config.secret_config.fetch("rocket_job/include_filter"), true)
+if (filter = config.secret_config["rocket_job/include_filter"].presence)
+  config.rocket_job.include_filter = Regexp.new(filter, true)
 end
 
 # Prevent this server from working on any job classes that match this regular expression (case-insensitive).
 # Example: "DirmonJob|WeeklyReportJob"
-if config.secret_config.key?("rocket_job/exclude_filter")
-  config.rocket_job.exclude_filter = Regexp.new(config.secret_config.fetch("rocket_job/exclude_filter"), true)
+if (filter = config.secret_config["rocket_job/exclude_filter"].presence)
+  config.rocket_job.exclude_filter = Regexp.new(filter, true)
 end
 
-# Limit this server instance to the supplied mongo query filter. Supply as a string in JSON format.
-# Example: '{\"priority\":{\"$lte\":25}}'"
-config.rocket_job.where_filter      = config.secret_config.fetch("rocket_job/where_filter", type: :json, default: nil)
+# Limit this server instance to the supplied mongo query filter, supplied as JSON.
+# Example: {"priority":{"$lte":25}}
+if (filter = config.secret_config["rocket_job/where_filter"].presence)
+  config.rocket_job.where_filter = JSON.parse(filter)
+end
+
 config.rocket_job.max_workers       = config.secret_config.fetch("rocket_job/max_workers", type: :integer, default: 10)
 config.rocket_job.heartbeat_seconds = config.secret_config.fetch("rocket_job/heartbeat_seconds", type: :float, default: 15.0)
 config.rocket_job.max_poll_seconds  = config.secret_config.fetch("rocket_job/max_poll_seconds", type: :float, default: 5.0)

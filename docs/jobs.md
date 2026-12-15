@@ -38,8 +38,18 @@ than failed jobs that may still need investigation. A retention of `nil` means "
 | Paused    | never (`nil`)     |
 | Queued    | never (`nil`)     |
 
-The job uses the [Cron](guide.html#scheduled-jobs) plugin and runs every 15 minutes. It is also a
-singleton: only one instance can be queued or running at a time.
+A queued job is removed only once it has been due to run for longer than `queued_retention`, so a job
+whose `run_at` is still in the future, such as the next run of a
+[scheduled job](guide.html#scheduled-jobs), is never removed.
+
+A job whose class the server that runs the housekeeping job does not load, such as a class that a
+release removed, or a job of another application that shares the database, is kept, with a warning,
+since its slices cannot be found without its class.
+
+The job uses the [Cron](guide.html#scheduled-jobs) plugin and runs every 15 minutes. Rocket Job does
+not create it: create it once in each environment. Creating another while one with the same
+`cron_schedule` is queued, running, failed, or paused fails validation, but one with a different
+`cron_schedule` is created beside it.
 
 Create it with the defaults:
 
@@ -95,10 +105,16 @@ Start Dirmon for the first time:
 RocketJob::Jobs::DirmonJob.create!
 ~~~
 
-Dirmon is a singleton, so if an instance is already queued or running, `create!` raises:
+If a `DirmonJob` with the same `cron_schedule` is already queued, running, failed, or paused,
+`create!` raises `Mongoid::Errors::Validations`:
 
 ~~~
-Validation failed: State Another instance of this job is already queued or running
+message:
+  Validation of RocketJob::Jobs::DirmonJob failed.
+summary:
+  The following errors were found: State Another instance of RocketJob::Jobs::DirmonJob is already queued, running, failed, or paused with the same cron schedule: */5 * * * * UTC
+resolution:
+  Try persisting the document with valid data or remove the validations.
 ~~~
 
 Use `create` (without the bang) to start it only if one is not already present:
@@ -107,7 +123,17 @@ Use `create` (without the bang) to start it only if one is not already present:
 RocketJob::Jobs::DirmonJob.create
 ~~~
 
-Change the scan interval by supplying a `cron_schedule`. To scan every minute instead of every 5:
+The check compares schedules only: a `DirmonJob` with a different `cron_schedule` is created beside
+the first, and both then scan every entry. So to change the scan interval of a `DirmonJob` that is
+already queued, change its `cron_schedule` rather than create another. No `DirmonJob` is queued while
+it scans, so change it once the scan is done. To scan every minute instead of every 5:
+
+~~~ruby
+job = RocketJob::Jobs::DirmonJob.queued.first
+job.update_attributes!(cron_schedule: "*/1 * * * * UTC") if job
+~~~
+
+Or supply the `cron_schedule` when starting Dirmon for the first time:
 
 ~~~ruby
 RocketJob::Jobs::DirmonJob.create!(cron_schedule: "*/1 * * * * UTC")
@@ -185,9 +211,9 @@ RocketJob::Jobs::CopyFileJob.create!(
   source_url:  "/exports/uploads/important.csv.pgp",
   target_url:  "sftp://sftp.example.org/uploads/important.csv.pgp",
   target_args: {
-    username:    "Jack",
-    password:    "OpenSesame",
-    ssh_options: {
+    username:           "Jack",
+    encrypted_password: SymmetricEncryption.encrypt("OpenSesame"),
+    ssh_options:        {
       IdentityFile: "~/.ssh/secondary"
     }
   }
@@ -197,9 +223,11 @@ RocketJob::Jobs::CopyFileJob.create!(
 The `source_streams` and `target_streams` options apply IOStreams transformations (such as
 compression or encryption) on the way through, and `source_args` / `target_args` pass options to the
 underlying source and target. When the Symmetric Encryption gem is installed, any argument whose key
-starts with `encrypted_` is decrypted before use, and any whose key starts with `secret_config_` is
-looked up via [Secret Config](https://config.reidmorrison.com); the connection password is also stored
-encrypted.
+starts with `encrypted_`, such as `encrypted_password` above, is decrypted before use, under its name
+without the prefix. When the Secret Config gem is installed, any argument whose key starts with
+`secret_config_` is looked up via [Secret Config](https://config.reidmorrison.com) the same way, such
+as `secret_config_password: "sftp/password"`. Any other argument, such as a plain `password`, is
+stored in the job as given, in the clear, and the job is kept after it completes.
 
 A file is copied byte for byte, unless `source_encoding` or `target_encoding` is set, which converts
 its text from the encoding of the source to that of the target. When only one is set, the other is
@@ -254,8 +282,14 @@ RocketJob::Jobs::UploadFileJob.create!(
 `properties` is a hash of fields to set on the created job; each key must correspond to a writable
 field on that job class, or validation fails. `original_file_name` can be supplied so the job sees the
 original name (and its file extension, which drives format detection) even when the path on disk is a
-temporary name. If anything goes wrong during the upload, the partially-populated downstream job is
-cleaned up so no half-uploaded job is left behind.
+temporary name: it is passed to `#upload` as `file_name:` when `#upload` takes that keyword argument,
+as that of a batch job does. If anything goes wrong during the upload, the partially-populated
+downstream job is cleaned up so no half-uploaded job is left behind.
+
+With a `job_id`, the id to give the job, which Dirmon always sets, the file is uploaded only once,
+also when the upload job runs again, such as after its server was killed, or when it is retried: a
+run first removes what an earlier run uploaded before it stopped, and once the job is saved, a run
+completes, with a warning, without uploading the file again.
 
 ## On Demand Job
 
@@ -264,8 +298,9 @@ having to write and deploy a dedicated job class. It is ideal for one-off fixes,
 maintenance tasks that should run through the same queue, scheduling, and Mission Control machinery as
 everything else.
 
-The `code` field holds the Ruby to run; it is compiled into the job's `perform` method and validated
-when the job is saved, so a syntax error is caught immediately rather than at run time. The job keeps
+The `code` field holds the Ruby to run; it becomes the body of the job's `perform` method. Its syntax
+is checked when the job is saved, without running it, so a syntax error is caught immediately rather
+than at run time, with a validation error that names it and its line. The job keeps
 itself after completion (`destroy_on_complete = false`), and it includes the
 [Cron](guide.html#scheduled-jobs) and [Retry](guide.html#automatic-retry) plugins.
 
@@ -345,8 +380,11 @@ supplied `code` runs once per record, in parallel across workers. It is the stan
 correction or cleansing over a large set of rows.
 
 The `code` field is compiled into `perform(row)` and runs for every record. Optional `before_code` and
-`after_code` fields run once, before and after the batch, and are typically used to upload the records
-to process. As with `OnDemandJob`, all of the code is validated when the job is saved.
+`after_code` fields run once, before and after the batch; `before_code` is typically used to upload the
+records to process. As with `OnDemandJob`, the syntax of all of the code is checked when the job is
+saved, without running it. `before_code` and `after_code` are checked as they run, in the job itself
+rather than within a method, so code that Ruby rejects only within a method, such as a class
+definition, is accepted in them.
 
 Upload an Active Record relation and process each row by its id. Uploading a relation automatically
 sets `record_count`:
@@ -428,8 +466,12 @@ RocketJob::Jobs::ReEncrypt::RelationalJob.start
 ~~~
 
 Because it discovers columns by name, any table with an `encrypted_` column is processed, including
-temporary or non-application tables. Each table is processed in id ranges, and only values that change
-under the new key are written back.
+temporary or non-application tables. Each table is processed in id ranges. Each value is encrypted
+again with the current key, with a random IV and compressed when it was, and is written back only
+when it changed, as a value with a random IV always does. Since the job runs against a live database,
+each encrypted column of a row is updated only while it still holds the value that the job read: a
+column that the application changed in the meantime keeps its new value, and is logged and skipped,
+while the other columns of the row are encrypted again.
 
 Each job class finds the encrypted columns once in each process, the first time that it needs them, and
 keeps them. After a migration adds an encrypted column, restart the servers, and in a console that was

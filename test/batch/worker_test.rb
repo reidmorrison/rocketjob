@@ -234,6 +234,63 @@ module Batch
       end
     end
 
+    # Its slice callbacks halt once, before the records of the slice are processed, as `halt_with` names: "abort"
+    # throws :abort in a before_slice callback, "skip" is an around_slice callback that does not yield, and "pause"
+    # pauses the job in a before_slice callback, and then throws :abort.
+    class HaltInSliceJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+
+      input_category slice_size: 2
+      output_category
+
+      # Not fields, which a worker reloads, such as once only failed slices are left.
+      attr_accessor :halt_with
+      attr_writer :after_slice_calls
+
+      before_slice :halt_before_slice
+      around_slice :skip_slice
+      after_slice :count_after_slice
+
+      # Returns [Array] the records that #perform processed, in the order that it processed them.
+      def processed
+        @processed ||= []
+      end
+
+      def after_slice_calls
+        @after_slice_calls ||= 0
+      end
+
+      def perform(record)
+        processed << record
+        record
+      end
+
+      private
+
+      def halt_before_slice
+        return unless %w[abort pause].include?(halt_with)
+
+        pause! if halt_with == "pause"
+        self.halt_with = nil
+        throw(:abort)
+      end
+
+      def skip_slice
+        if halt_with == "skip"
+          self.halt_with = nil
+          return
+        end
+
+        yield
+      end
+
+      def count_after_slice
+        self.after_slice_calls += 1
+      end
+    end
+
     class AfterBatchJob < RocketJob::Job
       include RocketJob::Batch
 
@@ -251,6 +308,88 @@ module Batch
 
       def record_after_batch
         self.after_batch_ran = true
+      end
+    end
+
+    # Its before_slice callback removes records from each slice that it processes, also again when it retries one,
+    # which still holds the records as they were uploaded: by their place, the first record of the first slice, such as
+    # a header line, also when it then assigns the records that are left, or by their content, each record "skip". Each
+    # of `failures`, the name of a record or of a slice callback, raises once, in turn.
+    class RemoveInBeforeSliceJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+
+      input_category slice_size: 10
+      output_category
+
+      before_slice :remove_records
+      after_slice :fail_after_slice
+
+      # Do not try this at home. For quick testing only.
+      class << self
+        attr_accessor :remove_by, :failures, :processed
+      end
+
+      def perform(record)
+        fail_once(record)
+        self.class.processed << record
+        record
+      end
+
+      private
+
+      def remove_records
+        slice = rocket_job_slice
+        case self.class.remove_by
+        when "place"
+          slice.delete_record(0) if slice.first_record_number == 1
+        when "place, then assignment"
+          slice.delete_record(0) if slice.first_record_number == 1
+          slice.records = slice.map(&:strip)
+        else
+          while (index = slice.find_index("skip"))
+            slice.delete_record(index)
+          end
+        end
+        fail_once("before_slice")
+      end
+
+      def fail_after_slice
+        fail_once("after_slice")
+      end
+
+      def fail_once(name)
+        return unless self.class.failures.first == name
+
+        self.class.failures.shift
+        raise(ArgumentError, "Failed at #{name}")
+      end
+    end
+
+    # Its input is the rows of a CSV file, which keep their record numbers in the slice as it is stored, see
+    # IOStreams::Slice. Its before_slice callback removes the first row of the first slice by its place, and then
+    # assigns the rows that are left in an Array, as lines, or as Hashes with `remove_by` "place, then Hashes", which
+    # numbers them by their place.
+    class AssignRowsInBeforeSliceJob < RemoveInBeforeSliceJob
+      input_category format: :csv, schema: {"fields" => [{"name" => "name"}]}
+
+      def perform(record)
+        super(record["name"])
+      end
+
+      private
+
+      def remove_records
+        slice = rocket_job_slice
+        slice.delete_record(0) if slice.first_record_number == 1
+        slice.records =
+          if self.class.remove_by == "place, then Hashes"
+            slice.map { |row| {"name" => row} }
+          else
+            slice.map(&:strip)
+          end
+        fail_once("before_slice")
       end
     end
 
@@ -797,12 +936,14 @@ module Batch
 
           let(:worker) { RocketJob::Worker.new }
 
-          # Asserts that every slice of the job is queued, without a worker, as before a worker claimed it.
+          # Asserts that every slice of the job is queued, without a worker, as before a worker claimed it, and unchanged.
           def assert_slices_queued(job)
             assert_equal({"queued" => 3}, job.slices_left)
             job.input.each do |slice|
               assert_nil slice.worker_name
               assert_nil slice.started_at
+              assert_nil slice.exception
+              assert_nil slice.failure_count
             end
           end
 
@@ -872,6 +1013,148 @@ module Batch
             refute job.rocket_job_work(worker, false), "Looks for other work at once"
             assert_predicate job, :aborted?
             assert_equal 0, job.input.count
+          end
+        end
+
+        describe "a before_slice callback that removes records, which it removes again when the slice is retried" do
+          # Works on the supplied job, which removes records the supplied way, retrying it after each of the supplied
+          # failures, and asserts that it processed each record that is left once, whose output holds each result once.
+          def assert_each_record_once(job, remove_by, failures)
+            job.class.remove_by = remove_by
+            job.class.failures  = failures.dup
+            job.class.processed = []
+            job.save!
+            job.start!
+            failures.size.succ.times do
+              job.retry! if job.failed?
+              job.rocket_job_work(RocketJob::Worker.new, false)
+            end
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_empty job.class.failures
+            assert_equal %w[a b c d], job.class.processed
+            assert_equal %w[a b c d], job.output.flat_map(&:to_a)
+          end
+
+          failure_sequences = [%w[a], %w[b], %w[c], %w[d], %w[after_slice], %w[before_slice], %w[c before_slice]]
+
+          {
+            "place"                  => %w[header a b c d],
+            "place, then assignment" => %w[header a b c d],
+            "content"                => %w[a skip b c skip d]
+          }.each_pair do |remove_by, records|
+            failure_sequences.each do |failures|
+              it "by #{remove_by}, processes each other record once, after failing at #{failures.join(', then at ')}" do
+                job = RemoveInBeforeSliceJob.new
+                job.upload { |writer| records.each { |record| writer << record } }
+
+                assert_each_record_once(job, remove_by, failures)
+              end
+            end
+          end
+
+          ["place, then lines", "place, then Hashes"].each do |remove_by|
+            failure_sequences.each do |failures|
+              it "from the rows of a file, by #{remove_by}, processes each other row once, after failing at " \
+                 "#{failures.join(', then at ')}" do
+                job = AssignRowsInBeforeSliceJob.new
+                job.upload(StringIO.new("name\nheader\na\nb\nc\nd\n"), file_name: "names.csv")
+
+                assert_kind_of IOStreams::Slice, job.input.first.records
+                assert_each_record_once(job, remove_by, failures)
+              end
+            end
+          end
+        end
+
+        describe "slice callbacks that halt before the records of the slice are processed" do
+          # Two slices: a and b, then c.
+          let(:job) do
+            job = HaltInSliceJob.new
+            job.upload { |records| %w[a b c].each { |record| records << record } }
+            job.start!
+            job
+          end
+
+          let(:worker) { RocketJob::Worker.new }
+
+          # Asserts that the first slice of the job, whose callbacks halt, fails, with its records, and writes no output,
+          # that the job fails, as it does once only failed slices are left, and that its retry processes each record
+          # once.
+          def assert_halted_slice_fails(job, worker)
+            refute job.rocket_job_work(worker, false), "Looks for other work at once"
+
+            assert_predicate job, :failed?, -> { job.as_document.ai }
+            assert_equal "1 slices failed to process", job.exception.message
+            assert_equal({"failed" => 1}, job.slices_left)
+
+            slice = job.input.first
+
+            assert_equal %w[a b], slice.to_a
+            assert_equal 1, slice.failure_count
+            assert_equal "RocketJob::Batch::Worker::SliceHalted", slice.exception.class_name
+            assert_equal "A slice callback halted the slice before its records were processed, such as with " \
+                         "throw(:abort) in a before_slice callback, or an around_slice callback that did not yield",
+                         slice.exception.message
+            assert_equal %w[c], job.output.flat_map(&:to_a), "Writes no output for the slice that halted"
+            assert_equal %w[c], job.processed
+
+            job.retry!
+            job.rocket_job_work(worker, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal %w[c a b], job.processed, "Processes each record once"
+            assert_equal %w[a b c], job.output.flat_map(&:to_a)
+          end
+
+          it "fails the slice whose before_slice callback threw :abort, and processes it once the job is retried" do
+            job.halt_with = "abort"
+
+            assert_halted_slice_fails(job, worker)
+          end
+
+          it "fails the slice whose around_slice callback did not yield, and processes it once the job is retried" do
+            job.halt_with = "skip"
+
+            assert_halted_slice_fails(job, worker)
+          end
+
+          it "runs the after_slice callbacks of a slice whose before_slice callback halted once its records are processed" do
+            job.halt_with = "abort"
+            job.rocket_job_work(worker, false)
+
+            assert_equal 1, job.after_slice_calls, "Runs them only for the slice that was processed"
+
+            job.retry!
+            job.rocket_job_work(worker, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal 2, job.after_slice_calls
+          end
+
+          it "gives back the slice, unchanged, whose before_slice callback paused the job before it halted" do
+            job.halt_with = "pause"
+
+            refute job.rocket_job_work(worker, false), "Looks for other work at once"
+            assert_predicate job, :paused?
+            assert_equal({"queued" => 2}, job.slices_left)
+
+            slice = job.input.first
+
+            assert_equal %w[a b], slice.to_a
+            assert_nil slice.worker_name
+            assert_nil slice.started_at
+            assert_nil slice.exception
+            assert_nil slice.failure_count
+            assert_equal 0, job.output.count
+            assert_empty job.processed
+
+            job.resume!
+            job.rocket_job_work(worker, false)
+
+            assert_predicate job, :completed?, -> { job.as_document.ai }
+            assert_equal %w[a b c], job.processed
+            assert_equal %w[a b c], job.output.flat_map(&:to_a)
           end
         end
       end

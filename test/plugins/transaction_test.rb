@@ -56,6 +56,166 @@ module Plugins
       end
     end
 
+    class TransactionSliceJob < RocketJob::Job
+      include RocketJob::Batch
+      include RocketJob::Plugins::Transaction
+
+      self.destroy_on_complete = false
+      output_category
+
+      # The login whose record raises after it created its user.
+      field :fail_on, type: String
+
+      def perform(login)
+        User.create!(login: login)
+        raise(ArgumentError, "Failed on #{login}") if login == fail_on
+
+        login
+      end
+    end
+
+    # Its after_slice callback, registered before the plugin, runs outside the transaction, once it committed.
+    class OuterAfterSliceJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+      output_category
+
+      field :fail_after, type: Mongoid::Boolean
+
+      after_slice :notify
+
+      include RocketJob::Plugins::Transaction
+
+      def perform(login)
+        User.create!(login: login)
+        login
+      end
+
+      private
+
+      def notify
+        raise(ArgumentError, "Failed after the slice") if fail_after
+      end
+    end
+
+    # Its after_slice callback, registered after the plugin, runs within the transaction.
+    class InnerAfterSliceJob < RocketJob::Job
+      include RocketJob::Batch
+      include RocketJob::Plugins::Transaction
+
+      self.destroy_on_complete = false
+      output_category
+
+      field :fail_after, type: Mongoid::Boolean
+
+      after_slice :notify
+
+      def perform(login)
+        User.create!(login: login)
+        login
+      end
+
+      private
+
+      def notify
+        raise(ArgumentError, "Failed after the slice") if fail_after
+      end
+    end
+
+    # Its after_slice callback, registered before the plugin, runs outside the transaction, once it committed, and its
+    # before_slice callback, registered after the plugin, within the transaction, before any record.
+    class OuterAfterInnerBeforeSliceJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+      output_category
+
+      field :fail_after, type: Mongoid::Boolean
+      field :fail_before, type: Mongoid::Boolean
+
+      after_slice :notify
+
+      include RocketJob::Plugins::Transaction
+
+      before_slice :check
+
+      def perform(login)
+        User.create!(login: login)
+        login
+      end
+
+      private
+
+      def notify
+        raise(ArgumentError, "Failed after the slice") if fail_after
+      end
+
+      def check
+        raise(ArgumentError, "Failed before the slice") if fail_before
+      end
+    end
+
+    # Counts each user, with the statistics outside the transaction.
+    class StatisticsOuterJob < RocketJob::Job
+      include RocketJob::Batch
+      include RocketJob::Batch::Statistics
+      include RocketJob::Plugins::Transaction
+
+      self.destroy_on_complete = false
+
+      field :fail_on, type: String
+
+      def perform(login)
+        statistics_inc("users")
+        User.create!(login: login)
+        raise(ArgumentError, "Failed on #{login}") if login == fail_on
+      end
+    end
+
+    # Counts each user, with the statistics within the transaction.
+    class StatisticsInnerJob < RocketJob::Job
+      include RocketJob::Batch
+      include RocketJob::Plugins::Transaction
+      include RocketJob::Batch::Statistics
+
+      self.destroy_on_complete = false
+
+      field :fail_on, type: String
+
+      def perform(login)
+        statistics_inc("users")
+        User.create!(login: login)
+        raise(ArgumentError, "Failed on #{login}") if login == fail_on
+      end
+    end
+
+    # Counts each user, with the statistics within the transaction, gathered before an after_slice callback within the
+    # transaction that can fail.
+    class StatisticsBeforeFailureJob < RocketJob::Job
+      include RocketJob::Batch
+      include RocketJob::Plugins::Transaction
+
+      after_slice :notify
+
+      include RocketJob::Batch::Statistics
+
+      self.destroy_on_complete = false
+
+      field :fail_after, type: Mongoid::Boolean, default: false
+
+      def perform(login)
+        statistics_inc("users")
+        User.create!(login: login)
+      end
+
+      private
+
+      def notify
+        raise(ArgumentError, "Failed after the slice") if fail_after
+      end
+    end
+
     class TransactionSubclassBatchJob < CommitTransactionJob
       include RocketJob::Batch
 
@@ -64,7 +224,7 @@ module Plugins
       end
     end
 
-    describe RocketJob::Plugins::Job::Logger do
+    describe RocketJob::Plugins::Transaction do
       before do
         User.delete_all
         CommitTransactionJob.delete_all
@@ -84,7 +244,7 @@ module Plugins
 
         it "wraps each slice of a batch job, whether it is included before or after RocketJob::Batch" do
           [TransactionBeforeBatchJob, TransactionAfterBatchJob, TransactionSubclassBatchJob].each do |klass|
-            assert(klass.send(:get_callbacks, :slice).find { |c| c.filter == :rocket_job_transaction }, klass.name)
+            assert(klass.send(:get_callbacks, :slice).find { |c| c.filter == :rocket_job_slice_transaction }, klass.name)
             refute(klass.send(:get_callbacks, :perform).find { |c| c.filter == :rocket_job_transaction }, klass.name)
           end
         end
@@ -113,6 +273,128 @@ module Plugins
           end
           assert_predicate job, :failed?
           assert_equal 0, User.count
+        end
+      end
+
+      describe "a slice of a batch job" do
+        after do
+          RocketJob::Job.delete_all
+        end
+
+        # Fails the job's slice of the users a, b and c, then retries it with the supplied changes.
+        def fail_and_retry(job, **changes)
+          job.upload do |records|
+            %w[a b c].each { |login| records << login }
+          end
+          # Saved, since an unsaved job keeps its statistics in memory.
+          job.save!
+          job.start
+          job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate job, :failed?
+          yield if block_given?
+
+          job.assign_attributes(changes)
+          job.retry!
+          job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate job, :completed?, -> { job.as_document.ai }
+        end
+
+        it "is not processed again once it failed after its transaction committed" do
+          @job = OuterAfterSliceJob.new(fail_after: true)
+
+          fail_and_retry(@job, fail_after: false) do
+            assert_equal %w[a b c], User.order(:id).pluck(:login)
+          end
+
+          assert_equal %w[a b c], User.order(:id).pluck(:login)
+          assert_equal %w[a b c], @job.output.flat_map(&:to_a)
+        end
+
+        it "is not processed again once its transaction committed, though a later attempt rolled back before any record" do
+          @job = OuterAfterInnerBeforeSliceJob.new(fail_after: true)
+          @job.upload do |records|
+            %w[a b c].each { |login| records << login }
+          end
+          @job.start
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :failed?
+          assert_equal %w[a b c], User.order(:id).pluck(:login)
+
+          # The retry has no record left to process, and its transaction rolls back.
+          @job.assign_attributes(fail_after: false, fail_before: true)
+          @job.retry!
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :failed?
+          assert_equal "Failed before the slice", @job.input.first.exception.message
+
+          @job.fail_before = false
+          @job.retry!
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :completed?, -> { @job.as_document.ai }
+          assert_equal %w[a b c], User.order(:id).pluck(:login)
+          assert_equal %w[a b c], @job.output.flat_map(&:to_a)
+        end
+
+        it "is processed again from its first record once a callback within its transaction failed" do
+          @job = InnerAfterSliceJob.new(fail_after: true)
+
+          fail_and_retry(@job, fail_after: false) do
+            assert_equal 0, User.count
+          end
+
+          assert_equal %w[a b c], User.order(:id).pluck(:login)
+          assert_equal %w[a b c], @job.output.flat_map(&:to_a)
+        end
+
+        it "counts the statistics of an attempt whose transaction rolled back only once it is retried" do
+          [StatisticsOuterJob, StatisticsInnerJob].each do |klass|
+            User.delete_all
+            @job = klass.new(fail_on: "b")
+
+            fail_and_retry(@job, fail_on: nil) do
+              assert_empty @job.reload.statistics, klass.name
+            end
+
+            assert_equal({"users" => 3}, @job.reload.statistics, klass.name)
+          end
+        end
+
+        it "counts the statistics of an attempt whose transaction rolled back once they were gathered only once" do
+          @job = StatisticsBeforeFailureJob.new(fail_after: true)
+
+          fail_and_retry(@job, fail_after: false) do
+            assert_equal 0, User.count
+            assert_empty @job.reload.statistics
+          end
+
+          assert_equal %w[a b c], User.order(:id).pluck(:login)
+          assert_equal({"users" => 3}, @job.reload.statistics)
+        end
+
+        it "is processed again from its first record once it failed, since its transaction rolled back every record" do
+          @job = TransactionSliceJob.new(fail_on: "b")
+          @job.upload do |records|
+            %w[a b c].each { |login| records << login }
+          end
+          @job.start
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :failed?
+          assert_equal 0, User.count
+          assert_equal "b", @job.input.first.failed_record
+
+          @job.fail_on = nil
+          @job.retry!
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :completed?, -> { @job.as_document.ai }
+          assert_equal %w[a b c], User.order(:id).pluck(:login)
+          assert_equal %w[a b c], @job.output.flat_map(&:to_a)
         end
       end
     end

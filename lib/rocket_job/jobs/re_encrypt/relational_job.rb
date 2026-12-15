@@ -90,19 +90,19 @@ if defined?(ActiveRecord)
 
             # Use AR to fetch all the records, whose rows Active Record may freeze.
             connection.select_rows(sql).each do |id, *values|
-              updates = columns.zip(values).filter_map do |column, value|
+              changes = columns.zip(values).filter_map do |column, value|
                 # Skip blank values, which are not encrypted.
                 next if value.blank?
 
                 new_value = re_encrypt(value)
-                "#{connection.quote_column_name(column)} = #{connection.quote(new_value)}" if new_value != value
+                next if new_value == value
+
+                [connection.quote_column_name(column), connection.quote(value), connection.quote(new_value)]
               end
-              if updates.empty?
+              if changes.empty?
                 logger.trace { "Skipping empty values #{table_name}:#{id}" }
               else
-                update = "update #{quoted_table_name} set #{updates.join(', ')} where id=#{connection.quote(id)}"
-                logger.trace { update }
-                connection.execute update
+                update_row(connection, id, changes)
               end
             end
           end
@@ -136,10 +136,46 @@ if defined?(ActiveRecord)
             @quoted_table_name ||= self.class.connection.quote_table_name(table_name)
           end
 
+          # Writes the supplied changes to the row with the supplied id: each `[column, value, new_value]`, quoted, sets
+          # the column to its new value only while it still holds the value that was read, so that a value that the
+          # application wrote since then is kept, rather than overwritten, since the job runs against a live database.
+          #
+          # Every column in one update, which changes none of them when the application wrote any one of them since
+          # then: each column is then updated on its own, as is a single column, so that each of the others is still
+          # encrypted again with the current key, and each column whose value the application changed is logged and kept.
+          def update_row(connection, id, changes)
+            return if changes.size > 1 && update_columns(connection, id, changes).positive?
+
+            changes.each do |change|
+              next if update_columns(connection, id, [change]).positive?
+
+              logger.warn("Skipping #{change.first} of #{table_name}:#{id}, whose encrypted value changed after it " \
+                          "was read, keeping its new value")
+            end
+          end
+
+          # Returns [Integer] the number of rows updated: 1 when each of the supplied columns of the row with the supplied
+          # id still holds the value that was read, see #update_row, which sets each to its new value, otherwise 0.
+          def update_columns(connection, id, changes)
+            assignments = changes.map { |column, _value, new_value| "#{column} = #{new_value}" }.join(", ")
+            conditions  = changes.map { |column, value, _new_value| "#{column} = #{value}" }.join(" and ")
+            update      = "update #{quoted_table_name} set #{assignments} where id=#{connection.quote(id)} and #{conditions}"
+            logger.trace { update }
+            connection.update(update)
+          end
+
+          # Returns [String] the supplied value encrypted again with the current key, with a random IV and compressed when
+          # it was, as its Symmetric Encryption header says, so that equal values do not become equal ciphertexts. A value
+          # without a header had neither.
           def re_encrypt(encrypted_value)
             return encrypted_value if (encrypted_value == "") || encrypted_value.nil?
 
-            SymmetricEncryption.encrypt(SymmetricEncryption.decrypt(encrypted_value))
+            header = SymmetricEncryption.header(encrypted_value)
+            SymmetricEncryption.encrypt(
+              SymmetricEncryption.decrypt(encrypted_value),
+              random_iv: header ? !header.iv.nil? : false,
+              compress:  header ? header.compressed? : false
+            )
           end
 
           # Upload the range of ids of all rows in the specified table, highest ids first, one range per slice, see

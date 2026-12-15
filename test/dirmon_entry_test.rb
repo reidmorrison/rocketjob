@@ -474,6 +474,67 @@ class DirmonEntryTest < Minitest::Test
           refute_predicate dirmon_entry, :valid?
           assert_equal ["can't be blank"], dirmon_entry.errors[:pattern], dirmon_entry.errors.messages.ai
         end
+
+        [
+          "sftp://sftp.example.org/allowed/../secret/*.csv",
+          "sftp://user:secret@sftp.example.org/allowed/%2e%2E/secret/*.csv",
+          "sftp://sftp.example.org/allowed/./in/*.csv",
+          "sftp://sftp.example.org/allowed/*/../../secret/*.csv",
+          "s3://bucket/allowed/../secret/*.csv",
+          # IOStreams decodes an encoded `/` into a separator, so that these list `/allowed/../secret`.
+          "sftp://sftp.example.org/allowed/..%2Fsecret/*.csv",
+          "sftp://sftp.example.org/allowed/%2E%2E%2Fsecret/*.csv",
+          # A name that decodes to a byte that is not valid UTF-8, such as the Latin-1 `é` of `caf%E9`.
+          "sftp://sftp.example.org/allowed/caf%E9/../../secret/*.csv"
+        ].each do |pattern|
+          it "rejects a url with a `.` or `..` directory, which its store does not resolve to a real path: #{pattern}" do
+            dirmon_entry.pattern = pattern
+
+            refute_predicate dirmon_entry, :valid?
+            assert_equal ["cannot have a `.` or `..` directory in a url"], dirmon_entry.errors[:pattern]
+          end
+        end
+
+        it "accepts a url with names that start with a dot" do
+          dirmon_entry.pattern = "sftp://sftp.example.org/in/.hidden/..data/*.csv"
+
+          assert_predicate dirmon_entry, :valid?, -> { dirmon_entry.errors.messages.ai }
+        end
+
+        it "accepts a local pattern with a `..` directory, whose files are checked by their real paths" do
+          dirmon_entry.pattern = "test/../test/files/*"
+
+          assert_predicate dirmon_entry, :valid?, -> { dirmon_entry.errors.messages.ai }
+        end
+      end
+
+      describe "name" do
+        # Returns [RocketJob::DirmonEntry] a new entry with the supplied name and pattern.
+        def entry_named(name, pattern)
+          RocketJob::DirmonEntry.new(name: name, job_class_name: "DirmonEntryTest::TestJob", pattern: pattern)
+        end
+
+        it "can be left out of any number of entries, since it is optional" do
+          entry_named(nil, "test/files/a/*").save!
+          entry = entry_named(nil, "test/files/b/*")
+
+          assert_predicate entry, :valid?, -> { entry.errors.messages.ai }
+        end
+
+        it "can be left blank in any number of entries, as a web form submits a name that is left out" do
+          entry_named("", "test/files/a/*").save!
+          entry = entry_named("", "test/files/b/*")
+
+          assert_predicate entry, :valid?, -> { entry.errors.messages.ai }
+        end
+
+        it "is unique" do
+          entry_named("Orders", "test/files/a/*").save!
+          entry = entry_named("Orders", "test/files/b/*")
+
+          refute_predicate entry, :valid?
+          assert_equal ["has already been taken"], entry.errors[:name]
+        end
       end
 
       describe "job_class_name" do
@@ -675,6 +736,27 @@ class DirmonEntryTest < Minitest::Test
           refute(events.any? { |event| "#{event.message}#{event.payload}".include?("secret") })
         end
 
+        it "skips a file whose name has a `..` directory, which can leave the whitelisted path that it starts with" do
+          # As IOStreams lists the files of the pattern `sftp://sftp.example.org/allowed/../secret/*.csv`.
+          sftp = IOStreams.path("sftp://sftp.example.org/allowed/../secret/data.csv")
+          IOStreams.stub(:each_child, ->(_pattern, &block) { block.call(sftp) }) do
+            dirmon_entry.stub(:whitelist_paths, ["sftp://sftp.example.org/allowed"]) do
+              dirmon_entry.each { |_path| flunk("Must skip a file outside of the whitelist") }
+            end
+          end
+        end
+
+        it "checks a file whose name is not valid UTF-8, such as one with a Latin-1 `é`, against the whitelist" do
+          path = IOStreams.path("/data/in/caf\xE9.csv".dup.force_encoding(Encoding::UTF_8))
+
+          dirmon_entry.stub(:whitelist_paths, ["/data/in"]) do
+            assert dirmon_entry.send(:whitelisted?, path)
+          end
+          dirmon_entry.stub(:whitelist_paths, ["/data/out"]) do
+            refute dirmon_entry.send(:whitelisted?, path)
+          end
+        end
+
         it "skips a file that was removed after it was found" do
           removed = IOStreams.path("test/files/removed.txt")
           files   = []
@@ -743,6 +825,36 @@ class DirmonEntryTest < Minitest::Test
           end
         end
 
+        it "skips the files that it archived to a relative archive directory beside their own directory" do
+          Dir.mktmpdir do |dir|
+            FileUtils.mkdir_p(["#{dir}/in/east", "#{dir}/in/archive"])
+            # Where `../archive` puts the file `in/east/orders.csv` once it is archived: `in/east/../archive`.
+            %w[in/orders.csv in/east/orders.csv in/archive/1_orders.csv].each do |name|
+              File.write("#{dir}/#{name}", "Hello World")
+            end
+            dirmon_entry.pattern           = "#{dir}/in/**/*"
+            dirmon_entry.archive_directory = "../archive"
+            files                          = []
+            dirmon_entry.each { |file_name| files << file_name.to_s.delete_prefix("#{File.realpath(dir)}/") }
+
+            assert_equal %w[in/east/orders.csv in/orders.csv], files.sort
+          end
+        end
+
+        %w[. ..].each do |archive_directory|
+          it "reads the files of the directory that it starts in, when its archive directory names none: #{archive_directory}" do
+            Dir.mktmpdir do |dir|
+              File.write("#{dir}/orders.csv", "Hello World")
+              dirmon_entry.pattern           = "#{dir}/*"
+              dirmon_entry.archive_directory = archive_directory
+              files                          = []
+              dirmon_entry.each { |file_name| files << file_name.basename }
+
+              assert_equal %w[orders.csv], files
+            end
+          end
+        end
+
         it "reads the files below a directory with the name of its archive directory further up" do
           Dir.mktmpdir do |dir|
             FileUtils.mkdir_p("#{dir}/archive/incoming/archive")
@@ -754,6 +866,60 @@ class DirmonEntryTest < Minitest::Test
             dirmon_entry.each { |file_name| files << file_name.to_s.delete_prefix("#{File.realpath(dir)}/") }
 
             assert_equal %w[archive/incoming/orders.csv], files
+          end
+        end
+
+        describe "of an SFTP pattern with a user name, whose files IOStreams lists without it" do
+          # Returns [Array<String>] the files that the entry yields of the supplied files, which IOStreams lists.
+          def files_of(*names)
+            listed = names.map { |name| IOStreams.path("sftp://sftp.example.org#{name}", username: "acme") }
+            files  = []
+            IOStreams.stub(:each_child, ->(_pattern, &block) { listed.each { |path| block.call(path) } }) do
+              dirmon_entry.each { |path| files << path.path }
+            end
+            files
+          end
+
+          {
+            "sftp://acme@sftp.example.org/archive/in/**/*"        => "/archive/in",
+            "sftp://acme@sftp.example.org/archive/my%20in/**/*.*" => "/archive/my in"
+          }.each_pair do |pattern, directory|
+            it "skips only its archived files, though it starts within a directory named as its archive directory: #{pattern}" do
+              dirmon_entry.pattern           = pattern
+              dirmon_entry.archive_directory = "archive"
+
+              assert_equal ["#{directory}/orders.csv"], files_of("#{directory}/orders.csv", "#{directory}/archive/1_orders.csv")
+            end
+          end
+
+          it "skips the files in an absolute archive directory with the user name" do
+            dirmon_entry.pattern           = "sftp://acme@sftp.example.org/in/**/*"
+            dirmon_entry.archive_directory = "sftp://acme@sftp.example.org/in/done"
+
+            assert_equal ["/in/orders.csv"], files_of("/in/orders.csv", "/in/done/1_orders.csv")
+          end
+
+          it "reads the files within a whitelisted url with the user name, but not those in a directory that only starts with its name" do
+            dirmon_entry.pattern           = "sftp://acme@sftp.example.org/**/*.csv"
+            dirmon_entry.archive_directory = "archive"
+            files                          = dirmon_entry.stub(:whitelist_paths, ["sftp://acme@sftp.example.org/in"]) do
+              files_of("/in/orders.csv", "/in/east/orders.csv", "/inbox/orders.csv")
+            end
+
+            assert_equal ["/in/orders.csv", "/in/east/orders.csv"], files
+          end
+
+          it "logs a file outside of the whitelist without the credentials of the whitelisted urls" do
+            dirmon_entry.pattern = "sftp://acme@sftp.example.org/out/*.csv"
+            events               = semantic_logger_events do
+              dirmon_entry.stub(:whitelist_paths, ["sftp://acme:secret@sftp.example.org/in"]) do
+                assert_empty files_of("/out/orders.csv")
+              end
+            end
+
+            assert(events.any? { |event| event.message.include?("whitelisted paths: sftp://sftp.example.org/in") },
+                   -> { events.map(&:message).ai })
+            refute(events.any? { |event| "#{event.message}#{event.payload}".include?("secret") })
           end
         end
 
@@ -769,6 +935,59 @@ class DirmonEntryTest < Minitest::Test
             dirmon_entry.each { |file_name| files << file_name.to_s.delete_prefix("#{dir}/") }
 
             assert_equal %w[done_2026/orders.csv], files
+          end
+        end
+
+        describe "a file that is a symbolic link" do
+          # Yields the real path of a new directory with the directories `in` and `elsewhere`, and the file
+          # `in/orders.csv`.
+          def in_directory
+            Dir.mktmpdir do |dir|
+              dir = File.realpath(dir)
+              FileUtils.mkdir_p(["#{dir}/in", "#{dir}/elsewhere"])
+              File.write("#{dir}/in/orders.csv", "Hello World")
+              dirmon_entry.pattern = "#{dir}/in/*"
+              yield(dir)
+            end
+          end
+
+          it "is skipped, with a warning, rather than the file that it refers to, which can be anywhere" do
+            in_directory do |dir|
+              File.write("#{dir}/elsewhere/secret.csv", "Hello World")
+              File.symlink("#{dir}/elsewhere/secret.csv", "#{dir}/in/link.csv")
+              files  = []
+              events = semantic_logger_events { dirmon_entry.each { |file_name| files << file_name.to_s } }
+
+              assert_equal ["#{dir}/in/orders.csv"], files
+              assert(events.any? { |event| event.level == :warn && event.message.include?("#{dir}/in/link.csv") },
+                     -> { events.map(&:message).ai })
+            end
+          end
+
+          it "is skipped, with a warning, when it refers to nothing" do
+            in_directory do |dir|
+              File.symlink("#{dir}/elsewhere/removed.csv", "#{dir}/in/link.csv")
+              files  = []
+              events = semantic_logger_events { dirmon_entry.each { |file_name| files << file_name.to_s } }
+
+              assert_equal ["#{dir}/in/orders.csv"], files
+              assert(events.any? { |event| event.level == :warn && event.message.include?("#{dir}/in/link.csv") },
+                     -> { events.map(&:message).ai })
+            end
+          end
+        end
+
+        it "reads the files of a directory that it reaches through a symbolic link" do
+          Dir.mktmpdir do |dir|
+            real = File.join(File.realpath(dir), "real")
+            FileUtils.mkdir_p(real)
+            File.write("#{real}/orders.csv", "Hello World")
+            File.symlink(real, File.join(File.realpath(dir), "link"))
+            dirmon_entry.pattern = "#{File.realpath(dir)}/link/*"
+            files                = []
+            dirmon_entry.each { |file_name| files << file_name.to_s }
+
+            assert_equal ["#{real}/orders.csv"], files
           end
         end
 

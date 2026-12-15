@@ -51,12 +51,20 @@ module RocketJob
       # #current_record_number. nil until a worker starts on this slice.
       #
       # A record number rather than a place in this slice, so that a record removed before a retry, see #delete_record,
-      # does not move it to another record. A slice saved by Rocket Job 7 holds the place instead, which is converted
-      # when it is read, see #convert_saved_position.
+      # does not move it to another record. A failure saves the number of the record in the records as they are stored,
+      # since it does not save them, see #save_failure. A slice saved by Rocket Job 7 holds the place instead, which is
+      # converted when it is read, see #convert_saved_position.
       field :processing_at_record, type: Integer
 
       # This name of the worker that this job is being processed by, or was processed by
       field :worker_name, type: String
+
+      # Whether what the records of this slice changed, as an attempt processed them, lasts only once that attempt
+      # commits it, see #hold_changes: true from the start of such an attempt with a record left to process, such as one
+      # within a transaction, see RocketJob::Plugins::Transaction, until it commits, see #commit_changes, and saved with
+      # the failure of the slice when it did not, such as when its transaction rolled back, so that the next attempt
+      # processes every record again. nil otherwise.
+      field :uncommitted, type: Mongoid::Boolean
 
       # The id of the upload that inserted this slice, when its uploader named one, so that the slices of that upload
       # can be removed again, see RocketJob::Sliced::Input#delete_upload.
@@ -67,6 +75,8 @@ module RocketJob
 
       after_find :parse_records
       after_find :convert_saved_position
+      # Every save apart from that of a failure stores the records, see #atomic_updates.
+      after_save :forget_removed_places, unless: :saving_failure?
 
       # State Machine events and transitions
       #
@@ -150,18 +160,34 @@ module RocketJob
       # #replace_record and #delete_record do, but are numbered from #first_record_number, without lines, and keep those
       # numbers afterwards. Records that are not rows, such as Hashes, are assigned as they are.
       #
-      # Since records assigned in an Array do not keep the numbers of the records that they replace, the slice then
-      # points at the record in the same place as the record that it was processing, see #processing_at_record.
+      # Records in an Array that replace records numbered by their place, see #record_number_at, take their places, so
+      # the slice keeps the number that it points at, also after the last record. Since records assigned in an Array do
+      # not keep the numbers of the rows of a file that they replace, the slice then points at the record in the same
+      # place as the row that it was processing, see #processing_at_record, also when the Array holds no record in that
+      # place, since they are numbered from #first_record_number by their places, or, when it points after the last
+      # row, keeps its distance from the last row that the rows were stored with, so that it points at a record that a
+      # callback appends after them, see #<<, such as on the retry of a failure at that record. A failure then saves the
+      # record that it points at by the number in the records as they are stored of the record that it replaced, such
+      # as the number that a row of a file keeps, also once records were removed before they were assigned, see
+      # #save_failure.
       def records=(records)
         unless records.is_a?(Array) || records.is_a?(IOStreams::Slice)
           raise(ArgumentError, "Cannot assign type: #{records.class.name} to records")
         end
 
         check_record_numbers(records) if records.is_a?(IOStreams::Slice)
-        index          = current_index if processing_at_record && records.is_a?(Array) && @records && !@records_error
+        if records.is_a?(Array) && @records.is_a?(IOStreams::Slice)
+          index      = current_index if processing_at_record && !@records_error
+          after_rows = stored_place_after_rows(index)
+          note_replaced_rows
+        end
         @records_error = nil
         @records       = rows_of_file?(records) ? rows_like(@records, records) : records
-        point_at_index(index) if index
+        if after_rows
+          self.processing_at_record = first_record_number + place_after_records(after_rows)
+        elsif index
+          self.processing_at_record = first_record_number + index
+        end
       end
 
       # Returns [Array|IOStreams::Slice] the records of this slice from the record of the supplied record number on, see
@@ -227,6 +253,50 @@ module RocketJob
       # record removed before a retry can move back to its first record, see #delete_record.
       def partly_processed?
         !processing_at_record.nil?
+      end
+
+      # Points this slice back at its first record, as before any attempt processed it, so that the next attempt
+      # processes every record again, and the results that it stores replace those that an earlier attempt stored, see
+      # #partly_processed?. Such as when what the records changed did not last, see #hold_changes.
+      def rewind
+        self.processing_at_record = nil
+      end
+
+      # Starts an attempt whose changes last only once it commits them, see #commit_changes, such as one within a
+      # transaction, see RocketJob::Plugins::Transaction. When an earlier one did not commit, such as when its
+      # transaction rolled back, or its server died, nothing that its records changed is left, so this attempt processes
+      # every record again, from the first, see #rewind, rather than resuming after the records that it processed.
+      #
+      # An attempt without a record left to process holds no changes, such as the retry of a slice whose records an
+      # earlier attempt committed before it failed, such as in an after_slice callback outside the transaction: none of
+      # its records changes anything, so a failure within its transaction leaves the slice after its last record, rather
+      # than having the next attempt process every record again.
+      def hold_changes
+        rewind if uncommitted
+        self.uncommitted  = (true if current_index < size)
+        @committed_blocks = nil
+      end
+
+      # Ends the attempt that #hold_changes started, once what its records changed is committed, so that a failure after
+      # it, such as that of an after_slice callback that runs outside the transaction, processes none of them again.
+      # Then runs the blocks that waited for the commit, see #once_committed.
+      def commit_changes
+        self.uncommitted  = nil
+        blocks            = @committed_blocks
+        @committed_blocks = nil
+        blocks&.each(&:call)
+      end
+
+      # Runs the block once what the records of this attempt changed lasts: at once, unless the slice holds changes that
+      # are not committed, see #hold_changes, when #commit_changes runs it. An attempt that does not commit never runs
+      # it, since the next attempt processes the records again. Such as to add the statistics that the records gathered
+      # to those of the job, see RocketJob::Batch::Statistics. A slice saved with changes that were not committed holds
+      # them until an attempt commits, so an attempt that holds no changes of its own, such as once the job no longer
+      # includes RocketJob::Plugins::Transaction, never runs it either.
+      def once_committed(&block)
+        return yield unless uncommitted
+
+        (@committed_blocks ||= []) << block
       end
 
       def_instance_delegators :records, :size
@@ -341,13 +411,29 @@ module RocketJob
       # Raises IndexError when the slice has no record at the index.
       #
       # The slice stays on the record being processed, see #processing_at_record, or the record after it once that one
-      # is removed, also for records that are numbered by their place, see #record_number_at.
+      # is removed. The rows of a file keep their record numbers, so the slice keeps the number that it points at, also
+      # that of a row removed, which finds the row after it, see #record_index: the number that a failure saved, which
+      # the retry, whose before_slice callbacks remove the same rows again, so resumes at.
+      #
+      # Records that are numbered by their place, see #record_number_at, are numbered again, so the slice points at the
+      # number of the same record, or, when it points after the last record, one nearer for a record removed before it,
+      # keeping its distance from the last, so that it points at a record that a callback appends after the removal,
+      # see #<<, such as on the retry of a failure at that record. It notes the place in its records as they are stored
+      # of each record removed from them, so that a failure, which does not save the records, saves the record that it
+      # points at by its number in them, see #save_failure: the retry then resumes at it.
       def delete_record(index)
         check_record_index(index)
-        index  += size if index.negative?
+        index += size if index.negative?
+        return records.delete_at(index) if rows?
+
         current = current_index if processing_at_record
         record  = records.delete_at(index)
-        point_at_index(index < current ? current - 1 : current) if current
+        note_removed_place(index)
+        if current && current > size
+          self.processing_at_record -= 1
+        elsif current
+          point_at_index(index < current ? current - 1 : current)
+        end
         record
       end
 
@@ -395,11 +481,94 @@ module RocketJob
       # not its records, see #atomic_updates. `#perform` receives the records of this slice themselves, such as its
       # Strings, which it can change in place: saving them would retry the changed records, and raise for a record that
       # MongoDB cannot store, such as text made binary, leaving the slice running, without its failure.
+      #
+      # Since the records stay as they are stored, it saves the record that the slice points at by its number in them,
+      # see #stored_place, which differs once records numbered by their place were removed, such as by a before_slice
+      # callback, see #delete_record, or replace the rows of a file that rows were removed from, see #records=. The slice
+      # still points at the record by its number in the records that it holds, so that it names the same record in them
+      # after the failure, see #failed_record, also when it fails again.
       def save_failure
-        @saving_failure = true
+        number                    = processing_at_record
+        self.processing_at_record = stored_record_number(number)
+        @saving_failure           = true
         save!
       ensure
-        @saving_failure = false
+        @saving_failure           = false
+        self.processing_at_record = number
+      end
+
+      # Returns [true|false] whether the slice is saving its failure, see #save_failure, which does not store its records.
+      def saving_failure?
+        @saving_failure
+      end
+
+      # Returns [Integer] the number in the records of this slice as they are stored, see #stored_place, of the record
+      # with the supplied number in its records as they are now: the same once no place was noted as removed.
+      # Returns nil for nil.
+      def stored_record_number(number)
+        return number unless number && @removed_places
+
+        first_record_number + stored_place(number - first_record_number)
+      end
+
+      # Notes the place in the records as they are stored, see #stored_place, of the record removed from the supplied
+      # index of records numbered by their place, see #delete_record.
+      def note_removed_place(index)
+        place   = stored_place(index)
+        removed = (@removed_places ||= [])
+        removed.insert(removed.bsearch_index { |noted| noted > place } || removed.size, place)
+      end
+
+      # Returns [Integer] the place in the records as they are stored, see #stored_place, that this slice points at when
+      # it points after the last of the rows of a file that it holds, as the supplied index of the record being
+      # processed says, see #current_index, otherwise nil, see #records=.
+      def stored_place_after_rows(index)
+        stored_place(processing_at_record - first_record_number) if index == size
+      end
+
+      # Notes as removed, see #stored_place, the places before the last of the rows of a file that this slice holds that
+      # they do not hold, such as those of rows removed, see #delete_record, once records assigned in an Array replace
+      # them, see #records=: those are numbered by their place, rather than by the numbers that the rows keep, which
+      # find them as they are stored.
+      #
+      # Keeps the places already noted after the last row that it holds, such as those that records assigned in an Array
+      # before noted after their last record, so that a record after the rows is found in the same place in the records
+      # as stored as #stored_place_after_rows found it, also when the rows were stored without some numbers.
+      def note_replaced_rows
+        held            = @records.each.map { |_row, _line_number, number| stored_place(number - first_record_number) }
+        last            = held.max || -1
+        after_last      = (@removed_places || []).select { |place| place > last }
+        @removed_places = (((0..last).to_a - held) + after_last).presence
+      end
+
+      # Returns [Integer] the place, counting from 0, in the records of this slice as they are stored, of the record at
+      # the supplied place in its records as they are now: one further for each place noted as removed at or before it,
+      # see #note_removed_place and #note_replaced_rows, in the order of their places, also for a place after the last
+      # record. The place of a row of a file is that of its record number from #first_record_number, by which it is
+      # found as it is stored, see #record_index.
+      #
+      # The places noted are in order, each noted once, so those that it counts come before those that it does not:
+      # the place noted at an index counts when it is at or before the supplied place plus that index, and a binary
+      # search finds the first that does not, rather than counting each removal of many.
+      def stored_place(place)
+        return place unless @removed_places
+
+        place + ((0...@removed_places.size).bsearch { |index| @removed_places[index] - index > place } ||
+                 @removed_places.size)
+      end
+
+      # Returns [Integer] the place, counting from 0, in the records of this slice as they are now, of the supplied place
+      # in its records as they are stored, after the last record that it holds, see #stored_place: one nearer for each
+      # place noted as removed before it, see #records=.
+      def place_after_records(stored)
+        removed = @removed_places || []
+        stored - (removed.bsearch_index { |noted| noted >= stored } || removed.size)
+      end
+
+      # Forgets the places noted as removed, see #stored_place, once the records as they are now are those stored, such
+      # as once they are saved or read.
+      def forget_removed_places
+        @removed_places = nil
       end
 
       def parse_records
@@ -487,10 +656,12 @@ module RocketJob
                              "supply them, such as with IOStreams::Slice.new(rows, record_number: 1, ...)")
       end
 
-      # Sets the records to those that the block reads from the saved document. An error that reading them raises is
-      # held, and raised when the records are used, see #records, rather than by the query that read this slice, since a
-      # worker reads it after claiming it, outside of the processing that fails the slice.
+      # Sets the records to those that the block reads from the saved document, as they are stored, see #stored_place.
+      # An error that reading them raises is held, and raised when the records are used, see #records, rather than by the
+      # query that read this slice, since a worker reads it after claiming it, outside of the processing that fails the
+      # slice.
       def read_records
+        forget_removed_places
         @records_error = nil
         @records       = yield
       rescue StandardError => e

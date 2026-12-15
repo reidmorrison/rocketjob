@@ -48,11 +48,15 @@ and stored entirely as a single document, so everything about it lives in one pl
 Because the job only lives in one document, its status is immediately visible in
 [Mission Control](mission_control.html) without updating any separate store.
 
-The single-document approach is made efficient by MongoDB's
-[`find_and_modify`](https://www.mongodb.com/docs/manual/reference/command/findAndModify/), which
-atomically finds the highest-priority ready job and marks it as running in one operation. This lets
-any of hundreds of workers claim work without the locking contention that a relational database
-would suffer, and without a separate message broker. MongoDB is both the queue and the system of
+The single-document approach is made efficient by MongoDB's atomic
+[`find_and_modify`](https://www.mongodb.com/docs/manual/reference/command/findAndModify/). A worker
+reads the highest-priority job that has work for it: a queued job, or a batch job that is processing
+its slices. It claims a queued job by its id, with a `find_and_modify` that only matches while the
+job is still queued and marks it as running, and when another worker claimed it first, it reads the
+next one. It joins a running batch job without writing to the job's document, and claims one of its
+slices at a time, with a `find_and_modify` that marks a queued slice as running. This lets any of
+hundreds of workers claim work without the locking contention that a relational database would
+suffer, and without a separate message broker. MongoDB is both the queue and the system of
 record, and it spills from memory to disk, so a single job can hold far more input and output than
 fits in RAM.
 
@@ -126,7 +130,9 @@ Run a quick test with `bundle exec rocketjob_batch_perf -c 1000`, or the full te
   :duration           => 93.411,
   :records_per_second => 107053.773,
   :workers            => 15,
-  :worker_processes   => 3
+  :servers            => 3,
+  :compress           => false,
+  :encrypt            => false
 }
 ~~~
 
@@ -143,8 +149,8 @@ implements `#perform`. Queuing, downloading results, and the documented
 remain stable.
 
 Everything else, the plugin modules under `RocketJob::Plugins`, the slicing machinery under
-`RocketJob::Sliced`, and the runtime classes (`Supervisor`, `Server`, `WorkerPool`, `Worker`,
-`Subscriber`), is internal. It is documented here for contributors extending Rocket Job, not for
+`RocketJob::Sliced`, the runtime classes (`Supervisor`, `Server`, `WorkerPool`, `Worker`), and the
+`Subscriber` concern, is internal. It is documented here for contributors extending Rocket Job, not for
 callers using it, and may change between minor releases as long as the public job interface is
 preserved.
 
@@ -182,7 +188,7 @@ A running process is driven by the `Supervisor`, started via `bin/rocketjob` (`R
 registers a `Server` document, manages a `WorkerPool` of `Worker` threads (`ThreadWorker`), handles
 OS signals, and runs the listeners. Cross-process coordination (shutdown, pause, log-level changes)
 does not use a separate broker: it rides on MongoDB through [`RocketJob::Event`](events.html) and the
-`Subscriber` / `Subscribers::*` classes.
+`Subscribers::*` classes, each of which includes the `RocketJob::Subscriber` concern.
 
 ## Class diagram
 
@@ -200,7 +206,7 @@ classDiagram
     class Document["Plugins::Document"] {
         <<concern>>
         store_in client rocketjob
-        +find_and_update()
+        -find_and_update()
     }
     MongoidDocument <|.. Document : includes
 
@@ -251,12 +257,17 @@ classDiagram
     %% ===== Sliced storage (rocketjob_slices) =====
     class Slices["Sliced::Slices"] {
         +slice_size +collection_name
-        +upload download
+        +insert() +each()
     }
-    class SlicedInput["Sliced::Input"]
-    class SlicedOutput["Sliced::Output"]
+    class SlicedInput["Sliced::Input"] {
+        +upload() +next_slice()
+    }
+    class SlicedOutput["Sliced::Output"] {
+        +download()
+    }
     class Slice["Sliced::Slice"] {
-        Array of records + state
+        +records IOStreams::Slice or Array
+        +state
     }
     Slices <|-- SlicedInput
     Slices <|-- SlicedOutput
@@ -290,14 +301,16 @@ classDiagram
 
     %% ===== Coordination (pub/sub over MongoDB) =====
     class Event["RocketJob::Event"]
-    class Subscriber["RocketJob::Subscriber"]
+    class Subscriber["RocketJob::Subscriber"] {
+        <<concern>>
+    }
     class SubServer["Subscribers::Server"]
     class SubWorker["Subscribers::Worker"]
     class SubLogger["Subscribers::Logger"]
     Document <|.. Event : includes
-    Subscriber <|-- SubServer
-    Subscriber <|-- SubWorker
-    Subscriber <|-- SubLogger
+    Subscriber <|.. SubServer : includes
+    Subscriber <|.. SubWorker : includes
+    Subscriber <|.. SubLogger : includes
     Supervisor ..> Event : listens
     Subscriber ..> Event : publishes/consumes
 ~~~

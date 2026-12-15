@@ -60,7 +60,7 @@ upgrade Semantic Logger first, on v7.3, see
 
 Upgrade every server that runs workers at the same time, rather than running v7 and v8 workers
 together. A v7 worker reads the jobs that v8 saves, but ignores the options that v8 adds, such as a
-category's `schema` or `encoding`. A file that v8 uploads into an input category with a `format`, such
+category's `encoding`. A file that v8 uploads into an input category with a `format`, such
 as CSV, is stored in slices that a v7 worker cannot read, so it fails each one, and they can be
 retried once every worker runs v8.
 
@@ -77,7 +77,8 @@ v8 removes the category options that v7.1 and v7.2 deprecate, since a category's
   the `columns` of a file without a header row, and an output category's `columns`, see
   [Replace the column options with a schema](#replace-the-column-options-with-a-schema). The same
   options supplied to `upload`, such as `allowed_columns:` or `cleanse_header:`, raise
-  `ArgumentError`. A `:csv`, `:psv` or `:fixed` output category needs a schema, whose fields are the
+  `ArgumentError`, and `Category::Input#cleanse_header!`, which cleansed the `columns`, is removed.
+  A `:csv`, `:psv` or `:fixed` output category needs a schema, whose fields are the
   columns that it writes, in order.
 * An input category's `mode`, and the `stream_mode:` of `upload`: `validate_rows` replaces
   `mode: :hash`, see
@@ -123,10 +124,10 @@ one, with the schema that replaces it, see
 ### A header row is cleansed as IOStreams 3.0 cleanses it
 
 Without a schema, the columns of a header row are cleansed as IOStreams 3.0 cleanses them, which keeps
-the letters that are not ASCII, and treats whitespace that is not ASCII, such as a no-break space, as a
-space. So the column `Prénom` is `prénom`, where it was `prnom`, which changes the keys of the records
-that `#perform` receives. With a schema, the keys of each record are the names of its fields, which
-the columns are matched to whatever their case, spaces and punctuation.
+the letters and digits that are not ASCII, and treats whitespace that is not ASCII, such as a no-break
+space, as a space. So the column `Prénom` is `prénom`, where it was `prnom`, which changes the keys of
+the records that `#perform` receives. With a schema, the keys of each record are the names of its
+fields, which the columns are matched to whatever their case, spaces and punctuation.
 
 ### Each slice holds the header row of its file
 
@@ -144,13 +145,14 @@ same Hash for each line, so most jobs need no change, but:
 * A file in a format is uploaded as its lines in every mode, see
   [Replace the :hash mode with validate_rows](#replace-the-hash-mode-with-validate_rows).
 * The block of `upload` writes the lines of a file into a category with a format: its header row
-  first, when the file has one, then its rows. Writing anything else raises `ArgumentError`, such as an
-  Array of the values of each row of CSV, after the Array of its header row, or a Hash into a JSON
-  category, which v7 read as it read a line. Write each row as a line of the format instead, such as
-  `row.to_csv` or `hash.to_json`, or upload it into a category without a format, whose `#perform`
-  receives it as it was written. The `:hash` format, whose rows are Ruby objects, and formats whose
-  rows are not lines, such as Parquet, still upload each record. In the `:hash` and `:array`
-  formats `#perform` receives a `Date` as a `Date`, where v7 gave a `Time`, a Symbol as a String,
+  first, when the file has one, then its rows. As its first record says, it can instead write a Hash
+  for each record, or an Array of the values of each row, after the Array of its header row, or, with
+  a schema, of the values of its fields in order. Hashes and Arrays are held as they are, as in the
+  `:hash` and `:array` formats, and read by the category's schema. A record of another kind than the
+  first, such as a Hash after a line, raises `ArgumentError`. The `:hash` format, whose rows are Ruby
+  objects, and formats whose rows are not lines, such as Parquet, still upload each record. In the
+  `:hash` and `:array` formats, and for the Hashes and Arrays that the block writes into a category in
+  another format, `#perform` receives a `Date` as a `Date`, where v7 gave a `Time`, a Symbol as a String,
   also in an Array or as the key of a nested Hash, and a `Time` with its offset. A schema casts its values
   when it is uploaded, and each slice keeps the schema, so `#perform` receives each value as the type
   of its field, such as a date as a `Date` and a duration as an `ActiveSupport::Duration`, and
@@ -181,12 +183,19 @@ same Hash for each line, so most jobs need no change, but:
   `upload` uploaded a file are not read by its header row, which the category no longer keeps, so a
   worker raises `ArgumentError` for them. Write them to the block of `upload` instead, after the
   header row. Hashes, and the lines of a format without a header row, such as JSON, are still read.
+* The records of a slice that v7 uploaded, or that `upload_slice` uploads into a category with a
+  format, are read by IOStreams together, as the rows of a file are, rather than one at a time, so
+  they must all be of one kind, such as all lines or all Hashes. An Array with more values than the
+  columns that v7 uploaded raises `IOStreams::Errors::InvalidHeader`, where v7 dropped its extra
+  values, as does a Hash that holds none of the columns, where v7 read it as `{}`.
+  `Category::Input#tabular` and `#parse_record` are removed: `#parse` still parses one record.
 * A slice of an input category holds an `IOStreams::Slice` of rows, rather than an Array, for code
   that reads the records of a slice itself, such as Mission Control, whatever was uploaded, apart from
-  the slices that `upload_slice` uploads, so a worker of v7 fails each slice that v8 uploads. An `IOStreams::Slice` is not an
-  Array, so read the records through the slice itself, such as with `slice.each` or `slice.to_a`,
-  and change them with `slice.replace_record` and `slice.delete_record`, which keep the line and
-  record number of each row in its file.
+  the slices that `upload_slice` uploads, and those of the block of `upload` in a category without a
+  format, which hold an Array, as in v7. A worker of v7 fails each slice that holds an
+  `IOStreams::Slice`. An `IOStreams::Slice` is not an Array, so read the records through the slice
+  itself, such as with `slice.each` or `slice.to_a`, and change them with `slice.replace_record` and
+  `slice.delete_record`, which keep the line and record number of each row in its file.
 * The next run of a batch job that `RocketJob::Plugins::Cron` creates after the job uploaded its
   file, such as one with `cron_after_start: false`, whose next run is created when it completes or
   fails, reads the header row of its own upload. v7 copied the header row that the upload read into
@@ -235,8 +244,8 @@ job.upload("people.csv", validate_rows: true)
 * The next time v8 saves such a job, entry or `UploadFileJob`, such as when a job runs, or Mission
   Control edits it, it saves `validate_rows` in place of `mode`, so that Mission Control shows it, and
   it can be changed like any other setting. The next run of a scheduled job is saved with it.
-* A job class that still sets `mode: :hash` raises `ArgumentError`, as does a Dirmon entry or an
-  `UploadFileJob` that is created with it, as for the other removed options, see
+* A job class that still sets `mode: :hash` raises `ArgumentError`, and a Dirmon entry or an
+  `UploadFileJob` that is created with it fails validation, as for the other removed options, see
   [The deprecated category options are removed](#the-deprecated-category-options-are-removed). v7.2
   reports a deprecation warning for it, see
   [Replace the :hash mode and stream_mode](#replace-the-hash-mode-and-stream_mode).
@@ -296,6 +305,154 @@ streams, rather than with `find_each`, which built a model for each row, see
 * A relation that loads associations with `includes`, `preload` or `eager_load` raises
   `ArgumentError`, since no models are built. Join their tables with `joins` instead.
 
+### Output in a format is written by IOStreams
+
+IOStreams writes the results of each slice into an output category with a `format`, such as CSV, by
+the category's schema, and the download writes the header row once, rather than the category
+rendering each result as a line:
+
+* `#perform` returns a Hash, or, with a schema, an Array of the values of its fields, in order. Any
+  other result, such as a String, raises `ArgumentError`, which fails the slice, where v7 raised
+  `IOStreams::Errors::TypeMismatch` for a String, and treated a blank one as `nil`. An Array without
+  a schema raises too.
+* A `nil` that the category keeps, with `nils: true`, is written as an empty row, such as `,` in CSV,
+  where v7 wrote a blank line.
+* A `Time` is written in ISO 8601, with all of its fraction of a second, and none for a whole second,
+  such as `2026-10-13T09:30:00.123456Z` or `2026-10-13T09:30:00Z`. Without a schema, v7 wrote
+  `2026-10-13 09:30:00 UTC` to CSV, PSV and fixed width output, and three digits of the fraction to
+  JSON, such as `2026-10-13T09:30:00.000Z`. Check that what reads the files accepts it, or return the
+  text that it expects, such as `time.utc.strftime("%Y-%m-%d %H:%M:%S UTC")`.
+* `Category::Output#render` and `#render_header` are removed. `#header_line` returns the header row.
+
+Output that v7 wrote is still downloaded line for line.
+
+A slice that v7 failed once it had processed some of its records holds the lines that v7 wrote for
+them, and v8 cannot add rows in a format to them: its retry fails again, with an `ArgumentError` that
+says so. Before you retry such a job, have its failed slices processed again from their first record,
+by removing the record that v7 saved for them to resume at, as v8 does once it saved a slice:
+
+~~~ruby
+job.input.failed.update_all("$unset" => {processing_record_number: true, processing_at_record: true})
+~~~
+
+Their records before the one that failed are then processed again, so make sure that what `perform`
+does can be repeated, see
+[Transaction and ThrottleDependentJobs apply to the slices of a batch job](#transaction-and-throttledependentjobs-apply-to-the-slices-of-a-batch-job).
+
+### Uploading a range of integers
+
+* Uploading a range, such as `upload(200..421)`, returns, and adds to `record_count`, the number of
+  integers in it, 222, where v7 returned the number of ranges, one for each slice of `slice_size`
+  integers, 3. Each slice still holds one `[first_id, last_id]` record. So `percent_complete` follows
+  the ranges as they are processed, where it stayed 0 until the job completed, and what reads
+  `record_count` counts the integers too: `RocketJob::Batch::LowerPriority` lowers the priority of
+  such a job by one for each `lower_priority_count` integers, rather than ranges, and the
+  `records_per_hour` of its `status` is the integers processed per hour. Change code that reads the
+  count that `upload` returns, or `record_count`, as the number of ranges.
+* A range that excludes its end, such as `upload(200...421)`, does not upload that end, where v7
+  uploaded it, as if the range were `200..421`. Write `200..421` where the end is to be processed.
+* A range without an end or a beginning, such as `200..`, raises `ArgumentError`, where v7 raised
+  `RangeError`.
+* A range with `columns:`, such as `upload(200..421, columns: [:id])`, raises `ArgumentError`, where
+  v7 ignored `columns:`, since a range has no columns. Remove `columns:` from such an upload.
+
+### Text is read as UTF-8, and fixed width files as ASCII
+
+IOStreams 3.0 reads the text of each file that is uploaded as UTF-8, and removes a UTF-8 byte order
+mark at its start, as v7.3 already read a file without a format, or with a schema:
+
+* A file in a format without a schema, such as CSV, keeps its characters that are not ASCII, such as
+  `José`, where v7 removed them. Code that expects only ASCII, such as a system that rejects other
+  characters, now receives them. To keep removing them, read the file as ASCII, such as
+  `job.upload(IOStreams.path("people.csv").encoding("US-ASCII"))`.
+* A character that is not valid in the file's encoding is removed from a tabular format, such as CSV,
+  also with a schema, where v7.1 to v7.3 raised `IOStreams::Errors::InvalidEncoding` with one. Set the
+  input category's `invalid_characters: :raise` to keep rejecting such a file.
+* A spreadsheet (`.xlsx` or `.xlsm`) or a Parquet file is not text, so its rows are read as IOStreams
+  gives them, without the category's `encoding`, the removal of non-printable characters, or its
+  `invalid_characters`. So a tab in a cell of a spreadsheet uploaded into a category with a format is
+  kept, where v7 removed it. Remove it in `perform` where it matters, such as with
+  `value.delete("\t")`.
+
+IOStreams 3.0 reads and writes the fixed width format as ASCII, since most fixed width files are
+written by programs whose sizes count bytes, such as those on a mainframe:
+
+* A fixed width file with a character that is not ASCII raises `IOStreams::Errors::InvalidEncoding`
+  when it is uploaded, and nothing is uploaded. v7 turned each byte of such a character into a space,
+  or, with a schema, read the file as UTF-8. Set the file's encoding, such as the input category's
+  `encoding: "ISO-8859-1"`, or `"IBM037"` for EBCDIC, or `"UTF-8"` when its sizes count UTF-8
+  characters, as a schema did in v7, or set `encoding(replace: " ")` on the path to replace such
+  characters with spaces, as a layout did.
+* Fixed width output with a value that is not ASCII raises `Encoding::UndefinedConversionError` when
+  it is downloaded, where v7 wrote it as UTF-8, so a line with such a character was longer, in bytes,
+  than its layout. Set the output category's `encoding`, such as `"ISO-8859-1"`, or the encoding of
+  the download path, such as `IOStreams.path("people.txt").encoding(replace: " ")`.
+* Output that the `:bz2` and `:encrypted_bz2` serializers write is converted to the output category's
+  `encoding`, or to ASCII for fixed width, when each slice is written, so a value that is not ASCII
+  fails its slice. Set the output category's `encoding`. An encoding set on the download path of such
+  output raises `ArgumentError`, where v7 converted the compressed data.
+* A fixed width category reads and writes by its schema, since v8 removes `format_options`. A value
+  that is not of the type of its field, such as `N/A` in an `integer` field, fails its record with
+  `IOStreams::Errors::InvalidValue`, where a layout read it as `0`, or as the number that its leading
+  digits make, and writing a fraction to an `integer` field fails the slice, where a layout truncated
+  it. See [Replace format_options with a schema](#replace-format_options-with-a-schema).
+
+### Dirmon entries and Upload File Jobs
+
+Dirmon only skips the files in an entry's archive directory, and in the directories within it: within
+a directory named as a relative `archive_directory`, such as `archive`, below the directory that the
+entry's pattern starts in, or within an absolute one. v7 skipped every file whose path held the name of
+the archive directory anywhere, such as `archived_orders.csv`, the files in `/data/archive_2026`, or
+every file that a pattern such as `/srv/archive/incoming/*.csv` matched. So v8 starts a job for each of
+those files: move them elsewhere before upgrading if they must not be processed.
+
+Dirmon skips a local file that is a symbolic link, with a warning that names it, where v7 moved and
+processed the file that it refers to, which can be outside the directories that the entry watches.
+Move or copy each file into a watched directory, rather than linking it there. The files of a
+directory that is reached through a symbolic link are still processed.
+
+A Dirmon entry whose pattern is a url with a `.` or `..` directory, also percent-encoded, such as
+`sftp://sftp.example.org/in/../secret/*.csv`, is not valid, since a store such as SFTP has no real
+paths that resolve them. When
+[whitelist paths](dirmon.html#security-restricting-which-paths-may-be-read) are registered, Dirmon
+skips each file that such an entry, saved by v7, finds. Write the pattern without them: the listing
+below names each entry that is not valid. A local pattern can still have them.
+
+A whitelist path admits only the files within that directory, where v7 admitted every path that
+started with the same characters: the whitelisted `/data/in` also admitted the files of `/data/inbox`
+and `/data/in_other`. Whitelist each such directory too if Dirmon must still process its files. A
+whitelist path that is an SFTP url with a user name, such as `sftp://acme@sftp.example.org/in`, or with
+a percent-encoded character, such as `my%20in`, now admits the files within it, where v7 skipped every
+one of them, so Dirmon starts processing the files of an entry that watches it. Its user name is not
+compared, as IOStreams lists the files without it: on a server that gives each user a root directory
+of its own, the whitelisted `sftp://acme@sftp.example.org/in` also admits the files in the `/in` of
+another user.
+
+A Dirmon entry, and an `UploadFileJob`, check the category properties that they hold for a batch job
+when they are saved: the value of each one, such as an `encoding` that is not valid, or an
+`invalid_characters` that is not one of its values, the name of each one, and that the job defines
+each category. `input_categories` and `output_categories` must each be a list of the properties of
+each category, and a job without categories rejects them. So an entry that v7 saved with a property
+that is not valid fails validation, and must be corrected before it can be saved again, such as in
+Mission Control. Each error names the category, such as
+`Input category main: Unknown property: blah`. An `UploadFileJob` checks its job class and
+properties only when it is created, or when they change, so one that v7 saved can still be aborted,
+retried or paused, and fails when it runs until they are corrected. Once v8 is deployed, and before
+its servers start, list both from a console:
+
+~~~ruby
+RocketJob::DirmonEntry.all.each do |entry|
+  next if entry.valid?
+
+  puts "#{entry.name}: #{entry.errors.full_messages.join(', ')}"
+end
+
+RocketJob::Jobs::UploadFileJob.where(:state.in => %w[queued paused failed]).each do |job|
+  errors = RocketJob::Jobs::UploadFileJob.job_errors(job.job_class_name, job.properties)
+  puts "#{job.id}: #{errors.join(', ')}" if errors.any?
+end
+~~~
+
 ### A paused Singleton job is active
 
 A job that includes `RocketJob::Plugins::Singleton` is not valid while another job of its class is
@@ -312,6 +469,57 @@ if active.size > 1
   end
 end
 ~~~
+
+### A slice whose callbacks halt fails
+
+A `before_slice` callback that halts the slice callbacks with `throw(:abort)`, or an `around_slice`
+callback that does not yield, now fails the slice with `RocketJob::Batch::Worker::SliceHalted`, so
+the job fails once only failed slices are left, and its retry processes the records of the slice. v7
+removed such a slice as though its records had been processed, so they were lost without a word, and
+the job could complete without them. A job that halted to skip a slice on purpose must skip its
+records in `perform` instead, see [Batch callbacks](batch.html#batch-callbacks).
+
+### Transaction and ThrottleDependentJobs apply to the slices of a batch job
+
+`RocketJob::Plugins::Transaction` wraps each slice of a batch job in a transaction, and
+`RocketJob::Plugins::ThrottleDependentJobs` throttles its slices, whether the job includes them
+before or after `RocketJob::Batch`. v7 did so only when the job included them after it: a job that
+included `Transaction` first had a transaction around each record, and one that included
+`ThrottleDependentJobs` first did not throttle its slices. So check each batch job that includes
+one of them before `RocketJob::Batch`:
+
+* With `Transaction`, a record that raises now also rolls back the changes that the records of its
+  slice before it made, and the transaction stays open while the whole slice is processed, so lower
+  the `slice_size` where a transaction must stay short.
+* With `ThrottleDependentJobs`, the job's slices are not processed while one of its
+  `dependent_jobs` is running, where v7 only kept the job from starting.
+
+In every batch job with `Transaction`, a slice whose transaction rolled back, because a record raised,
+or a slice callback that runs within the transaction, is now processed again from its first record
+when it is retried, see [Transactions](guide.html#transactions). v7 resumed at the record that failed,
+so the changes that the records before it made, which the transaction rolled back, were lost. The
+results of that attempt replace the output that the failed attempt stored, and with
+`RocketJob::Batch::Statistics`, the counts of the attempt that rolled back are not kept. What
+`perform` does outside the transaction, such as calling another service, is done again for the
+records before the one that failed, so make it safe to repeat.
+
+A slice that v7 failed still resumes at the record that failed when it is retried on v8, since v7 did
+not save whether its transaction rolled back. When v7 put the transaction around each slice, because
+the job included `Transaction` after `RocketJob::Batch`, the changes of the records before the one
+that failed were rolled back: before you retry such a job, have its failed slices processed again
+from their first record, by removing the record that v7 saved for them to resume at. Remove it under
+both of its names, since v8 moves it to `processing_at_record` once it saves the slice, such as when
+a failed record is corrected in Mission Control:
+
+~~~ruby
+job.input.failed.update_all("$unset" => {processing_record_number: true, processing_at_record: true})
+~~~
+
+When v7 put the transaction around each record instead, because the job included `Transaction`
+before `RocketJob::Batch`, the records before the one that failed were committed, so retry the job as
+it is, unless its output category has a format: such a slice must be processed again from its first
+record, which does those records again, see
+[Output in a format is written by IOStreams](#output-in-a-format-is-written-by-iostreams).
 
 ### A job paused while queued resumes to queued
 
@@ -332,6 +540,18 @@ end
 A batch job holds a `started_at` only when it was paused while it ran, so it needs nothing. A simple job
 whose class sets `self.pausable = true` can be paused while it runs too, and then keeps its
 `started_at` to resume to `running`: check by hand those of its paused jobs that v7 paused while queued.
+
+### perform_now does not save a Cron or ProcessingWindow job that is not saved
+
+`perform_now` runs a job that includes `RocketJob::Plugins::Cron` or
+`RocketJob::Plugins::ProcessingWindow`, and that is not saved, such as one built with `new`, in
+memory, without saving it, as it runs any other job. v7 saved such a job: a Cron job then scheduled
+its next run, and a ProcessingWindow job outside its processing window was saved and queued rather
+than run. So such a Cron job run with `perform_now`, such as from a console or a test, no longer
+schedules its next run, and such a ProcessingWindow job runs at once, also outside its window. Use
+`create!` where the next run is to be scheduled, or the job is to wait for its window, see
+[Running a job in a console](guide.html#running-a-job-in-a-console). A saved job, such as one read
+with `queued.first`, still schedules its next run, or is queued outside its window, as in v7.
 
 ### Declare what perform receives with an input contract
 
@@ -382,6 +602,15 @@ each reload it loads the application's classes again. Before, a worker could rea
 was still loading, and run it without its `perform`, which raised `NotImplementedError`. A file that
 fails to load, in the application, its engines, or a gem with a Zeitwerk loader of its own, now stops
 the server from starting, in development too, as does a `before_eager_load` hook that raises.
+
+### A server without Rails requires the gems of the default group
+
+`rocketjob` without Rails requires the gems of the `Gemfile` that are in no group, as well as those of
+the group of its environment, such as `production`, as a Rails application does, where v7.3 required
+only the latter. So a gem in no group that cannot be loaded as the server starts, such as one that
+needs a library that the server does not have, now stops it from starting: mark such a gem
+`require: false` in the `Gemfile`, and require it in the code that uses it, see
+[Standalone Installation](installation.html#standalone-installation).
 
 ### Semantic Logger v6 is required
 
@@ -548,6 +777,14 @@ These were deprecated or unused, and are removed in v8:
 * The `delimiter:`, `buffer_size:` and `embedded_within:` options of `upload`, deprecated in v7.2,
   which raise `ArgumentError`, as does any other option that `upload` does not take. See
   [Line options of upload](#line-options-of-upload).
+* The `format:`, `format_options:` and `default_format:` options of `upload`, which v7 applied only
+  with `stream_mode:`, and which raise `ArgumentError`, as `schema:` does, since IOStreams 3.0 reads
+  them only from the path. Set the format and the schema on the input category instead, see
+  [Replace the :hash mode with validate_rows](#replace-the-hash-mode-with-validate_rows). With
+  `format: :auto`, the category reads the format that the path gives, so set it on the path for a file
+  whose name does not give it, such as `job.upload(IOStreams.path("orders.txt").format(:psv))`, in
+  place of `default_format:`. A schema set on the path raises `ArgumentError` too, unless it is the
+  category's.
 
 ## Upgrading to v7.3
 
@@ -1100,8 +1337,9 @@ lists each Dirmon entry and `UploadFileJob` whose properties name a category tha
 not define, see [Check the database before upgrading to v8](#check-the-database-before-upgrading-to-v8).
 
 Fix such an entry before upgrading to v8. v8 does not save a Dirmon entry or an `UploadFileJob`
-whose properties name a category that its job class does not define, so an entry saved before v8
-fails when it picks up a file, after archiving it, without starting an `UploadFileJob` for it.
+whose properties name a category that its job class does not define, so Dirmon fails an entry saved
+before v8 when it picks up a file for it, and leaves the file where it was found, without archiving
+it or starting an `UploadFileJob` for it.
 
 ### Declare the file name of a simple job as a path
 

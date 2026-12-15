@@ -354,6 +354,90 @@ module Sliced
           assert_equal [["b", nil, 52, 52], ["c", nil, 53, 53]], unprocessed(slice)
         end
 
+        it "yields each record again from the first once it is rewound" do
+          slice.first_record_number  = 51
+          slice.records              = %w[a b c]
+          slice.processing_at_record = 52
+          slice.rewind
+
+          refute_predicate slice, :partly_processed?
+          assert_equal [["a", nil, 51, 51], ["b", nil, 52, 52], ["c", nil, 53, 53]], unprocessed(slice)
+        end
+
+        it "yields each record again from the first once an attempt that held its changes did not commit them" do
+          slice.records = %w[a b c]
+          slice.hold_changes
+          slice.processing_at_record = 2
+
+          assert_predicate slice, :uncommitted?
+
+          slice.hold_changes
+
+          assert_equal [["a", nil, 1, 1], ["b", nil, 2, 2], ["c", nil, 3, 3]], unprocessed(slice)
+        end
+
+        it "runs a block once the changes of its attempt are committed" do
+          slice.records = %w[a b c]
+          ran           = []
+          slice.once_committed { ran << :at_once }
+
+          assert_equal [:at_once], ran
+
+          slice.hold_changes
+          slice.once_committed { ran << :held }
+
+          assert_equal [:at_once], ran
+
+          slice.commit_changes
+
+          assert_equal %i[at_once held], ran
+
+          slice.once_committed { ran << :after_commit }
+
+          assert_equal %i[at_once held after_commit], ran
+        end
+
+        it "never runs a block that waited for the commit of an attempt that did not commit" do
+          slice.records = %w[a b c]
+          ran           = []
+          slice.hold_changes
+          slice.once_committed { ran << :held }
+          slice.hold_changes
+          slice.commit_changes
+
+          assert_empty ran
+        end
+
+        it "holds no changes for an attempt without a record left to process, whose failure leaves it after its last" do
+          slice.records              = %w[a b c]
+          slice.processing_at_record = 4
+          slice.hold_changes
+
+          refute_predicate slice, :uncommitted?
+
+          ran = []
+          slice.once_committed { ran << :at_once }
+
+          assert_equal [:at_once], ran
+
+          slice.hold_changes
+
+          assert_empty unprocessed(slice)
+        end
+
+        it "resumes after the records that an attempt processed once it committed their changes" do
+          slice.records = %w[a b c]
+          slice.hold_changes
+          slice.processing_at_record = 2
+          slice.commit_changes
+
+          refute_predicate slice, :uncommitted?
+
+          slice.hold_changes
+
+          assert_equal [["b", nil, 2, 2], ["c", nil, 3, 3]], unprocessed(slice)
+        end
+
         it "stays on a record removed before it, as it is numbered by its place" do
           slice.records              = %w[a b c]
           slice.processing_at_record = 2
@@ -476,6 +560,351 @@ module Sliced
 
           assert_raises(IndexError) { slice.delete_record(1) }
           assert_equal %w[only], slice.records
+        end
+      end
+
+      describe "a failure after records were removed" do
+        let(:category) { RocketJob::Category::Input.new }
+
+        # Saves a slice of the supplied records, and finds it, as a worker claims it. Removes records from it with the
+        # supplied block, as a before_slice callback does, and processes the rest, raising for the record named by
+        # `raise_at`, or once every record is processed, as an after_slice callback can, which fails the slice.
+        #
+        # Returns the slice as its retry reads it.
+        def fail_after_removing(records, raise_at: nil)
+          slice.records = records
+          slice.save!
+          found = slices.find(slice.id)
+          found.start!
+          found.fail_on_exception! do
+            yield(found)
+            found.each_unprocessed_record(category) { |record| raise(ArgumentError, record) if record == raise_at }
+            raise(ArgumentError, "after_slice")
+          end
+          slices.find(slice.id)
+        end
+
+        # Returns the records that the retry of the supplied slice processes once the supplied block removed the same
+        # records from it again, as its before_slice callback does.
+        def processed_on_retry(retried)
+          yield(retried)
+          processed = []
+          retried.each_unprocessed_record(category) { |record| processed << record }
+          processed
+        end
+
+        it "saves the record that failed by its number in the records as stored, after one before it was removed by place" do
+          remove = ->(found) { found.delete_record(0) }
+          stored = fail_after_removing(%w[a b c d], raise_at: "c", &remove)
+
+          assert_equal %w[a b c d], stored.to_a
+          assert_equal [3, "c"], [stored.processing_at_record, stored.failed_record]
+          assert_equal %w[c d], processed_on_retry(stored, &remove)
+        end
+
+        it "saves the record that failed by its number in the records as stored, after one before it was removed by content" do
+          remove = ->(found) { found.delete_record(found.find_index("b")) }
+          stored = fail_after_removing(%w[a b c d e], raise_at: "d", &remove)
+
+          assert_equal [4, "d"], [stored.processing_at_record, stored.failed_record]
+          assert_equal %w[d e], processed_on_retry(stored, &remove)
+        end
+
+        it "saves the record that failed by its number in the records as stored, after several were removed in any order" do
+          remove = lambda do |found|
+            found.delete_record(3)
+            found.delete_record(0)
+            found.delete_record(1)
+          end
+          stored = fail_after_removing(%w[a b c d e f], raise_at: "f", &remove)
+
+          assert_equal [6, "f"], [stored.processing_at_record, stored.failed_record]
+          assert_equal %w[f], processed_on_retry(stored, &remove)
+        end
+
+        it "saves the record that failed by its number in the records as stored, after one was removed by a negative index" do
+          remove = ->(found) { found.delete_record(-3) }
+          stored = fail_after_removing(%w[a b c d], raise_at: "d", &remove)
+
+          assert_equal [4, "d"], [stored.processing_at_record, stored.failed_record]
+          assert_equal %w[d], processed_on_retry(stored, &remove)
+        end
+
+        it "saves the record that failed by its number, which a record removed after it does not change" do
+          remove = ->(found) { found.delete_record(3) }
+          stored = fail_after_removing(%w[a b c d], raise_at: "b", &remove)
+
+          assert_equal [2, "b"], [stored.processing_at_record, stored.failed_record]
+          assert_equal %w[b c], processed_on_retry(stored, &remove)
+        end
+
+        it "saves that it points after the last record once every record is processed, also after one was removed" do
+          remove = ->(found) { found.delete_record(0) }
+          stored = fail_after_removing(%w[a b c d], &remove)
+
+          assert_equal 5, stored.processing_at_record
+          assert_nil stored.failed_record
+          assert_nil stored.current_record_number
+          assert_empty processed_on_retry(stored, &remove)
+        end
+
+        it "saves a record appended after one was removed as the record after the last as stored, and resumes at it" do
+          change = lambda do |found|
+            found.delete_record(0)
+            found << "trailer"
+          end
+          stored = fail_after_removing(%w[header a b c], raise_at: "trailer", &change)
+
+          assert_equal %w[header a b c], stored.to_a
+          assert_equal 5, stored.processing_at_record
+          assert_equal %w[trailer], processed_on_retry(stored, &change)
+        end
+
+        it "resumes at the first of the records appended after one was removed, which failed" do
+          change = lambda do |found|
+            found.delete_record(0)
+            %w[x y z].each { |record| found << record }
+          end
+          stored = fail_after_removing(%w[header a b c], raise_at: "x", &change)
+
+          assert_equal %w[x y z], processed_on_retry(stored, &change)
+        end
+
+        it "resumes at a row appended to the rows of a file, once a row was removed and the rest assigned in an Array" do
+          change = lambda do |found|
+            found.delete_record(0)
+            found.records = found.map(&:upcase)
+            found << "X"
+          end
+          stored = fail_after_removing(IOStreams::Slice.new(%w[header a b c], format: :text, record_number: 1),
+                                       raise_at: "X", &change)
+
+          assert_equal 5, stored.processing_at_record
+          assert_equal %w[X], processed_on_retry(stored, &change)
+        end
+
+        it "resumes at a record split from a row of a file, once the rows after it were removed and the rest assigned" do
+          change = lambda do |found|
+            while (index = found.find_index { |row| row.start_with?("TRAILER") })
+              found.delete_record(index)
+            end
+            found.records = found.flat_map { |row| row.split("|") }
+          end
+          stored = fail_after_removing(IOStreams::Slice.new(%w[x|y TRAILER1 TRAILER2], format: :text, record_number: 1),
+                                       raise_at: "y", &change)
+
+          assert_equal %w[y], processed_on_retry(stored, &change)
+        end
+
+        it "resumes at a row appended to the rows of a file, once the rows after the first were removed" do
+          change = lambda do |found|
+            found.delete_record(1)
+            found.delete_record(1)
+            found << "X"
+          end
+          stored = fail_after_removing(IOStreams::Slice.new(%w[a t1 t2], format: :text, record_number: 1),
+                                       raise_at: "X", &change)
+
+          assert_equal %w[X], processed_on_retry(stored, &change)
+        end
+
+        it "resumes at a row appended to the rows of a file, once a row was removed and another dropped in an Array" do
+          change = lambda do |found|
+            found.delete_record(0)
+            found.records = found.reject { |row| row.start_with?("TRAILER") }
+            found << "SUMMARY"
+          end
+          stored = fail_after_removing(IOStreams::Slice.new(%w[HEADER a TRAILER b], format: :text, record_number: 1),
+                                       raise_at: "SUMMARY", &change)
+
+          assert_equal %w[SUMMARY], processed_on_retry(stored, &change)
+        end
+
+        it "resumes at a Hash appended in an Array, once a row was removed, another dropped and the rest turned into Hashes" do
+          change = lambda do |found|
+            found.delete_record(0)
+            found.records = found.reject { |row| row.start_with?("TRAILER") }
+            found.records = found.map { |row| {"name" => row} }
+            found.records = found.to_a + [{"name" => "SUMMARY"}]
+          end
+          stored = fail_after_removing(IOStreams::Slice.new(%w[HEADER a TRAILER b], format: :text, record_number: 1),
+                                       raise_at: {"name" => "SUMMARY"}, &change)
+
+          assert_equal([{"name" => "SUMMARY"}], processed_on_retry(stored, &change))
+        end
+
+        it "resumes at a row appended to the rows of a file stored without a row, once another was dropped in an Array" do
+          rows = IOStreams::Slice.new([], format: :text)
+          {"a" => 1, "b" => 3, "TRAILER" => 4}.each_pair { |row, number| rows.add(row, record_number: number) }
+          change = lambda do |found|
+            found.records = found.reject { |row| row.start_with?("TRAILER") }
+            found << "SUMMARY"
+          end
+          stored = fail_after_removing(rows, raise_at: "SUMMARY", &change)
+
+          assert_equal %w[SUMMARY], processed_on_retry(stored, &change)
+        end
+
+        it "resumes at a row appended in a second Array, once a first dropped a row of rows stored without a row" do
+          rows = IOStreams::Slice.new([], format: :text)
+          {"a" => 1, "b" => 2, "c" => 4}.each_pair { |row, number| rows.add(row, record_number: number) }
+          change = lambda do |found|
+            found.records = found.reject { |row| row == "b" }
+            found.records = found.to_a + ["SUMMARY"]
+          end
+          stored = fail_after_removing(rows, raise_at: "SUMMARY", &change)
+
+          assert_equal %w[SUMMARY], processed_on_retry(stored, &change)
+        end
+
+        it "resumes at a record split in a second Array, once a first dropped a row of rows stored without a row" do
+          rows = IOStreams::Slice.new([], format: :text)
+          {"a" => 1, "b" => 2, "c" => 4}.each_pair { |row, number| rows.add(row, record_number: number) }
+          change = lambda do |found|
+            found.records = found.reject { |row| row == "b" }
+            found.records = found.flat_map { |row| row == "c" ? %w[c1 c2] : [row] }
+          end
+          stored = fail_after_removing(rows, raise_at: "c2", &change)
+
+          assert_equal %w[c2], processed_on_retry(stored, &change)
+        end
+
+        it "resumes at a record in a second Array, once an empty one replaced rows stored without a row" do
+          rows = IOStreams::Slice.new([], format: :text)
+          {"a" => 1, "b" => 2, "c" => 4}.each_pair { |row, number| rows.add(row, record_number: number) }
+          change = lambda do |found|
+            found.records = []
+            found.records = %w[S T U]
+          end
+          stored = fail_after_removing(rows, raise_at: "U", &change)
+
+          assert_equal %w[U], processed_on_retry(stored, &change)
+        end
+
+        it "resumes at a record appended in an Array to rows of a file, once a removal lay after the last of a shorter Array" do
+          change = lambda do |found|
+            found.delete_record(1)
+            found.records = found.to_a.take(1)
+            # Only an Array that replaces the rows of a file notes the removed places again, see Slice#note_replaced_rows.
+            found.records = IOStreams::Slice.new(found.to_a, format: :text, record_number: found.first_record_number)
+            found.records = found.to_a + %w[X Y]
+          end
+          stored = fail_after_removing(%w[a b c d e], raise_at: "X", &change)
+
+          assert_equal %w[X Y], processed_on_retry(stored, &change)
+        end
+
+        it "resumes at the second of two records added in an Array, without processing the first again" do
+          change = ->(found) { found.records = found.to_a + %w[T1 T2] }
+          stored = fail_after_removing(%w[a b c], raise_at: "T2", &change)
+
+          assert_equal %w[T2], processed_on_retry(stored, &change)
+        end
+
+        it "saves the record that failed by the number that it keeps in the rows of a file" do
+          remove = ->(found) { found.delete_record(0) }
+          stored = fail_after_removing(IOStreams::Slice.new(%w[a b c d], format: :text, record_number: 1), raise_at: "c",
+                                       &remove)
+
+          assert_equal [3, "c"], [stored.processing_at_record, stored.failed_record]
+          assert_equal %w[c d], processed_on_retry(stored, &remove)
+        end
+
+        it "saves the record that failed by the number that it keeps in the rows of a file, once they were assigned in an Array" do
+          remove = lambda do |found|
+            found.delete_record(0)
+            found.records = found.map(&:upcase)
+          end
+          stored = fail_after_removing(IOStreams::Slice.new(%w[a b c d e], format: :text, record_number: 1), raise_at: "D",
+                                       &remove)
+
+          assert_equal %w[a b c d e], stored.to_a
+          assert_equal [4, "d"], [stored.processing_at_record, stored.failed_record]
+          assert_equal %w[D E], processed_on_retry(stored, &remove)
+        end
+
+        it "saves the record that failed by the number that it keeps in the rows of a file, once they were replaced by Hashes" do
+          remove = lambda do |found|
+            found.delete_record(0)
+            found.records = found.map { |row| {"name" => row} }
+          end
+          stored = fail_after_removing(IOStreams::Slice.new(%w[a b c d e], format: :text, record_number: 1),
+                                       raise_at: {"name" => "d"}, &remove)
+
+          assert_equal [4, "d"], [stored.processing_at_record, stored.failed_record]
+          assert_equal([{"name" => "d"}, {"name" => "e"}], processed_on_retry(stored, &remove))
+        end
+
+        it "saves the record that failed by the number that it keeps in the rows of a file, also after a row stored before" do
+          rows = IOStreams::Slice.new([], format: :text)
+          {"a" => 1, "c" => 3, "d" => 4, "e" => 5}.each_pair { |row, number| rows.add(row, record_number: number) }
+          remove = lambda do |found|
+            found.delete_record(0)
+            found.records = found.map(&:upcase)
+          end
+          stored = fail_after_removing(rows, raise_at: "D", &remove)
+
+          assert_equal [4, "d"], [stored.processing_at_record, stored.failed_record]
+          assert_equal %w[D E], processed_on_retry(stored, &remove)
+        end
+
+        it "saves the record that failed by its number in the records as stored, after records were assigned in place" do
+          remove = lambda do |found|
+            found.delete_record(0)
+            found.records = found.map(&:upcase)
+          end
+          stored = fail_after_removing(%w[a b c d e], raise_at: "D", &remove)
+
+          assert_equal [4, "d"], [stored.processing_at_record, stored.failed_record]
+          assert_equal %w[D E], processed_on_retry(stored, &remove)
+        end
+
+        it "saves the record that failed by its number in the records as they are now, once the slice saved them" do
+          stored = fail_after_removing(%w[a b c d], raise_at: "c") do |found|
+            found.delete_record(0)
+            found.save!
+          end
+
+          assert_equal %w[b c d], stored.to_a
+          assert_equal [2, "c"], [stored.processing_at_record, stored.failed_record]
+        end
+
+        it "saves the record that failed by its number in the records as they are now, once the slice read them again" do
+          stored = fail_after_removing(%w[a b c d], raise_at: "c") do |found|
+            found.delete_record(0)
+            found.reload
+          end
+
+          assert_equal [3, "c"], [stored.processing_at_record, stored.failed_record]
+        end
+
+        it "saves no record to resume at when it fails before it processed one" do
+          stored = fail_after_removing(%w[a b c d]) do |found|
+            found.delete_record(0)
+            raise(ArgumentError, "before_slice")
+          end
+
+          assert_nil stored.processing_at_record
+          assert_equal %w[a b c d], stored.to_a
+        end
+
+        it "still points at the record that failed in the records as they are now, also once it fails again" do
+          slice.records = %w[a b c d]
+          slice.save!
+          found = slices.find(slice.id)
+          found.start!
+          found.fail_on_exception! do
+            found.delete_record(0)
+            found.each_unprocessed_record(category) { |record| raise(ArgumentError, record) if record == "c" }
+          end
+
+          assert_equal [2, "c", 2], [found.processing_at_record, found.failed_record, found.current_record_number]
+
+          found.fail_on_exception! { raise(ArgumentError, "again") }
+          stored = slices.find(slice.id)
+
+          assert_equal 2, found.processing_at_record
+          assert_equal [3, "c", "again"], [stored.processing_at_record, stored.failed_record, stored.exception.message]
         end
       end
 

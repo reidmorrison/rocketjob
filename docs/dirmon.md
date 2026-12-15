@@ -166,7 +166,14 @@ The fields of `DirmonEntry`:
     * `input_files/process2/**/*` (all files, recursively)
     * `input_files/process2/*.{csv,txt}` (multiple extensions)
   If the pattern contains no `*`, it is treated as an exact file name. Patterns are unique across all
-  entries, which helps prevent two entries from claiming the same files.
+  entries, which helps prevent two entries from claiming the same files. A url pattern with a `.` or
+  `..` directory, also percent-encoded, such as `sftp://sftp.example.org/in/../secret/*.csv`, is not
+  valid, since a store such as SFTP has no real paths that resolve them. A local pattern can have
+  them, since its files are compared by their real paths.
+  A local file that the pattern matches and that is itself a symbolic link is skipped, with a warning
+  that names it, since it can refer to a file anywhere: move or copy a file into a watched directory
+  rather than link it there. The files of a directory that is reached through a symbolic link, such
+  as a watched directory that is itself a link, are still processed.
 
 * **`job_class_name`** (required, String)
   Name of the job class to start for each matching file. The class must be defined, inherit from
@@ -181,7 +188,8 @@ The fields of `DirmonEntry`:
   [Why per-entry job fields matter](#why-per-entry-job-fields-matter).
 
 * **`name`** (String, optional but recommended)
-  A human-readable label used to identify the entry in Mission Control. Names must be unique.
+  A human-readable label used to identify the entry in Mission Control. A name, when given, must be
+  unique; any number of entries can leave it out.
 
 ## Watching an SFTP directory
 
@@ -251,10 +259,12 @@ file is delivered depends on what the job supports:
   path of the archived file is assigned to it, leaving the job to open and read the file itself.
   Declare it with `path: true`, such as `field :full_file_name, type: String, path: true`, since the
   path holds the user name and password of an SFTP archive directory that has them, and Mission
-  Control shows a path field without them.
+  Control shows a path field without them. A simple job can also implement `#upload` itself, such as
+  `def upload(path)`, which receives the archived file, and its original name as `file_name:` when
+  it takes that keyword argument, as the `#upload` of a batch job does.
 
-A job that is neither a batch job nor declares one of those fields cannot be used as a Dirmon target,
-and an entry for it is not valid. When the class changes after the entry is saved, so that it can no
+A job that has neither `#upload` nor one of those fields cannot be used as a Dirmon target, and an
+entry for it is not valid. When the class changes after the entry is saved, so that it can no
 longer receive a file, Dirmon fails the entry and leaves the file where it is.
 
 ## Archiving
@@ -272,9 +282,11 @@ stored file to the job that processed it.
 A pattern that matches the archive, such as `/data/in/**/*`, skips the files in it, and in every
 directory within it: those within a directory named as a relative `archive_directory` below the
 directory that the pattern starts in, such as `/data/in/archive/2026/orders.csv`, or within an
-absolute one. A directory with the same name above where the pattern starts, such as `archive` in
-`/srv/archive/incoming/*.csv`, does not skip its files, and nor does a file or directory whose name
-only starts with the same characters, such as `archived_orders.csv`.
+absolute one. A relative `archive_directory` that starts with `..`, such as `../archive`, is named
+without it: the pattern `/data/in/**/*` archives `/data/in/east/orders.csv` in `/data/in/archive`,
+and skips the files there. A directory with the same name above where the pattern starts, such as
+`archive` in `/srv/archive/incoming/*.csv`, does not skip its files, and nor does a file or directory
+whose name only starts with the same characters, such as `archived_orders.csv`.
 
 The file must be in a directory that the Dirmon process can write to, since moving a file changes its
 directory. A file in a directory that cannot be written to is skipped, with a warning.
@@ -328,31 +340,38 @@ RocketJob::Jobs::DirmonJob.create!(
 )
 ~~~
 
-The schedule and priority can be changed at any time afterwards, either from Mission Control or in
-code:
+The schedule and priority of the queued `DirmonJob` can be changed afterwards, either from Mission
+Control or in code. A change to a `DirmonJob` that is running a scan is lost, since the scan schedules
+its next run with the schedule and priority that it started with, and no `DirmonJob` is queued until
+the scan is done, so change it then:
 
 ~~~ruby
-RocketJob::Jobs::DirmonJob.first.update_attributes(
-  cron_schedule: "*/5 * * * * UTC",
-  priority:      20
-)
+job = RocketJob::Jobs::DirmonJob.queued.first
+job.update_attributes(cron_schedule: "*/5 * * * * UTC", priority: 20) if job
 ~~~
 
-Starting a second `DirmonJob` while one is already queued or running is rejected with a validation
-error, so it is safe to call `create!` from deploy automation guarded by a rescue, or use the
-non-raising `create`.
+Starting a second `DirmonJob` with the same `cron_schedule` while one is queued, running, failed, or
+paused is rejected with a validation error, so it is safe to call `create!` from deploy automation
+guarded by a rescue, or use the non-raising `create`. The check compares schedules only: a `DirmonJob`
+with a different schedule is created beside the first, and both then scan every entry. So once its
+schedule has been changed, deploy automation must create the `DirmonJob` with that schedule, and to
+give Dirmon another schedule, change the schedule of the queued `DirmonJob` as above, or destroy it
+before creating one with the new schedule.
 
 ## High availability
 
 `DirmonJob` has no dedicated process and no single point of failure. After each scan completes it
 schedules the next instance of itself and then destroys the current one. Because Rocket Job picks any
 available worker for the next run, scanning continues even as individual workers and containers come
-and go. There is only ever one `DirmonJob` queued or running at a time.
+and go. Since each run schedules the next only once it finishes, one `DirmonJob` is queued or running
+at a time, unless another was created with a different schedule, see
+[Starting the directory monitor](#starting-the-directory-monitor).
 
-If a scan raises an exception, the responsible `DirmonEntry` is moved to the `failed` state with the
-exception recorded, so the rest of the entries keep working and the failure can be investigated and
-re-enabled from Mission Control. A file that was removed after it was found is not a failure: it is
-skipped. So is a file that Dirmon may not move, such as one in a directory that it cannot write to,
+If a scan raises an exception, such as for a pattern whose storage cannot list its files (an
+`https://` url), or needs a gem that is not installed (`aws-sdk-s3` for an `s3://` url), the
+responsible `DirmonEntry` is moved to the `failed` state with the exception recorded, so the rest of
+the entries keep working and the failure can be investigated and re-enabled from Mission Control. A
+file that was removed after it was found is not a failure: it is skipped. So is a file that Dirmon may not move, such as one in a directory that it cannot write to,
 also when that directory denies the creation of a relative archive directory within it, whichever
 storage it is on: a warning is logged, the file is left where it is, and it is tried again on the next
 scan. A move on S3 or SFTP, from one store to another, or to another local file system, copies the

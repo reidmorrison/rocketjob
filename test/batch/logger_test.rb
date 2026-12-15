@@ -64,13 +64,16 @@ module Batch
             stream << "second"
           end
           measure_called = false
-          job.logger.stub(:measure_info, lambda { |description, *_args|
+          # Yields, as measure_info does, so that the slice is processed.
+          job.logger.stub(:measure_info, lambda { |description, *_args, &block|
             measure_called = true if description.include?("Completed slice")
+            block.call
           }) do
             job.perform_now
           end
 
           assert measure_called, "In Batch::Logger.around_slice logger.measure_info('Completed slice') not called"
+          assert_predicate job, :completed?
         end
 
         it "logs state transitions" do

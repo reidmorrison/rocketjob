@@ -30,8 +30,9 @@ module RocketJob
       self.description   = "Directory Monitor"
       self.priority      = 30
 
-      # Prevent multiple dirmon jobs from running at the same time by only
-      # creating the next instance when this one finishes.
+      # Creates the next run when this one completes, fails or is aborted, rather than when it starts, so that its runs
+      # never overlap, since each run checks the files that the one before it found. Another DirmonJob with a different
+      # cron_schedule can still run at the same time, see RocketJob::Plugins::Cron.
       self.cron_after_start = false
 
       # Hash[file_name, size]
@@ -79,7 +80,9 @@ module RocketJob
         dirmon_entry.storage_available!
       rescue IOStreams::Errors::Unavailable => e
         dirmon_entry.storage_unavailable!(worker_name, e)
-      rescue StandardError => e
+      rescue StandardError, NotImplementedError, LoadError => e
+        # Also the storage of a pattern that cannot list its files, such as HTTP, or that needs a gem that is not
+        # installed, such as net-sftp, whose errors are not a StandardError, so that the next entries are still scanned.
         logger.error(
           "Dirmon Entry: #{dirmon_entry.id} failed. Moved to `failed` state to prevent processing again without manual intervention.", e
         )

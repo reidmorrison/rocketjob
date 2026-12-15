@@ -7,6 +7,15 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Breaking changes
 
+- A slice whose callbacks halt before its records are processed, such as a `before_slice` callback that calls
+  `throw(:abort)`, or an `around_slice` callback that does not yield, fails with
+  `RocketJob::Batch::Worker::SliceHalted`, as it does when a `before_slice` callback raises, so that the job fails once
+  only failed slices are left, and its retry processes the records. Rocket Job 7 destroyed such a slice as though its
+  records had been processed, so they were lost without a word, and the job could complete without them. The
+  `after_slice` callbacks no longer run once a `before_slice` callback halted, until a retry processes the slice, while
+  an `around_slice` callback that does not yield skips only those registered after it, and a slice whose callback also
+  paused, failed or aborted the job goes back to the queue, as when a `before_slice` callback only stops the job. To
+  skip the records of a slice on purpose, skip them in `#perform` instead, see the upgrade guide.
 - `upload` of a Range, such as `upload(200..421, columns: [:id])`, raises `ArgumentError` for `columns:` before it
   uploads anything, where Rocket Job 7 ignored it, since a range has no columns: it uploads one `[first_id, last_id]`
   record per slice. Remove `columns:` from the upload of a range.
@@ -15,10 +24,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   a category in a format such as CSV removes each non-printable character of the text of a file.
 - An output category with a format no longer renders each result itself: IOStreams writes the results of each slice
   in the format, by the category's schema, and the download writes the header row once. `#perform` returns a Hash, or
-  an Array of the values of the fields in order, where a String now raises `ArgumentError`. A `nil` that the category
-  keeps (`nils: true`) is written as an empty row, such as `,` in CSV, where v7 wrote a blank line. Output that v7
-  wrote is still downloaded line for line. `Category::Output#render` and `#render_header` are removed;
-  `#header_line` returns the header row.
+  an Array of the values of the fields in order. A String raises `ArgumentError`, where Rocket Job 7 raised
+  `IOStreams::Errors::TypeMismatch` for it, so only the exception class changes, apart from a blank String, which
+  Rocket Job 7 treated as `nil`. A `nil` that the category keeps (`nils: true`) is written as an empty row, such as
+  `,` in CSV, where v7 wrote a blank line. Output that v7 wrote is still downloaded line for line.
+  `Category::Output#render` and `#render_header` are removed; `#header_line` returns the header row.
 - The records of a slice that Rocket Job 7 uploaded, or that `upload_slice` uploads into a category with a format,
   are read by IOStreams together, as the slices of a file are, rather than one at a time by `IOStreams::Tabular`,
   which Rocket Job no longer uses. `Category::Input#tabular` and `#parse_record` are removed; `#parse` still parses
@@ -99,11 +109,12 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   values are all blank, such as `,`, which gives nil rather than a Hash of nils. So a second file with a header row can
   be uploaded into the same input category, and its lines are read by its own header row: previously the second file's
   header row was stored as a record, and its lines were read with the first file's columns. In the `:hash` mode the
-  lines are uploaded once each one is parsed, rather than as Hashes. A Hash written to the block of `upload`, which
-  writes the lines of a file into such a category, raises `ArgumentError`, as does an Array of the values of a row,
-  which Rocket Job 7 read too, and options that read the lines of a file, such as `delimiter:`, and a schema set on the
-  path of the upload. A category without a format, or in a format whose rows are not lines, such as `:hash`, `:array` or
-  Parquet, uploads each record. Without a format `#perform` receives it as MongoDB stored it. In the `:hash` and
+  lines are uploaded once each one is parsed, rather than as Hashes. The block of `upload` writes the lines of a file
+  into such a category, or Hashes, or Arrays after a header row, as its first record says, which are held as typed
+  values, as in the `:hash` and `:array` formats. A record of another kind than the first raises `ArgumentError`, as
+  do options that read the lines of a file, such as `delimiter:`, and a schema set on the path of the upload. A
+  category without a format, or in a format whose rows are not lines, such as `:hash`, `:array` or Parquet, uploads
+  each record. Without a format `#perform` receives it as MongoDB stored it. In the `:hash` and
   `:array` formats a `Date` stays a `Date` rather than coming back as a `Time`, a Symbol becomes a String, also in an
   Array or as the key of a nested Hash, and a `Time` keeps its offset. The lines of a CSV file that `upload_slice`
   uploads after a file are no longer read by the header row of that file, which the category no longer keeps. See the
@@ -259,6 +270,17 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Security
 
+- Dirmon skips a local file that is a symbolic link, with a warning that names it, rather than moving and processing
+  the file that it refers to, which can be in a directory that the entry does not watch: anyone who could create a
+  link in a watched directory could make Dirmon move and process another file. Move or copy a file into a watched
+  directory, rather than linking it there. The files of a directory that is reached through a symbolic link, such as a
+  watched directory that is itself a link, are still processed.
+- A Dirmon entry whose pattern is a url with a `.` or `..` directory, also percent-encoded, such as
+  `sftp://host/allowed/../secret/*.csv`, is not valid, and a file whose name has such a directory, such as one that an
+  entry saved before this release finds, is never within a whitelisted path. A store such as SFTP has no real paths
+  that resolve them, so such a pattern passed the whitelisted path `sftp://host/allowed`, and its files, in `/secret`,
+  were moved and uploaded. Write the pattern without them. A local pattern can still have them, since its files are
+  compared by their real paths.
 - A Dirmon whitelist path only admits the files within that directory. Previously it admitted any path that started
   with the same characters, so the whitelisted `/data/in` also admitted the files of `/data/inbox` and
   `/data/in_other`.
@@ -402,8 +424,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `records` of such a slice, such as a changed copy of them, keeps its header row and format.
   The lines that the block of `upload` writes for such a category are written to the same store, in the category's
   format, which a format of `:auto` is replaced with, as for a file: that of the `file_name:` of the upload, otherwise
-  CSV. They are read after the header row read from the first lines, and a record written to it that is not a line, such
-  as a Hash, raises `ArgumentError`. A line that holds a line ending is split into rows, as reading the file would split
+  CSV. They are read after the header row read from the first lines, and a record of another kind than the first, such
+  as a Hash after a line, raises `ArgumentError`. A line that holds a line ending is split into rows, as reading the file would split
   it. Each line is read as UTF-8: a line in another encoding is converted, the bytes of a binary line are read as
   UTF-8, and each character that is not valid in its line's encoding is removed, replaced or raises
   `IOStreams::Errors::InvalidEncoding`, as the category's `invalid_characters` says, see below. The error names the
@@ -487,6 +509,80 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixes
 
+- A slice of a batch job that includes `RocketJob::Plugins::Transaction`, which processes each slice in one transaction,
+  is processed again from its first record once its transaction rolled back, such as when a record raised, and the
+  results of that attempt replace those of the attempt that failed. Its retry resumed at the record that failed,
+  although the transaction had rolled back what the records before it changed, so their changes were lost. A slice whose
+  server died during its transaction is processed again from its first record too, while a slice that failed once its
+  transaction committed, such as in an `after_slice` callback that runs outside the transaction, is not, also once a
+  retry with no record left to process rolled back. With `RocketJob::Batch::Statistics`, the statistics of an attempt
+  whose transaction rolled back are not counted, so that its retry does not count them twice. A slice that Rocket Job 7
+  failed still resumes at the record that failed, since Rocket Job 7 did not save whether its transaction rolled back:
+  see the upgrade guide.
+- A Dirmon whitelist path that is an SFTP url with a user name, such as `sftp://acme@sftp.example.org/in`, or with a
+  percent-encoded character, such as `my%20in`, admits the files within it. It compared the names as written with those
+  of the files that IOStreams lists, without the user name and decoded, so Dirmon skipped every file that an entry found
+  in it, with a warning that the file was not in any of the whitelisted paths. That warning shows each whitelisted path
+  without its credentials, rather than with the password of a url. The user name of a whitelisted url is not compared,
+  since the files that IOStreams lists have none: on a server that gives each user a root directory of its own,
+  `sftp://acme@sftp.example.org/in` also admits the files in the `/in` of another user.
+- An `UploadFileJob` that runs again for the same `job_id`, which Dirmon always sets, uploads its file only once. A
+  run whose server was killed during the upload left the slices that it had written in the job's input, and the
+  requeued run uploaded the whole file on top of them, so their records were processed twice: it now removes them
+  first. A run after the job was saved, such as a retry from Mission Control, failed to save the job again on its
+  duplicate id, and then dropped the input and output of the job that was already queued: it now completes, with a
+  warning, without uploading the file again.
+- An `UploadFileJob`, such as one that Dirmon queues for a file, passes the original file name to the `#upload` of the
+  job only when it takes the `file_name:` keyword argument, as that of a batch job does, or any keyword argument.
+  Dirmon always sets the original file name, so a job that is not a batch job, with `def upload(file_name)`, failed
+  with `ArgumentError` for every file, after the file had been archived.
+- An `UploadFileJob` for a job class that its server does not load fails with an `ArgumentError` that names the class,
+  such as `Job MyJob must be defined and inherit from RocketJob::Job`, rather than with
+  `undefined method 'from_properties' for nil`.
+- `RocketJob::Jobs::HousekeepingJob` destroys zombie servers, and requeues their jobs, also when a retention fails, and
+  a retention keeps a job whose class its server does not load, with a warning, since the slices of such a job cannot
+  be found without its class. Such a job, such as one of another application in the same database, raised
+  `Mongoid::Errors::UnknownModel`, which stopped the remaining retentions and the zombie cleanup, the only automatic
+  recovery of the jobs of a server that died, on every run.
+- The `queued_retention` of `RocketJob::Jobs::HousekeepingJob` destroys only the queued jobs that have been due for
+  longer than the retention: a job without a `run_at` that was created before then, or one whose `run_at` is before
+  then. It destroyed every queued job created before then, also a job that was not due yet, such as one waiting to be
+  retried, or the next run of a monthly cron job, which ended its schedule.
+- `RocketJob::Jobs::DirmonJob` fails a Dirmon entry whose storage cannot list its files, such as an `https://`
+  pattern, or needs a gem that is not installed, such as `aws-sdk-s3` for an `s3://` pattern, and scans the other
+  entries, as it does for any other error. It did not rescue the `NotImplementedError` and `LoadError` that IOStreams
+  raises for them, so every run failed at that entry, which stayed enabled, and the entries after it were never
+  scanned.
+- `RocketJob::Jobs::ReEncrypt::RelationalJob` keeps a value that the application writes to a row after the job read
+  it, rather than overwriting it with the old value, encrypted again: it updates each column only while it still holds
+  the value that the job read, and logs each column whose value changed in between, which it skips, while it still
+  encrypts the other columns of the row again. The database must be able to compare the column with that value:
+  Oracle cannot for a `CLOB` or `NCLOB` column, nor SQL Server for a `text` or `ntext` column, so the job now fails
+  its slices on such a column.
+- `RocketJob::Jobs::ReEncrypt::RelationalJob` encrypts each value again with a random IV, and compressed, when its
+  Symmetric Encryption header says that it was, rather than as `SymmetricEncryption.encrypt` does by default, which
+  lost them: a value that was encrypted with a random IV, so that equal values differ, was encrypted again with the
+  fixed IV of the cipher, and a compressed value was no longer compressed.
+- Any number of Dirmon entries can leave their name out, or blank, as Mission Control's form submits it: only a name
+  that is set must be unique. A second entry without a name failed validation with "Name has already been taken".
+- A Dirmon entry whose pattern is a url with a user name, such as `sftp://acme@host/archive/in/*.csv`, or with a
+  percent-encoded character, such as `my%20in`, finds its files, and skips those in an absolute archive directory with
+  a user name, such as `sftp://acme@host/in/done`. It compared the names as written with those of the files that
+  IOStreams lists, without the user name and decoded, so it skipped every file of a pattern that starts within a
+  directory named as its relative archive directory, such as `archive`, without a word, and started the job of each
+  file in such an absolute archive directory again on every scan.
+- A Dirmon entry with a relative archive directory that starts with `..`, such as `../archive`, and a recursive
+  pattern, such as `in/**/*`, skips the files that it archived. It archives the file `in/east/orders.csv` in
+  `in/archive`, where the pattern found it on the next scan, started its job again, and archived it again, forever.
+- `RocketJob::Jobs::OnDemandJob` and `RocketJob::Jobs::OnDemandBatchJob` validate their code without running it, and
+  name the syntax error and its line. They loaded the code to validate it, so code that ends the method that it is
+  loaded into, such as `end; File.delete(name); def again`, ran wherever the job was validated, such as when it was
+  created or edited in Mission Control. An `OnDemandBatchJob` checks its `before_code` and `after_code` as they run,
+  without a method around them, so code that only fails within a method, such as a class definition, is valid, and
+  code that closes a method is not, as running it fails.
+- `provider_job_id` returns the id of the Rocket Job job within the `perform` of an Active Job job that Rocket Job
+  runs, as it does once the job is queued, and as Sidekiq and Solid Queue give it, rather than `nil`, since the
+  adapter serializes the Active Job job before the Rocket Job job has an id.
 - A slice whose `before_slice` callback fails, pauses or aborts its batch job, such as with `pause!`, goes back to
   the queue, so that the job processes it once it is resumed or retried. The slice stayed `running` under the name of
   its worker, which went on to claim each other queued slice of the job the same way, running their `before_slice`
@@ -552,7 +648,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   them, and `rocketjob` exited with status 0, so a process manager that restarts only a failed server, such as systemd
   with `Restart=on-failure`, left it down.
 - A server is destroyed when it stops, which requeues its jobs, also while a job of a class that its process cannot
-  load exists, such as a failed job of a removed class, which the housekeeping job keeps for 14 days by default.
+  load exists, such as a failed job of a removed class, which the housekeeping job keeps.
   `RocketJob::Job.requeue_dead_server` read every running, paused and failed job, and raised
   `Mongoid::Errors::UnknownModel` for such a job, so every graceful stop raised and left the server's document behind
   as a zombie, and the housekeeping job could not destroy zombie servers either. It now reads only the running jobs,
@@ -618,8 +714,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   output of the records after those that the earlier attempt stored.
 - A slice that fails saves only its failure, such as its state, exception, failure count and the record that failed,
   rather than its records too, which `#perform` may have changed in place, so its retry processes the records as they
-  were uploaded. A record changed so that MongoDB cannot store it, such as text made binary, raised its encoding error
-  as the failure was saved, which stopped that worker thread, and left the slice running, without its failure count.
+  were uploaded, and a `before_slice` callback that removes records, such as a header line, removes the same records
+  again. Previously the failure saved the records without those that the callback removed, so on the retry a callback
+  that removes a record by its place removed another one, and a record was never processed. A record changed so that
+  MongoDB cannot store it, such as text made binary, raised its encoding error as the failure was saved, which stopped
+  that worker thread, and left the slice running, without its failure count.
 - An upload that raises, such as when the block of `upload` raises, raises that error, rather than an error from
   storing the records written before it, such as one that MongoDB cannot store: it no longer stores those that it had
   not stored yet, which it removes anyway. The records written before the block breaks out early are still uploaded.

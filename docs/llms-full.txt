@@ -89,11 +89,14 @@ on any server can pick it up. Because `priority: 5` is well above the default of
 of routine work.
 
 To turn the very same job into one that processes a large file across every available worker, you
-add one module and accept a record per call:
+add one module, say how to read the file, and accept a record per call:
 
 ~~~ruby
 class ImportJob < RocketJob::Job
   include RocketJob::Batch
+
+  # Parse each row of the CSV file into a Hash of its columns
+  input_category format: :csv
 
   def perform(row)
     # Called once per row, spread across all workers
@@ -108,8 +111,7 @@ job.upload("users.csv")
 job.save!
 ~~~
 
-The file is uploaded into MongoDB, sliced, and processed in parallel. Nothing else in the job
-changed.
+The file is uploaded into MongoDB, sliced, and processed in parallel.
 
 ### See everything running
 
@@ -139,9 +141,9 @@ Scheduled jobs replace cron, with full visibility into what is scheduled and whe
 * **Compressed by default, encrypted when you need it.** Batch data is compressed in MongoDB out of
   the box, cutting storage and network bandwidth. Encryption is opt-in and configured per job: turn
   on encryption at rest for a job's slices with
-  [Symmetric Encryption](https://encryption.reidmorrison.com), or encrypt
-  individual fields on any job (batch or not) with `field :ssn, type: String, encrypted: true`, to
-  meet compliance requirements for sensitive data, with no change to your `#perform` code.
+  [Symmetric Encryption](https://encryption.reidmorrison.com), or encrypt individual fields on any
+  job (batch or not) with `field :encrypted_ssn, type: String, encrypted: true`, to meet compliance
+  requirements for sensitive data, with no change to your `#perform` code.
 * **A familiar, ActiveRecord-like API.** `create!`, `field`, `validates`, queries, and callbacks
   all feel like Rails models, because jobs are Mongoid documents.
 * **Cron without a cron server.** Schedule recurring jobs with a `cron_schedule`; there is no
@@ -160,7 +162,7 @@ Rocket Job stores all job data in [MongoDB](https://mongodb.com). The easiest wa
 is Docker:
 
 ~~~bash
-docker run --name rocketjob_mongo -p 27017:27017 -d mongo:6.0
+docker run --name rocketjob_mongo -p 27017:27017 -d mongo:8.0
 ~~~
 
 ### 2. Install the gem
@@ -258,14 +260,15 @@ ReportJob.create!(username: "jbloggs")
 
 ### Encrypt a sensitive field
 
-Any field on any job can be encrypted at rest by adding `encrypted: true`. The value is transparently
-encrypted with [Symmetric Encryption](https://encryption.reidmorrison.com) before it
-is written to MongoDB and decrypted when you read it back, so your code just uses `job.ssn` as usual:
+Any field on any job can be encrypted at rest by giving its name an `encrypted_` prefix and adding
+`encrypted: true`. The value is transparently encrypted with
+[Symmetric Encryption](https://encryption.reidmorrison.com) before it is written to MongoDB and
+decrypted when you read it back, so your code just uses `job.ssn` as usual:
 
 ~~~ruby
 class ReportJob < RocketJob::Job
-  field :username, type: String
-  field :ssn,      type: String, encrypted: true
+  field :username,      type: String
+  field :encrypted_ssn, type: String, encrypted: true
 
   def perform
     logger.info "Building report for #{username}" # ssn is never logged in the clear
@@ -275,7 +278,7 @@ end
 
 ~~~ruby
 job = ReportJob.create!(username: "jbloggs", ssn: "123-45-6789")
-job.ssn # => "123-45-6789" (decrypted), but stored encrypted in MongoDB
+job.ssn # => "123-45-6789" (decrypted), but stored encrypted in MongoDB as encrypted_ssn
 ~~~
 
 ### Set business priority
@@ -294,8 +297,9 @@ ReportJob.create!(username: "jbloggs", run_at: 2.hours.from_now)
 
 ### Run on a schedule (cron replacement)
 
-Mix in the `Cron` plugin and set a schedule. When the job completes it automatically re-schedules
-its next run, with no separate cron daemon to keep alive.
+Mix in the `Cron` plugin and set a schedule. When the job starts it automatically schedules its next
+run, with no separate cron daemon to keep alive. See [Scheduled Jobs](guide.html#scheduled-jobs) to
+keep runs that take longer than the interval from overlapping.
 
 ~~~ruby
 class NightlyReportJob < RocketJob::Job
@@ -388,8 +392,9 @@ that is ready to run, using an atomic `find_and_modify` so that thousands of wor
 servers can claim work without ever colliding or running the same job twice. There is no separate
 message broker: MongoDB is both the queue and the system of record.
 
-For a **simple job**, one worker claims the whole job, runs `perform`, and records the result. Many
-workers share the same queue, so each job is picked up by whichever worker is free next:
+For a **simple job**, one worker claims the whole job, runs `perform`, and records whether it
+completed or failed, with the exception when it failed. Many workers share the same queue, so each
+job is picked up by whichever worker is free next:
 
 ~~~mermaid
 flowchart LR
@@ -432,7 +437,7 @@ runs.
 
 Rocket Job is tested against a matrix of Ruby, Mongoid, and Rails versions:
 
-* **Ruby:** MRI 3.3 (3.3.1 or later), 3.4, and 4.0 are exercised in CI; JRuby 10.0 or newer is also supported. The
+* **Ruby:** MRI 3.3 (3.3.1 or later), 3.4, and 4.0 are exercised in CI; JRuby 10.0 is also supported. The
   authoritative list is the [CI matrix](https://github.com/reidmorrison/rocketjob/blob/main/.github/workflows/ci.yml).
 * **Mongoid:** 8.1, 9.0, and 9.1, as defined in
   [Appraisals](https://github.com/reidmorrison/rocketjob/blob/main/Appraisals).
@@ -474,7 +479,8 @@ exercised in CI are the authoritative list; see
 [ci.yml](https://github.com/reidmorrison/rocketjob/blob/main/.github/workflows/ci.yml) and
 [Appraisals](https://github.com/reidmorrison/rocketjob/blob/main/Appraisals).
 
-* **Ruby:** MRI 3.3 (3.3.1 or later), 3.4, and 4.0. JRuby 10.0 or newer is also supported.
+* **Ruby:** MRI 3.3 (3.3.1 or later), 3.4, and 4.0. JRuby 10.0 is also supported, but not yet JRuby
+  10.1, on which the `bson` gem (5.2.0) cannot load.
 * **Mongoid:** 8.1, 9.0, and 9.1.
 * **Rails / Active Record:** 7.2, 8.0, and 8.1 (optional; Rocket Job also runs standalone).
 * **MongoDB server:** whatever your Mongoid version supports. Mongoid 8.1 through 9.1 currently
@@ -494,9 +500,14 @@ RocketJob::Event.listener_strategy = :polling
 ~~~
 
 With polling enabled, control events are delivered within `RocketJob::Event.poll_interval` seconds
-(default `1`). Events are stored in a regular collection bounded by a TTL index;
-`RocketJob::Event.event_retention_seconds` (default one hour) controls how long an event is kept,
-which is also the longest a server can be offline and still recover events on restart. On a real
+(default `1`), each one once. Events are stored in a regular collection bounded by a TTL index, which
+each event listener creates as it starts, or updates to the current retention;
+`RocketJob::Event.event_retention_seconds` (default one hour) controls how long an event is kept for
+the servers that are running, so that one that cannot poll for a while, such as during a MongoDB
+failover, still reads it afterwards. A server reads only the events published after it started, so a
+server that restarts does not receive those published while it was down. Each poll also looks back
+`RocketJob::Event.poll_look_back_seconds` (default `10`) for an event that reached the collection
+after events created after it, such as one published by a process whose clock is behind. On a real
 MongoDB server the default capped-collection strategy remains the lowest-latency choice and needs no
 configuration.
 
@@ -509,8 +520,9 @@ All of the event listener settings, with their defaults:
 | `RocketJob::Event.listener_strategy` | `:capped` | both | `:capped` tails a capped collection (lowest latency, requires capped-collection support); `:polling` polls a regular collection (works on any MongoDB-compatible store, including DocumentDB). |
 | `RocketJob::Event.long_poll_seconds` | `300` | `:capped` | How long the tailable cursor waits for new events before re-issuing. |
 | `RocketJob::Event.capped_collection_size` | `134217728` (128 MB) | `:capped` | Size of the capped collection, used only when it is first created. |
-| `RocketJob::Event.poll_interval` | `1` | `:polling` | Seconds between polls. Bounds control-event delivery latency. |
-| `RocketJob::Event.event_retention_seconds` | `3600` (1 hour) | `:polling` | TTL on stored events. Also the longest a server can be offline and still recover events on restart. |
+| `RocketJob::Event.poll_interval` | `1` | both | Seconds between polls. Bounds control-event delivery latency. With `:capped`, how long the listener waits to tail the collection again while it holds no event, such as on a new database. |
+| `RocketJob::Event.poll_look_back_seconds` | `10` | `:polling` | How far each poll looks back, before the time that the previous poll started, for the events that it has not delivered yet: at least how far the clocks of the processes can differ, plus the longest time that an event takes to reach the collection. |
+| `RocketJob::Event.event_retention_seconds` | `3600` (1 hour) | `:polling` | TTL on stored events: how long a running server can go without polling, such as during a MongoDB failover, and still read them. A server that restarts reads only the events published after it started. Each event listener applies it to the TTL index as it starts, also to one created with another retention. |
 
 ## Licensing
 
@@ -668,8 +680,8 @@ bundle install
 
 Create `config/mongoid.yml` as shown in [Configure MongoDB](#configure-mongodb) above.
 
-If you are running `Spring` (installed by default in Rails), restart it so the new configuration is
-picked up:
+If your application uses Spring (which Rails no longer installs by default), restart it so the new
+configuration is picked up:
 
 ~~~bash
 bin/spring stop
@@ -768,6 +780,11 @@ From inside the `standalone` directory:
 bundle exec rocketjob
 ~~~
 
+Without Rails, the server requires the gems of the `Gemfile` that are in no group, and those of the
+group of its environment, such as `development`, as a Rails application does, and then loads every
+file under `jobs`. A gem that cannot be loaded as the server starts stops it from starting: mark such
+a gem `require: false` in the `Gemfile`, and require it in the code that uses it.
+
 ### 6. Queue a job
 
 Open another console (`bundle exec irb`) and queue the job:
@@ -831,7 +848,7 @@ Mount the engine at the root in `config/routes.rb`:
 mount RocketJobMissionControl::Engine => "/"
 ~~~
 
-Restart Spring:
+If the application uses Spring, restart it:
 
 ~~~bash
 bin/spring stop
@@ -897,7 +914,9 @@ Enqueue the job for processing:
 ReportJob.create!
 ~~~
 
-The next available worker on any server picks up the job, runs `perform`, and records the result.
+The next available worker on any server picks up the job and runs `perform`. The job then completes,
+or, when `perform` raises an exception, fails and keeps that exception. The value that `perform`
+returns is not kept, see [Collecting Output](#collecting-output).
 
 ### Changing a job's code
 
@@ -973,6 +992,11 @@ job.perform_now
 first, and it does not need a running Rocket Job server. Validations are still run before `perform`
 is called. This approach is used heavily in tests so that a server is not needed to run them.
 
+A job that was not saved stays in memory, also one that includes the [Cron](#scheduled-jobs)
+plugin, which then does not schedule its next run, or the [ProcessingWindow](#processing-window)
+plugin, which then runs it now, also outside its processing window. Use `create!` to schedule a job,
+or to queue it for its processing window.
+
 ## The Job Lifecycle
 
 Every job moves through a set of states, driven by a state machine. Knowing the states makes the
@@ -984,7 +1008,7 @@ rest of this guide, and the [web interface](mission_control.html), easier to fol
 | `running`   | A worker is currently processing the job.
 | `completed` | Finished successfully. This is an end state. By default the job is then destroyed (see [Retention](#retention)).
 | `failed`    | Raised an exception. Retained so it can be retried or aborted.
-| `paused`    | Temporarily halted. Only [batch jobs](batch.html) (and jobs paused before they start) can be paused and later resumed.
+| `paused`    | Temporarily halted, until resumed or aborted. Any job can be paused while `queued`; only [batch jobs](batch.html), and classes that set `self.pausable = true`, while `running`.
 | `aborted`   | Cancelled and cannot be resumed. This is an end state.
 
 The transitions between these states are `start`, `complete`, `fail`, `retry`, `pause`, `resume`,
@@ -1023,10 +1047,11 @@ Reading the diagram:
   the default `destroy_on_complete` the `completed` job is then destroyed.
 * Any exception during processing triggers `fail`. A `failed` job is retained so it can be `retry`ed
   (back to `queued`) or `abort`ed.
-* `pause` / `resume` temporarily halt a job. Only [batch jobs](batch.html), and any job paused before
-  it starts, are pausable while `running`; a job paused while `queued` resumes to `queued`, even one
-  that ran before, such as a job retried after it failed, and one paused while `running` resumes to
-  `running`.
+* `pause` / `resume` temporarily halt a job. Any job can be paused while `queued`, but only
+  [batch jobs](batch.html) (while they process their slices), and job classes that set
+  `self.pausable = true`, can be paused while `running`. A job paused while `queued` resumes to
+  `queued`, even one that ran before, such as a job retried after it failed, and one paused while
+  `running` resumes to `running`.
 * `requeue` returns a `running` job to `queued`. Rocket Job does this automatically when the server
   (worker) processing the job dies, so the job is retried elsewhere.
 * `abort` cancels a job from almost any state. `completed` and `aborted` are the two end states.
@@ -1044,12 +1069,12 @@ job.completed?  # => false
 
 Each transition is callable as a method on the job, and every one comes in two forms:
 
-* `job.abort` runs the transition **in memory only**. The state field is updated on the instance,
-  but nothing is written to the database until you call `job.save!` yourself.
+* `job.abort` runs the transition **in memory**. The state field is updated on the instance, but the
+  job is not saved until you call `job.save!` yourself.
 * `job.abort!` (the bang form) runs the transition **and persists** the job in one step.
 
 ~~~ruby
-# In-memory only: the database still shows the old state
+# In memory: the database still shows the old state
 job.abort
 job.save!        # now the change is persisted
 
@@ -1062,6 +1087,21 @@ This applies to every transition, not just `abort`: `start`/`start!`, `complete`
 the non-bang form when you want to make other changes to the job and save them together; use the bang
 form for a one-shot transition. (Persistence is whiny: a failed save raises rather than returning
 `false`.)
+
+The [callbacks](#callbacks) of a transition run in both forms, and some of them write a saved job to
+the database even in the non-bang form:
+
+* `complete` destroys the job at once when `destroy_on_complete` is true, the default, so any later
+  change to that instance, such as setting a field, raises `FrozenError`.
+* With the [Retry](#automatic-retry) plugin, `fail` saves the job when it schedules a retry.
+* The [Cron](#scheduled-jobs) plugin clears the job's `cron_schedule` in the database, and creates its
+  next instance, when the job starts (or, with `cron_after_start = false`, when it completes, fails,
+  or is aborted), and the [ProcessingWindow](#processing-window) plugin saves a job that starts
+  outside its window back to `queued`.
+
+`requeue` and `requeue!` take the name of a server, such as `job.requeue!("host:1234")`, and return a
+`running` job to `queued` only when its worker is on that server. Without a server name they raise
+`ArgumentError`.
 
 ## Fields
 
@@ -1090,7 +1130,7 @@ The remaining standard fields are read-only and maintained by Rocket Job itself:
 | `started_at`       | Time    | When processing started.
 | `completed_at`     | Time    | When processing finished (also used for paused / aborted / failed times).
 | `failure_count`    | Integer | Number of times the job has failed.
-| `worker_name`      | String  | Name of the worker processing, or that processed, the job.
+| `worker_name`      | String  | Name of the worker that started the job, while it is `running`. Cleared when the job completes, fails, pauses, or is aborted, retried or requeued, so a job resumed to `running` has none.
 | `percent_complete` | Integer | Estimated progress from 0 to 100. A job can update this while running.
 | `exception`        | Embedded | Details of the last exception, when the job has failed. See [Exception Handling](#exception-handling).
 
@@ -1178,8 +1218,9 @@ Valid field types:
 `Mongoid::StringifiedSymbol` when a value should behave like a symbol in Ruby but be stored as a
 string.
 
-**Note:** when using the `Hash` type, use only strings for key names, and key names must not contain
-any `.` (periods):
+**Note:** when using the `Hash` type, use only strings for key names, and avoid `.` (periods) in key
+names: a query reads each period as a step into a nested Hash, so a value under such a key cannot be
+found by a query:
 
 ~~~ruby
 class ReportJob < RocketJob::Job
@@ -1188,7 +1229,7 @@ class ReportJob < RocketJob::Job
   field :statistics, type: Hash
 
   def perform
-    # Fails to save: the key name contains periods
+    # Saves, but cannot be queried: `where("statistics.this.is.bad" => 20)` does not find it
     self.statistics = {"this.is.bad" => 20}
 
     # Saves, but the symbol key is converted to a string. Not recommended:
@@ -1424,12 +1465,15 @@ they fail and can be retried, and they can be run immediately with the `Run` but
 interface.
 
 Add the `RocketJob::Plugins::Cron` plugin and set a `cron_schedule`. When a scheduled job is
-created, it is queued to run at the next occurrence of the schedule. When that instance completes,
-or fails, a new instance is automatically scheduled for the following occurrence.
+created, it is queued to run at the next occurrence of the schedule. When that instance starts, a new
+instance is automatically scheduled for the following occurrence, so a long run does not delay the
+next one.
 
-The next instance is only created once the current one has finished, so the system never runs two
-instances of the same scheduled job at once. For example, a job that takes 10 minutes but is
-scheduled every 5 minutes runs every 10 minutes.
+A run that takes longer than the interval therefore overlaps the next one: a job that takes 10
+minutes but is scheduled every 5 minutes has two instances running at once. For runs that must not
+overlap, set `self.cron_after_start = false`. The next instance is then created only once the current
+one completes, fails, or is aborted, for the first occurrence after that, so the same job runs every
+15 minutes. See [Scheduling options](#scheduling-options).
 
 There is no centralized scheduler and no scheduler process to start. Any Rocket Job worker can run a
 scheduled job, so there is no single point of failure. With a Linux cron, if the server hosting the
@@ -1522,7 +1566,6 @@ The `cron_schedule` field has the following format:
 
 * When specifying day of week, both day 0 and day 7 are Sunday.
 * Ranges and lists of numbers are allowed.
-* Ranges or lists of names are not allowed.
 * Ranges can include steps, so `1-9/2` is the same as `1,3,5,7,9`.
 * Months and days of the week can be specified by name, using the first three letters (case does
   not matter).
@@ -1541,13 +1584,13 @@ The `cron_schedule` field has the following format:
 | Every hour on the hour                                                                        |`0 * * * *`
 | Every day at 2am                                                                              |`0 2 * * *`
 | 5am and 5pm daily                                                                             |`0 5,17 * * *`
-| Every 4 hours                                                                                 |`* */4 * * *`
+| Every 4 hours                                                                                 |`0 */4 * * *`
 | Every month                                                                                   |`0 0 1 * *`
 | On the 5th and the 6th of every month                                                         |`0 0 5,6 * *`
 | Last day of the month                                                                         |`0 12 L * *`
 | 5 days before the end of the month                                                            |`0 0 -5 * *`
-| Every January                                                                                 |`0 0 * Jan *`
-| Every January, May and August                                                                 |`0 0 * Jan,May,Aug *`
+| Every day in January                                                                          |`0 0 * Jan *`
+| Every day in January, May and August                                                          |`0 0 * Jan,May,Aug *`
 | Quarterly                                                                                     |`0 0 1 */3 *`
 | Annually                                                                                      |`0 0 1 1 *`
 | Every Sunday and Friday at 5pm                                                                 |`0 17 * * Sun,Fri`
@@ -1558,7 +1601,7 @@ The `cron_schedule` field has the following format:
 | 4am and 5pm on Sunday and Monday only                                                          |`0 4,17 * * Sun,Mon`
 | Every night from the 5th to the 12th                                                           |`30 0 5-12 * *`
 | 10 days before the end of the month to 5 days before the end of the month                      |`0 0 -10--5 * *`
-| Every second day, 10 days before the end of the month to 5 days before the end of the month    |`0 0 -10--2/2 * *`
+| Every second day, 10 days before the end of the month to 5 days before the end of the month    |`0 0 -10--5/2 * *`
 
 To try out a cron entry and see when it would next run:
 
@@ -1585,7 +1628,7 @@ Change the schedule of an existing scheduled job:
 
 ~~~ruby
 job               = MyCronJob.queued.first
-job.cron_schedule = "* 1 * * * America/New_York"
+job.cron_schedule = "0 1 * * * America/New_York"
 job.save!
 ~~~
 
@@ -1598,10 +1641,14 @@ The Cron plugin adds two further fields:
 
 * `cron_singleton` (default `true`): prevent another instance of this job from being queued, running,
   failed, or paused with the _same_ `cron_schedule`. An instance with a different schedule string is
-  still allowed.
+  still allowed. An instance clears its own `cron_schedule` once it has created its next instance,
+  which by default is when it starts, so a running instance does not count, and this check does not
+  stop runs from overlapping: see `cron_after_start`.
 * `cron_after_start` (default `true`): when `true`, the next instance is scheduled as soon as the
-  current one starts, so a long-running instance does not delay the next occurrence. When `false`,
-  the next instance is only scheduled once the current one completes, fails, or is aborted.
+  current one starts, so a long-running instance does not delay the next occurrence, but can overlap
+  it. When `false`, the next instance is only scheduled once the current one completes, fails, or is
+  aborted, so the next run does not start while this one runs, unless a failed run is retried: it
+  then runs again while the next instance, scheduled when it failed, may run too.
 
 ### Carrying field values across runs
 
@@ -1649,8 +1696,12 @@ end
   with higher priority jobs, it runs once those finish, or once their priority is lowered.
 * A scheduled job is not rescheduled if it has passed its `expires_at`. This lets a scheduled job
   destroy itself at a future date by setting `expires_at`.
-* When a scheduled job fails, it creates a new scheduled instance and clears the `cron_schedule` on
-  the failed instance, so that retrying the failed instance does not create yet another schedule.
+* A scheduled job creates its next instance when it starts, or, with `cron_after_start = false`, when
+  it completes, fails, or is aborted. At the same time it clears its own `cron_schedule`, so that
+  retrying a failed instance does not create yet another schedule.
+* If the next instance cannot be created, such as when it is not valid after a change to the job
+  class, the job keeps its `cron_schedule`: by default it then fails as it starts, and retrying it,
+  such as from Mission Control, schedules the next instance.
 
 ## Processing Window
 
@@ -1682,6 +1733,11 @@ class BusinessHoursJob < RocketJob::Job
   end
 end
 ~~~
+
+A job created, or retried, outside its window gets a `run_at` of the start of the next window, so it
+can run as soon as that window opens. A later `run_at`, such as one supplied when the job is
+created, or the back-off of the [Retry](#automatic-retry) plugin, is kept: the job runs then if that
+time is within a window, and otherwise at the start of the next window after it.
 
 **Note:** if a job is created during the window but, due to busy or unavailable workers, is not
 processed before the window closes, it is re-queued for the beginning of the next window.
@@ -1733,7 +1789,8 @@ ReportJob.create!(retry_limit: 0)
   a failed resource. While waiting to retry, the job appears as `queued` (or `running`), not
   `failed`, in [Mission Control](mission_control.html).
 * A job is not retried if it has expired, if it exceeds its `retry_limit`, or if it fails
-  validations when the retry is attempted (an error is logged and the job is not retried).
+  validations when the retry is attempted (an error is logged, and the job stays `failed`, with its
+  exception).
 * While a job waits to be retried, its `exception` attribute keeps the exception that it failed with.
   Retrying a job by hand, such as from Mission Control, clears it, as for any job.
 
@@ -1866,6 +1923,21 @@ The `RocketJob::Plugins::Transaction` plugin wraps every `perform` call in an Ac
 transaction. If `perform` raises an exception, any database changes are rolled back. For
 [batch jobs](batch.html), the transaction wraps each slice, so an entire slice either succeeds or is
 rolled back, whether the job includes the plugin before or after `RocketJob::Batch`.
+
+A slice whose transaction rolled back, because one of its records raised, or a slice callback that
+runs within the transaction, is processed again from its first record when it is retried, and the
+results of that attempt replace the output that the failed attempt stored. With
+[`RocketJob::Batch::Statistics`](batch.html#gathering-statistics), the counts of an attempt that
+rolled back are not kept, so each record is counted once. A slice that fails after its transaction
+committed, such as in an `after_slice` callback that was registered before the job included the
+plugin, and so runs outside the transaction, processes none of its records again, as in any batch
+job.
+
+`ActiveRecord::Rollback` is the exception that Active Record rescues to roll a transaction back
+without an error. Raised in `perform`, it rolls back what the job, or the whole slice, changed, and
+the job completes as though `perform` had returned. In a batch job the slice is then done, so its
+records after the one that raised it are never processed. Raise another exception to fail the job,
+or the slice, instead.
 
 ~~~ruby
 # Update a User and create an Audit entry as a single database transaction.
@@ -2083,8 +2155,34 @@ Lifecycle (state transition) callbacks, one pair per [state transition](#the-job
 * `before_pause` / `after_pause`
 * `before_resume` / `after_resume`
 * `before_abort` / `after_abort`
+* `before_requeue` / `after_requeue`
 
-Send an email when a job starts, completes, fails, or aborts:
+Send an email when a job starts, completes, fails, or aborts, with an
+[Action Mailer](https://guides.rubyonrails.org/action_mailer_basics.html) mailer:
+
+~~~ruby
+class JobMailer < ActionMailer::Base
+  default from: "jobs@example.com"
+
+  def started(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} started", body: "Job #{job.id} started.")
+  end
+
+  def completed(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} completed", body: "Job #{job.id} completed.")
+  end
+
+  def failed(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} failed", body: job.exception.message)
+  end
+
+  def aborted(recipients, job)
+    mail(to: recipients, subject: "#{job.class.name} aborted", body: "Job #{job.id} was aborted.")
+  end
+end
+~~~
+
+The job calls the mailer from its callbacks:
 
 ~~~ruby
 class MyJob < RocketJob::Job
@@ -2102,19 +2200,19 @@ class MyJob < RocketJob::Job
   private
 
   def email_started
-    MyJob.started(email_recipients, self).deliver
+    JobMailer.started(email_recipients, self).deliver_now
   end
 
   def email_completed
-    MyJob.completed(email_recipients, self).deliver
+    JobMailer.completed(email_recipients, self).deliver_now
   end
 
   def email_failed
-    MyJob.failed(email_recipients, self).deliver
+    JobMailer.failed(email_recipients, self).deliver_now
   end
 
   def email_aborted
-    MyJob.aborted(email_recipients, self).deliver
+    JobMailer.aborted(email_recipients, self).deliver_now
   end
 end
 ~~~
@@ -2221,7 +2319,7 @@ determination:
 
 ~~~ruby
 if job.reload.failed?
-  puts "Job failed with: #{job.exception.klass}: #{job.exception.message}"
+  puts "Job failed with: #{job.exception.class_name}: #{job.exception.message}"
   puts "Backtrace:"
   puts job.exception.backtrace.join("\n")
 end
@@ -2245,6 +2343,9 @@ fields and instance variables) is safe. What is not safe is shared mutable state
 
 ~~~ruby
 class ReportJob < RocketJob::Job
+  field :report_date, type: Date, default: -> { Date.today }
+  field :row_count,   type: Integer
+
   def perform
     # Safe: local and instance state, scoped to this job instance / thread
     rows = Report.rows_for(report_date)
@@ -2270,7 +2371,7 @@ module EmailOnFailure
 
   included do
     # Add a persisted, user-editable field to every job that includes this plugin
-    field :email_recipients, type: Array, default: []
+    field :email_recipients, type: Array, default: [], user_editable: true
 
     # Hook into the job lifecycle
     after_fail :email_failure
@@ -2354,10 +2455,12 @@ Rocket Job automatically logs the start and completion of every `perform`, inclu
 How long each job takes is recorded as a metric too, whatever is logged, see [Metrics](#metrics).
 
 The `log_level` field overrides the log level for a single job, which is useful for quietening a
-noisy job or, conversely, turning up logging to `:trace` to debug one job:
+noisy job or, conversely, turning up logging to `:trace` to debug one job. It applies to what is
+logged while `perform` runs; the "Start #perform" and "Completed #perform" entries that Rocket Job
+logs around it are still logged at `:info`:
 
 ~~~ruby
-# Only log warnings and above for this job instance
+# Only log warnings and above from the perform of this job instance
 ReportJob.create!(log_level: :warn)
 ~~~
 
@@ -2554,6 +2657,9 @@ bundle exec rocketjob --where '{"priority":{"$lte":25}}'
 
 **Note:** regular expressions and JSON must be quoted and escaped appropriately for the shell.
 
+A blank filter, such as `--exclude "$EXCLUDE"` with the variable unset, is ignored, as if it was not
+given.
+
 ### Server options
 
 | Option                          | Description
@@ -2567,11 +2673,25 @@ bundle exec rocketjob --where '{"priority":{"$lte":25}}'
 | `-d`, `--dir DIR`               | Directory of the Rails app, if not the current directory.
 | `-e`, `--environment ENV`       | Environment to run in. Default: `RAILS_ENV` or `RACK_ENV` or `development`.
 | `-l`, `--log_level LEVEL`       | Log level: `trace`, `debug`, `info`, `warn`, `error`, or `fatal`.
-| `-f`, `--log_file FILE`         | Log file to write to. Default: `log/<environment>.log`.
+| `-f`, `--log_file FILE`         | Standalone only: log file to write to. Default: `log/<environment>.log`.
 | `--pidfile PATH`                | Write a pidfile to PATH.
-| `-m`, `--mongo FILE`            | Mongoid config file. Default: `config/mongoid.yml`.
-| `-s`, `--symmetric-encryption FILE` | Symmetric Encryption config file. Default: `config/symmetric-encryption.yml`.
+| `-m`, `--mongo FILE`            | Mongoid config file, read when Mongoid has no configuration. Default: `config/mongoid.yml`.
+| `-s`, `--symmetric-encryption FILE` | Symmetric Encryption config file, read with the Mongoid config file. Default: `config/symmetric-encryption.yml`.
 | `-v`, `--version`               | Print the Rocket Job version.
+| `-h`, `--help`                  | Print these options.
+
+The option marked "Standalone only" applies to a server that runs without Rails: in a Rails
+application, Rails Semantic Logger chooses the log file. Mongoid and Symmetric Encryption load
+their own configuration files in a Rails application too, so a server reads the files of `-m` and
+`-s` without Rails, or when Rails configured no Mongoid client. In a Rails application, an option
+given on the command line, such as `--name` or `--workers`, takes the place of the same setting in
+`config.rocket_job`.
+
+Each server needs a name of its own. A server does not start while another server of the same name
+is running: it exits with an error that names that server. A server of the same name that has missed
+its last 4 heartbeats, 60 seconds by default, such as one that was killed, or that has not finished
+starting that long after it was created, is replaced, which requeues its jobs, see
+[Deploy with Docker](deployment.html#deploy-with-docker).
 
 ### Managing running servers
 
@@ -2959,6 +3079,10 @@ uploaded as records.
 input_category format: :csv, invalid_characters: :raise
 ~~~
 
+A spreadsheet (`.xlsx` or `.xlsm`) or a Parquet file is not text, so its rows are read as IOStreams
+gives them, without the category's `encoding`, the removal of non-printable characters, or its
+`invalid_characters`: a tab in a cell of a spreadsheet, for example, is kept.
+
 Fixed width files are read as ASCII, as most are written by programs whose sizes count bytes, such as
 those on a mainframe. A file with any other character raises `IOStreams::Errors::InvalidEncoding` and
 nothing is uploaded, until its encoding is set: for example the input category's `encoding:
@@ -3071,7 +3195,8 @@ job.upload(1_000_000..1)
 ~~~
 
 Each integer counts as one record in the job's `record_count`, so `percent_complete` follows the ranges
-as they are processed.
+as they are processed. A range has no columns, so `upload` raises `ArgumentError` for a range with
+`columns:`.
 
 In an input category without a format, `#perform` receives each `[first_id, last_id]` as it is. In a
 format without a header row, such as JSON, it receives a Hash of the two values,
@@ -3101,6 +3226,10 @@ job.upload do |writer|
   end
 end
 ~~~
+
+A block that ends early with `break` keeps the records that it wrote, which are added to the job's
+`record_count` as when the block ends, and `upload` returns what `break` gives. When the block raises,
+`upload` removes the records that it wrote, and raises that error.
 
 Each record must serialize to BSON (`Hash`, `Array`, `String`, `Integer`, `Float`, `Regexp`,
 `Time`). In a category without a format it is read back as it is stored: a `Date` is stored as a
@@ -3165,12 +3294,12 @@ Input category options:
 | Option             | Default     | Description
 |:-------------------|:------------|:------------
 | `name`             | `:main`     | Name of the category. Use additional names for secondary input collections.
-| `slice_size`       | `100`       | Number of records per slice.
+| `slice_size`       | `100`       | Number of records per slice, an Integer greater than 0. Saving the job rejects any other value, and an upload raises for `nil`, `0` or a negative number, before anything is uploaded.
 | `serializer`       | `:compress` | Slice serialization: `:none`, `:compress`, or `:encrypt`. See [Compression and encryption](#compression-and-encryption).
 | `format`           | `nil`       | Parse each record before `perform`: `nil` (raw line), `:auto`, or a tabular format such as `:csv`. See [Reading tabular files](#reading-tabular-files).
 | `schema`           | `nil`       | The fields of each record and their types, and which columns a file can and must have. Also gives the position of each field of a `:fixed` file. See [Typed values with a schema](#typed-values-with-a-schema) and [Validating columns](#validating-columns).
-| `encoding`         | `nil`       | The encoding of the files, such as `"Windows-1252"`, which is converted to UTF-8. `nil` reads UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`. See [Files](#files).
-| `invalid_characters` | `nil`     | What to do with a character that is not valid in the file's encoding, or in a line that the block of `upload` writes in the category's `format`: `:remove`, `:replace` with U+FFFD, or `:raise`. `nil` removes them from tabular formats, such as CSV, and raises for `:fixed` and lines.
+| `encoding`         | `nil`       | The encoding of the files, such as `"Windows-1252"`, which is converted to UTF-8. `nil` reads UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`. Not used for spreadsheets (`.xlsx`, `.xlsm`) or Parquet files, which are not text. See [Files](#files).
+| `invalid_characters` | `nil`     | What to do with a character that is not valid in the file's encoding, or in a line that the block of `upload` writes in the category's `format`: `:remove`, `:replace` with U+FFFD, or `:raise`. `nil` removes them from tabular formats, such as CSV, and raises for `:fixed` and lines. Not used for spreadsheets (`.xlsx`, `.xlsm`) or Parquet files.
 | `validate_rows`    | `nil`       | Parse each row of a file in the category's `format` while it is uploaded, so that a file with a row that cannot be read is rejected before processing starts. Needs a `format`. A job, Dirmon entry or `UploadFileJob` that v7 saved with `mode: :hash` and a `format` is read with `validate_rows: true`.
 | `columns`          | `nil`       | The header row of a file that Rocket Job 7 uploaded without a `schema`, which the workers read its lines by. Not set by v8, since each slice holds the header row of its file.
 
@@ -3221,8 +3350,10 @@ When an upload fails, such as when the file cannot be read to its end, its recor
 the job can upload the file again when it is retried. The records of the files uploaded before it
 are kept.
 
-When a batch job restarts, such as the next run of a scheduled job, its input categories keep their
-settings, and each run reads the header row of its own file.
+When a batch job restarts, such as the next run of a scheduled job, an input category whose format is
+`:auto` in the job class reads the file of each run by its own name, since the format that an upload
+put in place of `:auto` is not copied to the next run. A format set on the job in place of `:auto`,
+such as `job.input_category.format = :psv`, is kept. Each run reads the header row of its own file.
 
 ## Collecting output
 
@@ -3290,9 +3421,9 @@ The `output_category` class method accepts these options:
 |:-----------------|:------------|:------------
 | `name`           | `:main`     | Name of the category. Register additional names for [multiple output files](#multiple-output-files).
 | `serializer`     | `:compress` | Slice serialization: `:none`, `:compress`, `:encrypt`, `:bz2`, or `:encrypted_bz2`. See [Fast bzip2 output files](#fast-bzip2-output-files).
-| `format`         | `nil`       | Render each result: `nil`, `:auto`, or a tabular format such as `:csv`. See [Writing tabular files](#writing-tabular-files).
+| `format`         | `nil`       | Render each result: `nil`, `:auto`, or a format whose rows are lines of text, such as `:csv` or `:json`. See [Writing tabular files](#writing-tabular-files).
 | `schema`         | `nil`       | The fields that are written, in order, and their types. Also gives the position of each field of a `:fixed` file. See [Typed values with a schema](#typed-values-with-a-schema) and [Writing tabular files](#writing-tabular-files).
-| `encoding`       | `nil`       | The encoding to write the file in, such as `"ISO-8859-1"`. `nil` writes UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`.
+| `encoding`       | `nil`       | The encoding to write the file in, such as `"ISO-8859-1"`. `nil` writes UTF-8, or the format's own encoding, such as ASCII for `:fixed`. Name the byte order of UTF-16 or UTF-32, such as `"UTF-16LE"`. Not used for a file that is not text, such as `.xlsx`.
 | `nils`           | `false`     | When `true`, store `nil` results too; when `false`, skip them.
 
 A `:csv`, `:psv` or `:fixed` output category needs a `schema`, whose fields are the columns that it
@@ -3508,7 +3639,7 @@ Columns that do not match the schema raise `IOStreams::Errors::InvalidHeader`:
   before any worker runs.
 * A format without a header row, such as JSON, supplies the keys of each record, so they are matched
   and checked as each record is processed. With `format: :auto` the schema therefore still applies
-  when a `.csv` file is renamed to `.json`.
+  when the same records arrive as a `.json` file rather than a `.csv` file.
 * A column that could be either of two fields, or two columns that are the same field, such as `id`
   and `ID`, also raise, rather than one value silently replacing the other.
 
@@ -3581,6 +3712,27 @@ order, such as `[u.login, u.updated_at]`. In a category with a format, `perform`
 `String` raises `ArgumentError`, since IOStreams writes the line. A `nil` is skipped, unless the
 category sets `nils: true`, which writes an empty row. A CSV, PSV or fixed width output category needs
 a schema, whose fields are the columns that it writes.
+
+An output category's format must be one whose rows are lines of text, such as CSV, PSV, JSON or fixed
+width. With `format: :auto`, each slice writes its rows, as it is processed, in the format of the
+output category's `file_name`, or as CSV without one, so set the file name before the job runs:
+
+~~~ruby
+job = ExportUsersJob.new
+job.output_category.format    = :auto
+job.output_category.file_name = "users.json"
+job.upload(User.where(locked: true))
+job.save!
+# ... once complete ...
+job.download("users.json")
+~~~
+
+Downloading such output into a file of another format, such as `users.psv` for rows written as JSON,
+raises `ArgumentError`, since the slices already hold the rows in the format that they were written
+in. Its message says to set the output category's `file_name` before the job runs, or to download
+into a file of the format written. A download also raises `ArgumentError` when the `format` of an
+output category was changed after its rows were written, with a message that says to set the format
+back.
 
 ### Filtering output columns
 
@@ -3739,7 +3891,8 @@ end
 Things to know:
 
 * The output file name must end in `.bz2`. `download` uses the file name to recognize that the
-  file is bzip2 compressed, and writes the already compressed slices into it.
+  file is bzip2 compressed, and writes the already compressed slices into it. When the output is
+  downloaded into an IO, rather than a file name, the compressed data is written into that IO.
 * A header line, such as the CSV header row above, is compressed and written at the start of the file.
 * The text is written in the output category's `encoding`, or the format's own, such as ASCII for
   fixed width, since it is converted before it is compressed. A character that the encoding does not
@@ -3757,7 +3910,8 @@ Things to know:
 
 When exchanging files with another system, an open standard like PGP is ideal. Because `download`
 accepts an [IOStreams](https://iostreams.reidmorrison.com) path, the output file can be PGP
-encrypted for a recipient on the way out:
+encrypted for a recipient on the way out. The `.pgp` extension of the file name selects the PGP
+stream, and `option` gives that stream the recipient's key:
 
 ~~~ruby
 class ExportJob < RocketJob::Job
@@ -3784,12 +3938,15 @@ class ExportJob < RocketJob::Job
   end
 
   def download_file
-    path = IOStreams.path("names.csv")
+    path = IOStreams.path("names.csv.pgp")
     path.option(:pgp, import_and_trust_key: pgp_public_key)
     download(path)
   end
 end
 ~~~
+
+`option` only sets the options of a stream that the extensions of the file name select, so on
+`names.csv` it is ignored, and the file is written as plain CSV.
 
 ## Throttling concurrent workers
 
@@ -3848,7 +4005,8 @@ the reason shown in Mission Control while slices are throttled. It is recorded o
 ### Processing windows
 
 `RocketJob::Batch::ThrottleWindows` restricts when slices may be processed, which is useful for a
-long-running job that should only run outside business hours. It supports up to two windows. The
+long-running job that should only run outside business hours. It supports up to two windows, and
+slices are processed while either one is open; each window can also be used on its own. The
 windows only gate slice processing; the job can still start and finish at any time.
 
 ~~~ruby
@@ -4004,7 +4162,7 @@ slice.to_a                        # Array of records in this slice
 slice.size                        # Number of records in the slice
 slice.first_record_number         # Record number of the first record in its upload
 slice.failure_count               # How many times this slice has failed
-slice.worker_name                 # Worker that last processed the slice
+slice.exception.worker_name       # Worker that was processing the slice when it failed
 slice.failed_record               # The specific record that raised the exception
 ~~~
 
@@ -4069,6 +4227,15 @@ corrected record is the next one processed.
 A slice that fails once every record in it is processed, such as in an `after_slice` callback, has no
 `failed_record`, and its retry processes none of its records again, only the slice callbacks.
 
+When the output of a slice cannot be stored, such as output too large for a MongoDB document, its
+retry processes again the records whose output was lost. A slice that is processed again from its
+first record, such as one whose server died during its first attempt, replaces the output that the
+earlier attempt stored.
+
+In a job that includes `RocketJob::Plugins::Transaction`, a slice whose transaction rolled back,
+because a record raised, or a slice callback that runs within the transaction, is processed again
+from its first record when it is retried, see [Transactions](guide.html#transactions).
+
 **Example: fix every record in a slice.**
 Assigning an Array to `records` replaces them all, and is persisted by `save!`. The rows of a file
 keep the header row of their file, but not the line and record number of each row, which then count
@@ -4108,15 +4275,26 @@ slice and batch level:
 * `before_batch`, `after_batch`: run once for the whole job. They run asynchronously. `around_batch`
   is not supported.
 
+A `before_slice` callback that stops the job, such as with `pause!` or `fail!`, gives its slice back
+to the queue, so that the slice is processed once the job is resumed or retried.
+
+A `before_slice` callback that halts the slice callbacks with `throw(:abort)`, or an `around_slice`
+callback that does not yield, keeps the records of the slice from being processed, so the slice fails
+with `RocketJob::Batch::Worker::SliceHalted`, as when a `before_slice` callback raises, and its
+records are processed once the job is retried. A halt in a `before_slice` callback also skips the
+`after_slice` callbacks, while an `around_slice` callback that does not yield skips only those
+registered after it. To skip records on purpose, skip them in `perform`, such as by returning `nil`.
+
 `before_batch` is the place to upload data, and `after_batch` the place to download results or do
 final bookkeeping, as shown in the [single output file](#single-output-file-via-after_batch) and
 [lower priority](#lowering-priority-for-large-jobs) examples.
 
 A job that fails, or whose server dies, while its `before_batch` callbacks run, runs them again when
-it is retried or requeued. Before they run again, the job removes the slices that they uploaded, and
-puts back the `record_count` and the input categories as they were when the callbacks started,
-including the header row that an upload read. So uploading in `before_batch` does not duplicate the
-input, and slices uploaded before the job started are kept.
+it is retried or requeued. Before they run again, the job removes the slices that they uploaded, with
+`upload` or `upload_slice`, and puts back the `record_count`, and the file name and format of each
+input category, as they were when the callbacks started, so that a format of `:auto`, which an upload
+replaces with the format of its file, is `:auto` again. So uploading in `before_batch` does not
+duplicate the input, and slices uploaded before the job started are kept.
 
 ## Gathering statistics
 
@@ -4171,7 +4349,10 @@ statistics_inc("invalid.bad_country")
 Statistics are committed per slice using an atomic MongoDB `$inc`, so thousands of workers can update
 the same counters concurrently. Counts are gathered while a slice is processed and only saved for
 records that complete successfully: if a `perform` raises an exception, the increments from that record
-are discarded, so retrying a failed slice does not double-count.
+are discarded, so retrying a failed slice does not double-count. In a job that includes
+`RocketJob::Plugins::Transaction`, a slice whose transaction rolled back is processed again from its
+first record when it is retried, and the increments of the attempt that rolled back are discarded
+too, so each record is counted once.
 
 The built-in [`OnDemandBatchJob`](jobs.html#on-demand-batch-job) already includes this plugin, so
 `statistics_inc` is available in its `code` without any extra setup.
@@ -4183,7 +4364,7 @@ Including `RocketJob::Batch` adds these fields:
 | Field          | Description
 |:---------------|:------------
 | `record_count` | Total number of input records. Set automatically by `upload`. Until it is set, workers process slices but do not complete the job, which allows processing to begin while data is still uploading.
-| `sub_state`    | Read-only. Breaks the `running` state into `:before`, `:processing`, `:after`, and `:complete`.
+| `sub_state`    | Read-only. Breaks the `running` state into `:before`, `:processing`, and `:after`, and is cleared when the job completes.
 
 `percent_complete`, `worker_count`, and `worker_names` are all batch-aware. The `status` hash adds
 slice-level counts (`queued_slices`, `active_slices`, `failed_slices`, `output_slices`) and, while
@@ -4218,12 +4399,15 @@ stateDiagram-v2
     completed --> [*]
 
     running --> failed : a slice (or callback) fails
-    failed --> queued : retry (was in before_batch)
+    queued --> failed : fail
+    paused --> failed : fail
+    failed --> queued : retry (failed before processing)
     failed --> running : retry (re-run failed slices / after_batch)
 
     queued --> paused : pause
     running --> paused : pause (only during processing)
-    paused --> running : resume
+    paused --> running : resume (if paused while running)
+    paused --> queued : resume (if paused while queued)
 
     running --> queued : requeue (worker died, in before_batch)
     running --> running : requeue (worker died, processing / after_batch)
@@ -4240,7 +4424,7 @@ The three `running` sub-states, exposed on the read-only `sub_state` field:
 * **`before`**: the job has started and its `before_batch` callbacks are running on a single worker.
   This is where input is typically uploaded.
 * **`processing`**: slices are being claimed and processed concurrently by many workers. This is the
-  only sub-state in which a batch job is [pausable](#throttling-concurrent-workers).
+  only sub-state in which a running batch job can be [paused](guide.html#the-job-lifecycle).
 * **`after`**: every slice has finished, and the `after_batch` callbacks are running on a single
   worker (downloading results, final bookkeeping). `complete` then clears `sub_state` and moves the
   job to `completed`.
@@ -4249,10 +4433,11 @@ How batch jobs differ from simple jobs in this diagram:
 
 * **`fail`**: if any slice raises and only failed slices remain, the job as a whole becomes `failed`
   (see [Error handling](#error-handling)). Individual slices carry their own state and exceptions.
-* **`retry`** is sub-state aware: a job that failed during `before_batch` retries back to `queued`,
-  without what `before_batch` uploaded (see [Batch callbacks](#batch-callbacks)), while one that
-  failed during or after processing retries straight to `running` and reprocesses only the failed
-  slices, leaving already-completed records untouched.
+* **`retry`** is sub-state aware: a job that failed before processing, such as during `before_batch`,
+  retries back to `queued`, without what `before_batch` uploaded (see
+  [Batch callbacks](#batch-callbacks)), while one that failed during or after processing retries
+  straight to `running` and reprocesses only the failed slices, leaving already-completed records
+  untouched.
 * **`requeue`** (automatic when a worker's server dies) also depends on sub-state: work interrupted
   during `before_batch` goes back to `queued`, also without what it uploaded; work interrupted during processing or `after_batch` is
   requeued within `running` so the running slices are reclaimed by other workers.
@@ -4325,8 +4510,18 @@ than failed jobs that may still need investigation. A retention of `nil` means "
 | Paused    | never (`nil`)     |
 | Queued    | never (`nil`)     |
 
-The job uses the [Cron](guide.html#scheduled-jobs) plugin and runs every 15 minutes. It is also a
-singleton: only one instance can be queued or running at a time.
+A queued job is removed only once it has been due to run for longer than `queued_retention`, so a job
+whose `run_at` is still in the future, such as the next run of a
+[scheduled job](guide.html#scheduled-jobs), is never removed.
+
+A job whose class the server that runs the housekeeping job does not load, such as a class that a
+release removed, or a job of another application that shares the database, is kept, with a warning,
+since its slices cannot be found without its class.
+
+The job uses the [Cron](guide.html#scheduled-jobs) plugin and runs every 15 minutes. Rocket Job does
+not create it: create it once in each environment. Creating another while one with the same
+`cron_schedule` is queued, running, failed, or paused fails validation, but one with a different
+`cron_schedule` is created beside it.
 
 Create it with the defaults:
 
@@ -4382,10 +4577,16 @@ Start Dirmon for the first time:
 RocketJob::Jobs::DirmonJob.create!
 ~~~
 
-Dirmon is a singleton, so if an instance is already queued or running, `create!` raises:
+If a `DirmonJob` with the same `cron_schedule` is already queued, running, failed, or paused,
+`create!` raises `Mongoid::Errors::Validations`:
 
 ~~~
-Validation failed: State Another instance of this job is already queued or running
+message:
+  Validation of RocketJob::Jobs::DirmonJob failed.
+summary:
+  The following errors were found: State Another instance of RocketJob::Jobs::DirmonJob is already queued, running, failed, or paused with the same cron schedule: */5 * * * * UTC
+resolution:
+  Try persisting the document with valid data or remove the validations.
 ~~~
 
 Use `create` (without the bang) to start it only if one is not already present:
@@ -4394,7 +4595,17 @@ Use `create` (without the bang) to start it only if one is not already present:
 RocketJob::Jobs::DirmonJob.create
 ~~~
 
-Change the scan interval by supplying a `cron_schedule`. To scan every minute instead of every 5:
+The check compares schedules only: a `DirmonJob` with a different `cron_schedule` is created beside
+the first, and both then scan every entry. So to change the scan interval of a `DirmonJob` that is
+already queued, change its `cron_schedule` rather than create another. No `DirmonJob` is queued while
+it scans, so change it once the scan is done. To scan every minute instead of every 5:
+
+~~~ruby
+job = RocketJob::Jobs::DirmonJob.queued.first
+job.update_attributes!(cron_schedule: "*/1 * * * * UTC") if job
+~~~
+
+Or supply the `cron_schedule` when starting Dirmon for the first time:
 
 ~~~ruby
 RocketJob::Jobs::DirmonJob.create!(cron_schedule: "*/1 * * * * UTC")
@@ -4472,9 +4683,9 @@ RocketJob::Jobs::CopyFileJob.create!(
   source_url:  "/exports/uploads/important.csv.pgp",
   target_url:  "sftp://sftp.example.org/uploads/important.csv.pgp",
   target_args: {
-    username:    "Jack",
-    password:    "OpenSesame",
-    ssh_options: {
+    username:           "Jack",
+    encrypted_password: SymmetricEncryption.encrypt("OpenSesame"),
+    ssh_options:        {
       IdentityFile: "~/.ssh/secondary"
     }
   }
@@ -4484,9 +4695,11 @@ RocketJob::Jobs::CopyFileJob.create!(
 The `source_streams` and `target_streams` options apply IOStreams transformations (such as
 compression or encryption) on the way through, and `source_args` / `target_args` pass options to the
 underlying source and target. When the Symmetric Encryption gem is installed, any argument whose key
-starts with `encrypted_` is decrypted before use, and any whose key starts with `secret_config_` is
-looked up via [Secret Config](https://config.reidmorrison.com); the connection password is also stored
-encrypted.
+starts with `encrypted_`, such as `encrypted_password` above, is decrypted before use, under its name
+without the prefix. When the Secret Config gem is installed, any argument whose key starts with
+`secret_config_` is looked up via [Secret Config](https://config.reidmorrison.com) the same way, such
+as `secret_config_password: "sftp/password"`. Any other argument, such as a plain `password`, is
+stored in the job as given, in the clear, and the job is kept after it completes.
 
 A file is copied byte for byte, unless `source_encoding` or `target_encoding` is set, which converts
 its text from the encoding of the source to that of the target. When only one is set, the other is
@@ -4541,8 +4754,14 @@ RocketJob::Jobs::UploadFileJob.create!(
 `properties` is a hash of fields to set on the created job; each key must correspond to a writable
 field on that job class, or validation fails. `original_file_name` can be supplied so the job sees the
 original name (and its file extension, which drives format detection) even when the path on disk is a
-temporary name. If anything goes wrong during the upload, the partially-populated downstream job is
-cleaned up so no half-uploaded job is left behind.
+temporary name: it is passed to `#upload` as `file_name:` when `#upload` takes that keyword argument,
+as that of a batch job does. If anything goes wrong during the upload, the partially-populated
+downstream job is cleaned up so no half-uploaded job is left behind.
+
+With a `job_id`, the id to give the job, which Dirmon always sets, the file is uploaded only once,
+also when the upload job runs again, such as after its server was killed, or when it is retried: a
+run first removes what an earlier run uploaded before it stopped, and once the job is saved, a run
+completes, with a warning, without uploading the file again.
 
 ## On Demand Job
 
@@ -4551,8 +4770,9 @@ having to write and deploy a dedicated job class. It is ideal for one-off fixes,
 maintenance tasks that should run through the same queue, scheduling, and Mission Control machinery as
 everything else.
 
-The `code` field holds the Ruby to run; it is compiled into the job's `perform` method and validated
-when the job is saved, so a syntax error is caught immediately rather than at run time. The job keeps
+The `code` field holds the Ruby to run; it becomes the body of the job's `perform` method. Its syntax
+is checked when the job is saved, without running it, so a syntax error is caught immediately rather
+than at run time, with a validation error that names it and its line. The job keeps
 itself after completion (`destroy_on_complete = false`), and it includes the
 [Cron](guide.html#scheduled-jobs) and [Retry](guide.html#automatic-retry) plugins.
 
@@ -4632,8 +4852,11 @@ supplied `code` runs once per record, in parallel across workers. It is the stan
 correction or cleansing over a large set of rows.
 
 The `code` field is compiled into `perform(row)` and runs for every record. Optional `before_code` and
-`after_code` fields run once, before and after the batch, and are typically used to upload the records
-to process. As with `OnDemandJob`, all of the code is validated when the job is saved.
+`after_code` fields run once, before and after the batch; `before_code` is typically used to upload the
+records to process. As with `OnDemandJob`, the syntax of all of the code is checked when the job is
+saved, without running it. `before_code` and `after_code` are checked as they run, in the job itself
+rather than within a method, so code that Ruby rejects only within a method, such as a class
+definition, is accepted in them.
 
 Upload an Active Record relation and process each row by its id. Uploading a relation automatically
 sets `record_count`:
@@ -4715,8 +4938,12 @@ RocketJob::Jobs::ReEncrypt::RelationalJob.start
 ~~~
 
 Because it discovers columns by name, any table with an `encrypted_` column is processed, including
-temporary or non-application tables. Each table is processed in id ranges, and only values that change
-under the new key are written back.
+temporary or non-application tables. Each table is processed in id ranges. Each value is encrypted
+again with the current key, with a random IV and compressed when it was, and is written back only
+when it changed, as a value with a random IV always does. Since the job runs against a live database,
+each encrypted column of a row is updated only while it still holds the value that the job read: a
+column that the application changed in the meantime keeps its new value, and is logged and skipped,
+while the other columns of the row are encrypted again.
 
 Each job class finds the encrypted columns once in each process, the first time that it needs them, and
 keeps them. After a migration adds an encrypted column, restart the servers, and in a console that was
@@ -4898,7 +5125,14 @@ The fields of `DirmonEntry`:
     * `input_files/process2/**/*` (all files, recursively)
     * `input_files/process2/*.{csv,txt}` (multiple extensions)
   If the pattern contains no `*`, it is treated as an exact file name. Patterns are unique across all
-  entries, which helps prevent two entries from claiming the same files.
+  entries, which helps prevent two entries from claiming the same files. A url pattern with a `.` or
+  `..` directory, also percent-encoded, such as `sftp://sftp.example.org/in/../secret/*.csv`, is not
+  valid, since a store such as SFTP has no real paths that resolve them. A local pattern can have
+  them, since its files are compared by their real paths.
+  A local file that the pattern matches and that is itself a symbolic link is skipped, with a warning
+  that names it, since it can refer to a file anywhere: move or copy a file into a watched directory
+  rather than link it there. The files of a directory that is reached through a symbolic link, such
+  as a watched directory that is itself a link, are still processed.
 
 * **`job_class_name`** (required, String)
   Name of the job class to start for each matching file. The class must be defined, inherit from
@@ -4913,7 +5147,8 @@ The fields of `DirmonEntry`:
   [Why per-entry job fields matter](#why-per-entry-job-fields-matter).
 
 * **`name`** (String, optional but recommended)
-  A human-readable label used to identify the entry in Mission Control. Names must be unique.
+  A human-readable label used to identify the entry in Mission Control. A name, when given, must be
+  unique; any number of entries can leave it out.
 
 ## Watching an SFTP directory
 
@@ -4983,10 +5218,12 @@ file is delivered depends on what the job supports:
   path of the archived file is assigned to it, leaving the job to open and read the file itself.
   Declare it with `path: true`, such as `field :full_file_name, type: String, path: true`, since the
   path holds the user name and password of an SFTP archive directory that has them, and Mission
-  Control shows a path field without them.
+  Control shows a path field without them. A simple job can also implement `#upload` itself, such as
+  `def upload(path)`, which receives the archived file, and its original name as `file_name:` when
+  it takes that keyword argument, as the `#upload` of a batch job does.
 
-A job that is neither a batch job nor declares one of those fields cannot be used as a Dirmon target,
-and an entry for it is not valid. When the class changes after the entry is saved, so that it can no
+A job that has neither `#upload` nor one of those fields cannot be used as a Dirmon target, and an
+entry for it is not valid. When the class changes after the entry is saved, so that it can no
 longer receive a file, Dirmon fails the entry and leaves the file where it is.
 
 ## Archiving
@@ -5004,9 +5241,11 @@ stored file to the job that processed it.
 A pattern that matches the archive, such as `/data/in/**/*`, skips the files in it, and in every
 directory within it: those within a directory named as a relative `archive_directory` below the
 directory that the pattern starts in, such as `/data/in/archive/2026/orders.csv`, or within an
-absolute one. A directory with the same name above where the pattern starts, such as `archive` in
-`/srv/archive/incoming/*.csv`, does not skip its files, and nor does a file or directory whose name
-only starts with the same characters, such as `archived_orders.csv`.
+absolute one. A relative `archive_directory` that starts with `..`, such as `../archive`, is named
+without it: the pattern `/data/in/**/*` archives `/data/in/east/orders.csv` in `/data/in/archive`,
+and skips the files there. A directory with the same name above where the pattern starts, such as
+`archive` in `/srv/archive/incoming/*.csv`, does not skip its files, and nor does a file or directory
+whose name only starts with the same characters, such as `archived_orders.csv`.
 
 The file must be in a directory that the Dirmon process can write to, since moving a file changes its
 directory. A file in a directory that cannot be written to is skipped, with a warning.
@@ -5060,31 +5299,38 @@ RocketJob::Jobs::DirmonJob.create!(
 )
 ~~~
 
-The schedule and priority can be changed at any time afterwards, either from Mission Control or in
-code:
+The schedule and priority of the queued `DirmonJob` can be changed afterwards, either from Mission
+Control or in code. A change to a `DirmonJob` that is running a scan is lost, since the scan schedules
+its next run with the schedule and priority that it started with, and no `DirmonJob` is queued until
+the scan is done, so change it then:
 
 ~~~ruby
-RocketJob::Jobs::DirmonJob.first.update_attributes(
-  cron_schedule: "*/5 * * * * UTC",
-  priority:      20
-)
+job = RocketJob::Jobs::DirmonJob.queued.first
+job.update_attributes(cron_schedule: "*/5 * * * * UTC", priority: 20) if job
 ~~~
 
-Starting a second `DirmonJob` while one is already queued or running is rejected with a validation
-error, so it is safe to call `create!` from deploy automation guarded by a rescue, or use the
-non-raising `create`.
+Starting a second `DirmonJob` with the same `cron_schedule` while one is queued, running, failed, or
+paused is rejected with a validation error, so it is safe to call `create!` from deploy automation
+guarded by a rescue, or use the non-raising `create`. The check compares schedules only: a `DirmonJob`
+with a different schedule is created beside the first, and both then scan every entry. So once its
+schedule has been changed, deploy automation must create the `DirmonJob` with that schedule, and to
+give Dirmon another schedule, change the schedule of the queued `DirmonJob` as above, or destroy it
+before creating one with the new schedule.
 
 ## High availability
 
 `DirmonJob` has no dedicated process and no single point of failure. After each scan completes it
 schedules the next instance of itself and then destroys the current one. Because Rocket Job picks any
 available worker for the next run, scanning continues even as individual workers and containers come
-and go. There is only ever one `DirmonJob` queued or running at a time.
+and go. Since each run schedules the next only once it finishes, one `DirmonJob` is queued or running
+at a time, unless another was created with a different schedule, see
+[Starting the directory monitor](#starting-the-directory-monitor).
 
-If a scan raises an exception, the responsible `DirmonEntry` is moved to the `failed` state with the
-exception recorded, so the rest of the entries keep working and the failure can be investigated and
-re-enabled from Mission Control. A file that was removed after it was found is not a failure: it is
-skipped. So is a file that Dirmon may not move, such as one in a directory that it cannot write to,
+If a scan raises an exception, such as for a pattern whose storage cannot list its files (an
+`https://` url), or needs a gem that is not installed (`aws-sdk-s3` for an `s3://` url), the
+responsible `DirmonEntry` is moved to the `failed` state with the exception recorded, so the rest of
+the entries keep working and the failure can be investigated and re-enabled from Mission Control. A
+file that was removed after it was found is not a failure: it is skipped. So is a file that Dirmon may not move, such as one in a directory that it cannot write to,
 also when that directory denies the creation of a relative archive directory within it, whichever
 storage it is on: a warning is logged, the file is left where it is, and it is tried again on the next
 scan. A move on S3 or SFTP, from one store to another, or to another local file system, copies the
@@ -5282,11 +5528,13 @@ RocketJob::Subscribers::Server.publish(:thread_dump)
 ~~~
 
 **Targeting a single server.** Instead of acting on every server, supply the
-server's `id` or `name`. Look up the server by its host name, then publish the
-event with its id:
+server's `id` or `name`. A server is named after its host name and process id,
+such as `myhost:1234`, unless it was started with `--name`, or its application
+sets `RocketJob::Config.server_name`. Look up the server by its name, then
+publish the event with its id:
 
 ~~~ruby
-server = RocketJob::Server.where(name: "myhost").first
+server = RocketJob::Server.where(name: "myhost:1234").first
 RocketJob::Subscribers::Server.publish(:stop, server_id: server.id)
 ~~~
 
@@ -5298,10 +5546,10 @@ above.
 `RocketJob::Subscribers::Worker` controls a single worker thread on a single
 server. These events require both `server_id` and `worker_id`.
 
-Stop worker `1` on the server named `myhost`:
+Stop worker `1` on the server named `myhost:1234`:
 
 ~~~ruby
-server = RocketJob::Server.where(name: "myhost").first
+server = RocketJob::Server.where(name: "myhost:1234").first
 RocketJob::Subscribers::Worker.publish(:stop, worker_id: 1, server_id: server.id)
 ~~~
 
@@ -5333,21 +5581,27 @@ Secret Config can also configure Rocket Job itself. For example, add the
 following to `config/application.rb`:
 
 ~~~ruby
+# A filter that is blank, such as an empty environment variable, is left unset:
+# a blank exclude_filter would otherwise exclude every job class.
+
 # Limit this server to only those job classes that match this regular expression (case-insensitive).
 # Example: "DirmonJob|WeeklyReportJob"
-if config.secret_config.key?("rocket_job/include_filter")
-  config.rocket_job.include_filter = Regexp.new(config.secret_config.fetch("rocket_job/include_filter"), true)
+if (filter = config.secret_config["rocket_job/include_filter"].presence)
+  config.rocket_job.include_filter = Regexp.new(filter, true)
 end
 
 # Prevent this server from working on any job classes that match this regular expression (case-insensitive).
 # Example: "DirmonJob|WeeklyReportJob"
-if config.secret_config.key?("rocket_job/exclude_filter")
-  config.rocket_job.exclude_filter = Regexp.new(config.secret_config.fetch("rocket_job/exclude_filter"), true)
+if (filter = config.secret_config["rocket_job/exclude_filter"].presence)
+  config.rocket_job.exclude_filter = Regexp.new(filter, true)
 end
 
-# Limit this server instance to the supplied mongo query filter. Supply as a string in JSON format.
-# Example: '{\"priority\":{\"$lte\":25}}'"
-config.rocket_job.where_filter      = config.secret_config.fetch("rocket_job/where_filter", type: :json, default: nil)
+# Limit this server instance to the supplied mongo query filter, supplied as JSON.
+# Example: {"priority":{"$lte":25}}
+if (filter = config.secret_config["rocket_job/where_filter"].presence)
+  config.rocket_job.where_filter = JSON.parse(filter)
+end
+
 config.rocket_job.max_workers       = config.secret_config.fetch("rocket_job/max_workers", type: :integer, default: 10)
 config.rocket_job.heartbeat_seconds = config.secret_config.fetch("rocket_job/heartbeat_seconds", type: :float, default: 15.0)
 config.rocket_job.max_poll_seconds  = config.secret_config.fetch("rocket_job/max_poll_seconds", type: :float, default: 5.0)
@@ -5531,8 +5785,9 @@ rest of the cluster (the `rocketjob` and `rocketjob_slices` clients) so that it 
 writes the same jobs and slices. See [Installation](installation.html) for the Mongoid
 setup.
 
-Because it only needs `railties` and not a full Rails stack, Mission Control can be mounted
-into a minimal app dedicated to operations. It exposes destructive actions (aborting jobs,
+Mission Control needs `railties` and an asset pipeline, `sprockets-rails` or `propshaft`, to
+serve its stylesheets and scripts, rather than a full Rails stack, so it can be mounted into a
+minimal app dedicated to operations. It exposes destructive actions (aborting jobs,
 stopping servers, editing slice data), so put it behind your own authentication and
 authorization before exposing it outside a trusted network. The next section covers the
 built-in authorization.
@@ -5563,8 +5818,8 @@ before tuning the rules:
 
 #### The default roles
 
-Mission Control defines seven roles over the `RocketJob::Job`, `RocketJob::DirmonEntry`,
-`RocketJob::Server`, and `RocketJob::Worker` documents:
+Mission Control defines seven roles over jobs (`RocketJob::Job`), Dirmon entries
+(`RocketJob::DirmonEntry`), servers (`RocketJob::Server`), and workers (`RocketJob::Worker`):
 
 | Role | Grants |
 | --- | --- |
@@ -5573,7 +5828,7 @@ Mission Control defines seven roles over the `RocketJob::Job`, `RocketJob::Dirmo
 | `operator` | Stop, kill, pause, resume, and destroy servers; destroy zombies; request thread dumps. |
 | `manager` | Edit, pause, resume, retry, abort, fail, update, and run jobs now. |
 | `dirmon` | Create, edit, update, copy, replicate, enable, and disable Dirmon entries. |
-| `user` | Edit, pause, resume, retry, abort, and update jobs, but only the user's own jobs (where the job's `login` matches). |
+| `user` | Edit, pause, resume, retry, abort, and update jobs, but only the user's own jobs: those of a job class that defines `login`, where it matches the user's. |
 | `view` | Read-only access to jobs, Dirmon entries, servers, and workers. |
 
 Roles are **hierarchical**. They are ordered from most to least privileged (`admin`,
@@ -5582,8 +5837,11 @@ every role below it. So an `admin` can do everything, a `manager` also gets `dir
 and `view` permissions, and a `view` user gets read-only access and nothing more.
 
 The `user` role is special: its permissions are scoped by a `login`, so a user granted that
-role can only act on jobs whose `login` matches their own. Supply the current user's login
-from the configuration callback described below.
+role can only act on jobs whose `login` matches their own. `RocketJob::Job` has no `login`
+field, so the role only applies to the job classes that define one, such as
+`field :login, type: String`, which the application sets to the login of the user that the job
+belongs to. Supply the current user's login from the configuration callback described below:
+without one, the role matches every such job whose `login` is nil.
 
 **When no authorization is configured, every request is treated as a full `admin`.** This
 keeps development friction-free, and makes wiring up your own authorization an opt-in step.
@@ -5606,30 +5864,49 @@ RocketJobMissionControl::Engine.config.rocket_job_mission_control.authorization_
 
 The callback:
 
-* Returns a hash with `roles` (an array of role names from the table above) and, optionally,
-  a `login` used to scope the `user` role.
-* Is evaluated in the controller instance (`instance_exec`), so it can read `session`,
-  `request`, and any `current_user`-style helper your authentication layer provides. This is
-  how per-request, per-user roles are computed.
-* Returning an empty `roles` array grants no permissions (read nothing, do nothing), which is
-  the safe default for an unauthenticated request.
+* Returns a hash with `roles`, an array of role names from the table above as Symbols, such as
+  `[:manager, :dirmon]`, and, optionally, a `login` used to scope the `user` role.
+* Is evaluated in Mission Control's controller instance (`instance_exec`), which inherits from
+  `ActionController::Base`, not from the host application's `ApplicationController`. So it can
+  read `session`, `request`, and a helper that your authentication gem adds to every
+  controller, but not one that is defined only in `ApplicationController`. This is how
+  per-request, per-user roles are computed.
+* Returning an empty `roles` array still grants read-only access, since the shipped policy
+  gives the `view` role to every request: it can read every job, Dirmon entry, server, and
+  worker. So authenticate in the host application, and reject an unauthenticated request
+  before it reaches the engine, such as with a constraint around its `mount` in `routes.rb`.
 
-Supplying an unknown role name raises an `ArgumentError`, so typos surface immediately rather
-than silently granting or denying access.
+Supplying an unknown role name, or a role name as a String, such as `"manager"`, raises an
+`ArgumentError`, so typos surface immediately rather than silently granting or denying access.
 
 To change the permissions themselves rather than who receives which role, supply your own
-policy class. Define a class that includes `AccessGranted::Policy` (subclassing the shipped
-`RocketJobMissionControl::AccessPolicy` is the easiest starting point) and point the engine
-at it:
+policy class, which includes `AccessGranted::Policy`, and point the engine at it. Its
+`configure` method defines every role itself, without calling `super`, since access-granted
+raises `AccessGranted::DuplicateRole` when a shipped role is defined again. Use the role names
+from the table above, since the callback can only return those, and give each role the
+condition `{name: true}`, such as `{manager: true}`, so that it applies only to a user granted
+that role, or one above it. A role without a condition applies to every request, as the
+shipped `view` role does. Start from a copy of the shipped
+[`RocketJobMissionControl::AccessPolicy`](https://github.com/reidmorrison/rocketjob_mission_control/blob/main/app/models/rocket_job_mission_control/access_policy.rb):
 
 ~~~ruby
-class MyAccessPolicy < RocketJobMissionControl::AccessPolicy
-  def configure
-    super # keep the built-in roles, then add or override below
+class MyAccessPolicy
+  include AccessGranted::Policy
 
-    role :auditor do
-      can :read, RocketJob::Job
+  def configure
+    role :admin, {admin: true} do
+      can %i[create destroy], RocketJob::Job
+      can :destroy, RocketJob::DirmonEntry
     end
+
+    # The editor and operator roles of the shipped policy go here.
+
+    # A manager can retry or abort a job, but not edit it.
+    role :manager, {manager: true} do
+      can %i[pause resume retry abort fail run_now], RocketJob::Job
+    end
+
+    # The dirmon, user, and view roles of the shipped policy go here.
   end
 end
 
@@ -5645,7 +5922,8 @@ shipped policy is all a custom policy needs.
 
 ### Monitoring jobs
 
-The interface opens on the list of running jobs, newest first. Each entry shows:
+The interface opens on the list of running jobs, highest priority first, and then oldest
+first. Each entry shows:
 
 * The class name of the job.
 * An icon indicating the job's state.
@@ -5653,7 +5931,7 @@ The interface opens on the list of running jobs, newest first. Each entry shows:
     * **Completed:** how long the job took to run.
     * **Queued:** how long it has been waiting.
     * **Running:** how long it has been processing.
-    * **Failed or aborted:** how long it ran before it stopped.
+    * **Paused, failed or aborted:** how long ago it stopped.
 * For running jobs, a progress bar showing percent complete.
 
 Jobs are grouped by state, each on its own tab in the left sidebar:
@@ -5706,19 +5984,26 @@ active, failed, and completed slices at a glance.
 
 The available actions are:
 
-* **Retry** restarts a failed job from where it left off. For [batch jobs](batch.html) only
-  the unprocessed and failed slices are run again, so retrying a large job does not reprocess
-  records that already succeeded.
-* **Pause** temporarily stops a running or queued job; it resumes only when **Resume** is
-  selected. Batch jobs can be paused mid-flight because they are pre-empted between slices.
-  A simple (non-batch) job is only checked between runs, so pausing one does not interrupt a
-  `#perform` that is already in progress.
+* **Retry** runs a failed job again. A simple job runs `#perform` again from the start, while a
+  [batch job](batch.html) picks up where it left off: only the unprocessed and failed slices are
+  run again, so retrying a large job does not reprocess records that already succeeded.
+* **Pause** temporarily stops a queued or running job; it resumes only when **Resume** is
+  selected. Any queued job can be paused. A running batch job can be paused mid-flight, since
+  it is pre-empted between slices, but not while its `before_batch` or `after_batch` callbacks
+  run. A running simple job can be paused only when its class sets `self.pausable = true`, and
+  pausing it does not interrupt a `#perform` that is already in progress.
 * **Resume** continues a paused job.
-* **Fail** stops a running or queued job and marks it failed. A failed job can be retried
-  later.
-* **Abort** stops a running or queued job permanently; an aborted job cannot be retried.
-  Aborting or failing a batch job cleans up its input and output slice collections.
+* **Fail** stops a queued, running or paused job and marks it failed. A failed job can be
+  retried later.
+* **Abort** stops a queued, running, paused or failed job permanently; an aborted job cannot be
+  retried.
+  Aborting or destroying a batch job drops its input and output slices, while failing one keeps
+  them, so that it can be retried.
 * **Destroy** removes the job from the system entirely.
+
+A running simple job is not interrupted: **Pause**, **Fail** and **Abort** change its state while its
+`#perform` runs on, and once `#perform` returns, its worker completes the job, which replaces that
+state, and, with the default `destroy_on_complete`, removes the job.
 
 A failed job shows the captured exception so the cause can be diagnosed before retrying. The
 **Slices** bar turns solid red when every slice has failed, which is a quick signal that the
@@ -5739,11 +6024,12 @@ slice failed for the same reason or for several different ones.
 
 Select an exception class to open its detail page. It shows the class name, message, and the
 record number that triggered the failure, along with the backtrace (with a **Full Backtrace**
-toggle for the complete stack). The arrows at the top step through the other failed
-exceptions on the job.
+toggle for the complete stack). The arrows at the top step through the other failed slices
+whose exception is of the same class.
 
 
-Select **View Slice** to see the actual records in the failed slice. The record that raised
+To see the actual records in a failed slice, select **View Slice** beside its exception class
+in the job page's **Exceptions** table, which needs the `editor` role. The record that raised
 the exception is highlighted, and every record has an **Edit** button.
 
 
@@ -5761,9 +6047,10 @@ succeeded.
 ### Monitoring workers
 
 The **Workers** view lists every active worker across the cluster and the job each one is
-currently processing. Each row shows the worker name (in `hostname:pid:worker-NNN` form), the
-job class it is running (linked to that job), the job's description, and how long the worker
-has been on its current work. It is the quickest way to see whether the cluster is busy and
+currently processing. Each row shows the worker name (such as `host:1234:3`: the host name and
+process id of its server, then the worker's number), the server and its state, the job class it
+is running (linked to that job), the job's description, and how long the worker has been on its
+current work. It is the quickest way to see whether the cluster is busy and
 where its capacity is going right now.
 
 
@@ -5781,15 +6068,17 @@ current and maximum worker counts, when the server started, and when it last che
 
 Servers can be controlled from here without shell access to the hosts:
 
-* **Pause** / **Resume** an individual server to stop or restart it pulling new work.
-* **Stop** an individual server to shut it down gracefully.
-* **Pause All**, **Resume All**, and **Stop All** apply the same actions to every server at
-  once, which is useful for draining the cluster before a deploy and bringing it back
-  afterward.
+* **pause** / **resume** on a server's row stop or restart it pulling new work.
+* **stop** on a server's row shuts it down gracefully.
+* The **Pause**, **Resume**, and **Stop** buttons above the list apply the same actions to every
+  server at once, after a confirmation that asks about ALL servers, which is useful for
+  draining the cluster before a deploy and bringing it back afterward. **Kill** stops every
+  server, killing the workers that have not stopped within a few seconds, and
+  **Destroy zombies** removes every zombie server, see below.
 
-These actions are delivered to the servers over Rocket Job's MongoDB-backed
-[pub/sub mechanism](events.html), so they take effect across every process in the cluster
-without a separate message broker.
+Apart from **Destroy zombies**, these actions are delivered to the servers over Rocket Job's
+MongoDB-backed [pub/sub mechanism](events.html), so they take effect across every process in
+the cluster without a separate message broker.
 
 #### Zombie servers
 
@@ -5799,10 +6088,12 @@ its process was terminated abnormally rather than shut down gracefully, is flagg
 
 
 Zombies matter because a job that was being processed by a server that died would otherwise
-sit stalled. Rocket Job's `HousekeepingJob` watches for zombie servers and re-queues any jobs
-they were processing so another worker can pick them up. You can also clear them by hand:
-**Destroy zombies** removes all of them at once, or use the per-row action to destroy a
-single one.
+sit stalled. Destroying a zombie server re-queues the jobs that it was processing, so another
+worker can pick them up. The `HousekeepingJob` does so each time it runs, every 15 minutes by
+default, once the application creates it, since Rocket Job does not create it on its own, see
+[Housekeeping Job](jobs.html#housekeeping-job). You can also clear them by hand:
+**Destroy zombies** removes all of them at once. A server in the stopping state also has a
+**destroy** action on its row, which removes that one server.
 
 ### Managing directory monitors
 
@@ -5811,16 +6102,21 @@ directory monitor. A Dirmon entry watches a path pattern and starts a job whenev
 file appears, so the files and schedules a system reacts to can be changed from the web UI
 without a code deploy.
 
-The **Directory Monitoring** view lists every entry with its name, job class, and the file
-pattern it watches. Entries are grouped in the sidebar by state (pending, enabled, failed,
-disabled), and each entry's name is colored and icon-tagged by its state.
+The **Directory Monitoring** link opens the list of enabled entries, with the name, job class,
+and file pattern of each. The sidebar lists the entries by state (pending, enabled, failed,
+disabled), and **All** lists every entry. Each entry's name is colored and icon-tagged by its
+state.
 
 
-Select **Create** to add a new entry. At minimum an entry needs a name, the job class to
-start, and a pattern (a glob such as `input_files/orders/*.{csv,txt}`) identifying the files
-to watch. An optional archive directory tells Rocket Job where to move each file after it has
-been queued. The **properties** button reveals the job's own fields so their default values
-can be set on the entry.
+Select **Create** to add a new entry. An entry needs the job class to start, a pattern (a glob
+such as `input_files/orders/*.{csv,txt}`) identifying the files to watch, and an archive
+directory, `archive` by default, where Rocket Job moves each file before it creates the job for
+it, so that the file is not picked up again. A file is left where it was found when the entry cannot
+build its job, such as when the job class can no longer receive a file; once the file is archived, a
+job that fails, such as on its upload, leaves it in the archive directory. The name, which is
+optional, identifies the entry in the lists, and must be unique when it is set, as the pattern must.
+The **properties** button reveals the job's own fields so their default values can be set on
+the entry.
 
 
 Selecting an entry opens its detail page, showing its current state, job class, pattern,
@@ -5842,9 +6138,10 @@ archiving behave.
 
 ## Deployment
 
-A Rocket Job "server" is the `bin/rocketjob` process. It registers itself in MongoDB, starts a
-pool of worker threads (10 by default), and pulls queued jobs to run. Deploying Rocket Job means
-running one or more of these processes and pointing them at your MongoDB.
+A Rocket Job "server" is the `rocketjob` process, started with `bundle exec rocketjob`, or with
+`bin/rocketjob` once `bundle binstubs rocketjob` has created that binstub. It registers itself in
+MongoDB, starts a pool of worker threads (10 by default), and pulls queued jobs to run. Deploying
+Rocket Job means running one or more of these processes and pointing them at your MongoDB.
 
 You scale by running more servers. There is no central coordinator to install: every server claims
 work directly from MongoDB using atomic operations, so you can start and stop servers freely. To
@@ -5889,14 +6186,14 @@ RUN bundle config set --local without 'development test' \
     && bundle install --jobs 4 --retry 5 --quiet
 
 # Start a Rocket Job server. Logs go to stdout so the container platform can collect them.
-CMD ["bin/rocketjob"]
+CMD ["bundle", "exec", "rocketjob"]
 ~~~
 
 Use a Ruby version that Rocket Job supports (3.3.1 or later, 3.4, or 4.0). See
 [Compatibility](installation.html#compatibility).
 
 Add `--quiet` to the `CMD` if you would rather log only to a file instead of stdout, for example
-`CMD ["bin/rocketjob", "--quiet"]`.
+`CMD ["bundle", "exec", "rocketjob", "--quiet"]`.
 
 ### Step 2: Build the image
 
@@ -5929,7 +6226,25 @@ docker run -d --rm rocketjob_server
 Run that command once per server you want in the cluster, or let your orchestrator manage the
 replica count.
 
+In a container the server's process id is always 1, so a container that the platform restarts in
+place, such as after the out of memory killer killed its server, starts a server of the same name,
+its host name and process id, such as `a1b2c3d4e5f6:1`. A server that was killed could not remove
+itself from MongoDB: the new server replaces it once it has missed its last 4 heartbeats, 60 seconds
+by default, which requeues the jobs that it was running, and until then exits with an error that
+names it, so that the platform restarts the container again.
+
+A server that an unexpected error stops, such as a MongoDB error while it refreshes its heartbeat,
+lets its workers finish what they are working on and exits with a failure status, so it is also
+restarted by a platform that restarts only a container that failed, or by systemd with
+`Restart=on-failure`. A server that is stopped, such as with `bundle exec rocketjob --stop`, exits
+with success.
+
 ### Useful Docker commands
+
+`docker kill` sends `SIGKILL`, which ends the server at once, without removing its server record, so
+it is left behind as a zombie: its jobs are requeued only once it has missed its heartbeats and another
+server destroys it, or a server of the same name replaces it. Stop a container with `docker stop`,
+which lets the server shut down gracefully.
 
 ~~~bash
 # Open a bash shell in a fresh container
@@ -5942,8 +6257,9 @@ docker run -it --rm rocketjob_server bin/rails c
 docker ps
 docker exec -it <container_id> /bin/bash
 
-# Stop a running container
-docker kill <container_id>
+# Stop a running container gracefully: Docker sends SIGTERM, and the server stops once its workers
+# finish their jobs, or Docker sends SIGKILL once the timeout has passed (10 seconds by default)
+docker stop -t 60 <container_id>
 
 # Clean up dangling and untagged local images
 docker system prune -f
@@ -5955,6 +6271,8 @@ For traditional (non-containerized) servers, the recipe below starts and stops R
 over SSH. Each `bin/rocketjob` process runs detached with `nohup`, writing to a log file.
 
 ~~~ruby
+require "shellwords"
+
 # ====================================
 # Rocket Job Server Tasks
 # ====================================
@@ -5962,7 +6280,8 @@ namespace :rocketjob do
   desc 'Start rocket_job servers. Optional: HOSTFILTER=server1,server2 count=2 workers=10 include="DirmonJob|WeeklyReportJob"'
   task :start do
     count          = (ENV["count"] || 1).to_i
-    include_filter = "--include #{ENV['include']}" if ENV["include"]
+    # Quoted for the shell, so that a regular expression such as "DirmonJob|WeeklyReportJob" is not a pipe
+    include_filter = "--include #{Shellwords.escape(ENV['include'])}" if ENV["include"]
     workers        = "--workers #{ENV['workers']}" if ENV["workers"]
     count.times do
       run "cd #{component_path} && nohup bin/rocketjob --quiet #{include_filter} #{workers} >> #{component_path}/log/rocketjob.log 2>&1 & sleep 2"
@@ -5981,7 +6300,7 @@ jobs already in progress before exiting. To stop servers without shelling into e
 event-based command instead, which signals servers through MongoDB:
 
 ~~~bash
-bin/rocketjob --stop
+bundle exec rocketjob --stop
 ~~~
 
 ### Limiting a server to specific jobs
@@ -5993,20 +6312,23 @@ everything else. The companion `--exclude` and `--where` flags are documented in
 
 ## Deploying a new version
 
-Run every server on the same code. A server only runs the job classes in its own code, so a server
-still on the old code fails a job of a class that the new code adds. A major release of Rocket Job,
-such as v8, can also change how jobs store their data, in a way that servers on the previous release
-cannot read. So never let servers on the old code and the new code run at the same time, as a
-rolling deployment does when it replaces a few servers at a time.
+Run every server on the same code. A server only runs the job classes in its own code: a server
+still on the old code skips a job of a class that the new code adds, logging an error, and leaves it
+queued for a server on the new code, while a job of a class that the new code changes can still run
+there with the old code. A major release of Rocket Job, such as v8, can also change how jobs store
+their data, in a way that servers on the previous release cannot read. So never let servers on the
+old code and the new code run at the same time, as a rolling deployment does when it replaces a few
+servers at a time.
 
 Instead, stop every server, then start them all again on the new code:
 
 1. Build and publish the new image, or pull the new code onto each host.
-2. Stop every server: click **Stop All** on the Servers page of
-   [Mission Control](mission_control.html#managing-servers), or run:
+2. Stop every server: click **Stop** above the list on the Servers page of
+   [Mission Control](mission_control.html#managing-servers), and confirm that it stops all of them,
+   or run:
 
    ~~~bash
-   bin/rocketjob --stop
+   bundle exec rocketjob --stop
    ~~~
 
    Each server stops taking new work, lets each of its workers finish what it is working on, such
@@ -6112,11 +6434,15 @@ and stored entirely as a single document, so everything about it lives in one pl
 Because the job only lives in one document, its status is immediately visible in
 [Mission Control](mission_control.html) without updating any separate store.
 
-The single-document approach is made efficient by MongoDB's
-[`find_and_modify`](https://www.mongodb.com/docs/manual/reference/command/findAndModify/), which
-atomically finds the highest-priority ready job and marks it as running in one operation. This lets
-any of hundreds of workers claim work without the locking contention that a relational database
-would suffer, and without a separate message broker. MongoDB is both the queue and the system of
+The single-document approach is made efficient by MongoDB's atomic
+[`find_and_modify`](https://www.mongodb.com/docs/manual/reference/command/findAndModify/). A worker
+reads the highest-priority job that has work for it: a queued job, or a batch job that is processing
+its slices. It claims a queued job by its id, with a `find_and_modify` that only matches while the
+job is still queued and marks it as running, and when another worker claimed it first, it reads the
+next one. It joins a running batch job without writing to the job's document, and claims one of its
+slices at a time, with a `find_and_modify` that marks a queued slice as running. This lets any of
+hundreds of workers claim work without the locking contention that a relational database would
+suffer, and without a separate message broker. MongoDB is both the queue and the system of
 record, and it spills from memory to disk, so a single job can hold far more input and output than
 fits in RAM.
 
@@ -6190,7 +6516,9 @@ Run a quick test with `bundle exec rocketjob_batch_perf -c 1000`, or the full te
   :duration           => 93.411,
   :records_per_second => 107053.773,
   :workers            => 15,
-  :worker_processes   => 3
+  :servers            => 3,
+  :compress           => false,
+  :encrypt            => false
 }
 ~~~
 
@@ -6207,8 +6535,8 @@ implements `#perform`. Queuing, downloading results, and the documented
 remain stable.
 
 Everything else, the plugin modules under `RocketJob::Plugins`, the slicing machinery under
-`RocketJob::Sliced`, and the runtime classes (`Supervisor`, `Server`, `WorkerPool`, `Worker`,
-`Subscriber`), is internal. It is documented here for contributors extending Rocket Job, not for
+`RocketJob::Sliced`, the runtime classes (`Supervisor`, `Server`, `WorkerPool`, `Worker`), and the
+`Subscriber` concern, is internal. It is documented here for contributors extending Rocket Job, not for
 callers using it, and may change between minor releases as long as the public job interface is
 preserved.
 
@@ -6246,7 +6574,7 @@ A running process is driven by the `Supervisor`, started via `bin/rocketjob` (`R
 registers a `Server` document, manages a `WorkerPool` of `Worker` threads (`ThreadWorker`), handles
 OS signals, and runs the listeners. Cross-process coordination (shutdown, pause, log-level changes)
 does not use a separate broker: it rides on MongoDB through [`RocketJob::Event`](events.html) and the
-`Subscriber` / `Subscribers::*` classes.
+`Subscribers::*` classes, each of which includes the `RocketJob::Subscriber` concern.
 
 ## Class diagram
 
@@ -6264,7 +6592,7 @@ classDiagram
     class Document["Plugins::Document"] {
         <<concern>>
         store_in client rocketjob
-        +find_and_update()
+        -find_and_update()
     }
     MongoidDocument <|.. Document : includes
 
@@ -6315,12 +6643,17 @@ classDiagram
     %% ===== Sliced storage (rocketjob_slices) =====
     class Slices["Sliced::Slices"] {
         +slice_size +collection_name
-        +upload download
+        +insert() +each()
     }
-    class SlicedInput["Sliced::Input"]
-    class SlicedOutput["Sliced::Output"]
+    class SlicedInput["Sliced::Input"] {
+        +upload() +next_slice()
+    }
+    class SlicedOutput["Sliced::Output"] {
+        +download()
+    }
     class Slice["Sliced::Slice"] {
-        Array of records + state
+        +records IOStreams::Slice or Array
+        +state
     }
     Slices <|-- SlicedInput
     Slices <|-- SlicedOutput
@@ -6354,14 +6687,16 @@ classDiagram
 
     %% ===== Coordination (pub/sub over MongoDB) =====
     class Event["RocketJob::Event"]
-    class Subscriber["RocketJob::Subscriber"]
+    class Subscriber["RocketJob::Subscriber"] {
+        <<concern>>
+    }
     class SubServer["Subscribers::Server"]
     class SubWorker["Subscribers::Worker"]
     class SubLogger["Subscribers::Logger"]
     Document <|.. Event : includes
-    Subscriber <|-- SubServer
-    Subscriber <|-- SubWorker
-    Subscriber <|-- SubLogger
+    Subscriber <|.. SubServer : includes
+    Subscriber <|.. SubWorker : includes
+    Subscriber <|.. SubLogger : includes
     Supervisor ..> Event : listens
     Subscriber ..> Event : publishes/consumes
 ~~~
@@ -6429,7 +6764,7 @@ upgrade Semantic Logger first, on v7.3, see
 
 Upgrade every server that runs workers at the same time, rather than running v7 and v8 workers
 together. A v7 worker reads the jobs that v8 saves, but ignores the options that v8 adds, such as a
-category's `schema` or `encoding`. A file that v8 uploads into an input category with a `format`, such
+category's `encoding`. A file that v8 uploads into an input category with a `format`, such
 as CSV, is stored in slices that a v7 worker cannot read, so it fails each one, and they can be
 retried once every worker runs v8.
 
@@ -6446,7 +6781,8 @@ v8 removes the category options that v7.1 and v7.2 deprecate, since a category's
   the `columns` of a file without a header row, and an output category's `columns`, see
   [Replace the column options with a schema](#replace-the-column-options-with-a-schema). The same
   options supplied to `upload`, such as `allowed_columns:` or `cleanse_header:`, raise
-  `ArgumentError`. A `:csv`, `:psv` or `:fixed` output category needs a schema, whose fields are the
+  `ArgumentError`, and `Category::Input#cleanse_header!`, which cleansed the `columns`, is removed.
+  A `:csv`, `:psv` or `:fixed` output category needs a schema, whose fields are the
   columns that it writes, in order.
 * An input category's `mode`, and the `stream_mode:` of `upload`: `validate_rows` replaces
   `mode: :hash`, see
@@ -6492,10 +6828,10 @@ one, with the schema that replaces it, see
 ### A header row is cleansed as IOStreams 3.0 cleanses it
 
 Without a schema, the columns of a header row are cleansed as IOStreams 3.0 cleanses them, which keeps
-the letters that are not ASCII, and treats whitespace that is not ASCII, such as a no-break space, as a
-space. So the column `Prénom` is `prénom`, where it was `prnom`, which changes the keys of the records
-that `#perform` receives. With a schema, the keys of each record are the names of its fields, which
-the columns are matched to whatever their case, spaces and punctuation.
+the letters and digits that are not ASCII, and treats whitespace that is not ASCII, such as a no-break
+space, as a space. So the column `Prénom` is `prénom`, where it was `prnom`, which changes the keys of
+the records that `#perform` receives. With a schema, the keys of each record are the names of its
+fields, which the columns are matched to whatever their case, spaces and punctuation.
 
 ### Each slice holds the header row of its file
 
@@ -6513,13 +6849,14 @@ same Hash for each line, so most jobs need no change, but:
 * A file in a format is uploaded as its lines in every mode, see
   [Replace the :hash mode with validate_rows](#replace-the-hash-mode-with-validate_rows).
 * The block of `upload` writes the lines of a file into a category with a format: its header row
-  first, when the file has one, then its rows. Writing anything else raises `ArgumentError`, such as an
-  Array of the values of each row of CSV, after the Array of its header row, or a Hash into a JSON
-  category, which v7 read as it read a line. Write each row as a line of the format instead, such as
-  `row.to_csv` or `hash.to_json`, or upload it into a category without a format, whose `#perform`
-  receives it as it was written. The `:hash` format, whose rows are Ruby objects, and formats whose
-  rows are not lines, such as Parquet, still upload each record. In the `:hash` and `:array`
-  formats `#perform` receives a `Date` as a `Date`, where v7 gave a `Time`, a Symbol as a String,
+  first, when the file has one, then its rows. As its first record says, it can instead write a Hash
+  for each record, or an Array of the values of each row, after the Array of its header row, or, with
+  a schema, of the values of its fields in order. Hashes and Arrays are held as they are, as in the
+  `:hash` and `:array` formats, and read by the category's schema. A record of another kind than the
+  first, such as a Hash after a line, raises `ArgumentError`. The `:hash` format, whose rows are Ruby
+  objects, and formats whose rows are not lines, such as Parquet, still upload each record. In the
+  `:hash` and `:array` formats, and for the Hashes and Arrays that the block writes into a category in
+  another format, `#perform` receives a `Date` as a `Date`, where v7 gave a `Time`, a Symbol as a String,
   also in an Array or as the key of a nested Hash, and a `Time` with its offset. A schema casts its values
   when it is uploaded, and each slice keeps the schema, so `#perform` receives each value as the type
   of its field, such as a date as a `Date` and a duration as an `ActiveSupport::Duration`, and
@@ -6550,12 +6887,19 @@ same Hash for each line, so most jobs need no change, but:
   `upload` uploaded a file are not read by its header row, which the category no longer keeps, so a
   worker raises `ArgumentError` for them. Write them to the block of `upload` instead, after the
   header row. Hashes, and the lines of a format without a header row, such as JSON, are still read.
+* The records of a slice that v7 uploaded, or that `upload_slice` uploads into a category with a
+  format, are read by IOStreams together, as the rows of a file are, rather than one at a time, so
+  they must all be of one kind, such as all lines or all Hashes. An Array with more values than the
+  columns that v7 uploaded raises `IOStreams::Errors::InvalidHeader`, where v7 dropped its extra
+  values, as does a Hash that holds none of the columns, where v7 read it as `{}`.
+  `Category::Input#tabular` and `#parse_record` are removed: `#parse` still parses one record.
 * A slice of an input category holds an `IOStreams::Slice` of rows, rather than an Array, for code
   that reads the records of a slice itself, such as Mission Control, whatever was uploaded, apart from
-  the slices that `upload_slice` uploads, so a worker of v7 fails each slice that v8 uploads. An `IOStreams::Slice` is not an
-  Array, so read the records through the slice itself, such as with `slice.each` or `slice.to_a`,
-  and change them with `slice.replace_record` and `slice.delete_record`, which keep the line and
-  record number of each row in its file.
+  the slices that `upload_slice` uploads, and those of the block of `upload` in a category without a
+  format, which hold an Array, as in v7. A worker of v7 fails each slice that holds an
+  `IOStreams::Slice`. An `IOStreams::Slice` is not an Array, so read the records through the slice
+  itself, such as with `slice.each` or `slice.to_a`, and change them with `slice.replace_record` and
+  `slice.delete_record`, which keep the line and record number of each row in its file.
 * The next run of a batch job that `RocketJob::Plugins::Cron` creates after the job uploaded its
   file, such as one with `cron_after_start: false`, whose next run is created when it completes or
   fails, reads the header row of its own upload. v7 copied the header row that the upload read into
@@ -6604,8 +6948,8 @@ job.upload("people.csv", validate_rows: true)
 * The next time v8 saves such a job, entry or `UploadFileJob`, such as when a job runs, or Mission
   Control edits it, it saves `validate_rows` in place of `mode`, so that Mission Control shows it, and
   it can be changed like any other setting. The next run of a scheduled job is saved with it.
-* A job class that still sets `mode: :hash` raises `ArgumentError`, as does a Dirmon entry or an
-  `UploadFileJob` that is created with it, as for the other removed options, see
+* A job class that still sets `mode: :hash` raises `ArgumentError`, and a Dirmon entry or an
+  `UploadFileJob` that is created with it fails validation, as for the other removed options, see
   [The deprecated category options are removed](#the-deprecated-category-options-are-removed). v7.2
   reports a deprecation warning for it, see
   [Replace the :hash mode and stream_mode](#replace-the-hash-mode-and-stream_mode).
@@ -6665,6 +7009,154 @@ streams, rather than with `find_each`, which built a model for each row, see
 * A relation that loads associations with `includes`, `preload` or `eager_load` raises
   `ArgumentError`, since no models are built. Join their tables with `joins` instead.
 
+### Output in a format is written by IOStreams
+
+IOStreams writes the results of each slice into an output category with a `format`, such as CSV, by
+the category's schema, and the download writes the header row once, rather than the category
+rendering each result as a line:
+
+* `#perform` returns a Hash, or, with a schema, an Array of the values of its fields, in order. Any
+  other result, such as a String, raises `ArgumentError`, which fails the slice, where v7 raised
+  `IOStreams::Errors::TypeMismatch` for a String, and treated a blank one as `nil`. An Array without
+  a schema raises too.
+* A `nil` that the category keeps, with `nils: true`, is written as an empty row, such as `,` in CSV,
+  where v7 wrote a blank line.
+* A `Time` is written in ISO 8601, with all of its fraction of a second, and none for a whole second,
+  such as `2026-10-13T09:30:00.123456Z` or `2026-10-13T09:30:00Z`. Without a schema, v7 wrote
+  `2026-10-13 09:30:00 UTC` to CSV, PSV and fixed width output, and three digits of the fraction to
+  JSON, such as `2026-10-13T09:30:00.000Z`. Check that what reads the files accepts it, or return the
+  text that it expects, such as `time.utc.strftime("%Y-%m-%d %H:%M:%S UTC")`.
+* `Category::Output#render` and `#render_header` are removed. `#header_line` returns the header row.
+
+Output that v7 wrote is still downloaded line for line.
+
+A slice that v7 failed once it had processed some of its records holds the lines that v7 wrote for
+them, and v8 cannot add rows in a format to them: its retry fails again, with an `ArgumentError` that
+says so. Before you retry such a job, have its failed slices processed again from their first record,
+by removing the record that v7 saved for them to resume at, as v8 does once it saved a slice:
+
+~~~ruby
+job.input.failed.update_all("$unset" => {processing_record_number: true, processing_at_record: true})
+~~~
+
+Their records before the one that failed are then processed again, so make sure that what `perform`
+does can be repeated, see
+[Transaction and ThrottleDependentJobs apply to the slices of a batch job](#transaction-and-throttledependentjobs-apply-to-the-slices-of-a-batch-job).
+
+### Uploading a range of integers
+
+* Uploading a range, such as `upload(200..421)`, returns, and adds to `record_count`, the number of
+  integers in it, 222, where v7 returned the number of ranges, one for each slice of `slice_size`
+  integers, 3. Each slice still holds one `[first_id, last_id]` record. So `percent_complete` follows
+  the ranges as they are processed, where it stayed 0 until the job completed, and what reads
+  `record_count` counts the integers too: `RocketJob::Batch::LowerPriority` lowers the priority of
+  such a job by one for each `lower_priority_count` integers, rather than ranges, and the
+  `records_per_hour` of its `status` is the integers processed per hour. Change code that reads the
+  count that `upload` returns, or `record_count`, as the number of ranges.
+* A range that excludes its end, such as `upload(200...421)`, does not upload that end, where v7
+  uploaded it, as if the range were `200..421`. Write `200..421` where the end is to be processed.
+* A range without an end or a beginning, such as `200..`, raises `ArgumentError`, where v7 raised
+  `RangeError`.
+* A range with `columns:`, such as `upload(200..421, columns: [:id])`, raises `ArgumentError`, where
+  v7 ignored `columns:`, since a range has no columns. Remove `columns:` from such an upload.
+
+### Text is read as UTF-8, and fixed width files as ASCII
+
+IOStreams 3.0 reads the text of each file that is uploaded as UTF-8, and removes a UTF-8 byte order
+mark at its start, as v7.3 already read a file without a format, or with a schema:
+
+* A file in a format without a schema, such as CSV, keeps its characters that are not ASCII, such as
+  `José`, where v7 removed them. Code that expects only ASCII, such as a system that rejects other
+  characters, now receives them. To keep removing them, read the file as ASCII, such as
+  `job.upload(IOStreams.path("people.csv").encoding("US-ASCII"))`.
+* A character that is not valid in the file's encoding is removed from a tabular format, such as CSV,
+  also with a schema, where v7.1 to v7.3 raised `IOStreams::Errors::InvalidEncoding` with one. Set the
+  input category's `invalid_characters: :raise` to keep rejecting such a file.
+* A spreadsheet (`.xlsx` or `.xlsm`) or a Parquet file is not text, so its rows are read as IOStreams
+  gives them, without the category's `encoding`, the removal of non-printable characters, or its
+  `invalid_characters`. So a tab in a cell of a spreadsheet uploaded into a category with a format is
+  kept, where v7 removed it. Remove it in `perform` where it matters, such as with
+  `value.delete("\t")`.
+
+IOStreams 3.0 reads and writes the fixed width format as ASCII, since most fixed width files are
+written by programs whose sizes count bytes, such as those on a mainframe:
+
+* A fixed width file with a character that is not ASCII raises `IOStreams::Errors::InvalidEncoding`
+  when it is uploaded, and nothing is uploaded. v7 turned each byte of such a character into a space,
+  or, with a schema, read the file as UTF-8. Set the file's encoding, such as the input category's
+  `encoding: "ISO-8859-1"`, or `"IBM037"` for EBCDIC, or `"UTF-8"` when its sizes count UTF-8
+  characters, as a schema did in v7, or set `encoding(replace: " ")` on the path to replace such
+  characters with spaces, as a layout did.
+* Fixed width output with a value that is not ASCII raises `Encoding::UndefinedConversionError` when
+  it is downloaded, where v7 wrote it as UTF-8, so a line with such a character was longer, in bytes,
+  than its layout. Set the output category's `encoding`, such as `"ISO-8859-1"`, or the encoding of
+  the download path, such as `IOStreams.path("people.txt").encoding(replace: " ")`.
+* Output that the `:bz2` and `:encrypted_bz2` serializers write is converted to the output category's
+  `encoding`, or to ASCII for fixed width, when each slice is written, so a value that is not ASCII
+  fails its slice. Set the output category's `encoding`. An encoding set on the download path of such
+  output raises `ArgumentError`, where v7 converted the compressed data.
+* A fixed width category reads and writes by its schema, since v8 removes `format_options`. A value
+  that is not of the type of its field, such as `N/A` in an `integer` field, fails its record with
+  `IOStreams::Errors::InvalidValue`, where a layout read it as `0`, or as the number that its leading
+  digits make, and writing a fraction to an `integer` field fails the slice, where a layout truncated
+  it. See [Replace format_options with a schema](#replace-format_options-with-a-schema).
+
+### Dirmon entries and Upload File Jobs
+
+Dirmon only skips the files in an entry's archive directory, and in the directories within it: within
+a directory named as a relative `archive_directory`, such as `archive`, below the directory that the
+entry's pattern starts in, or within an absolute one. v7 skipped every file whose path held the name of
+the archive directory anywhere, such as `archived_orders.csv`, the files in `/data/archive_2026`, or
+every file that a pattern such as `/srv/archive/incoming/*.csv` matched. So v8 starts a job for each of
+those files: move them elsewhere before upgrading if they must not be processed.
+
+Dirmon skips a local file that is a symbolic link, with a warning that names it, where v7 moved and
+processed the file that it refers to, which can be outside the directories that the entry watches.
+Move or copy each file into a watched directory, rather than linking it there. The files of a
+directory that is reached through a symbolic link are still processed.
+
+A Dirmon entry whose pattern is a url with a `.` or `..` directory, also percent-encoded, such as
+`sftp://sftp.example.org/in/../secret/*.csv`, is not valid, since a store such as SFTP has no real
+paths that resolve them. When
+[whitelist paths](dirmon.html#security-restricting-which-paths-may-be-read) are registered, Dirmon
+skips each file that such an entry, saved by v7, finds. Write the pattern without them: the listing
+below names each entry that is not valid. A local pattern can still have them.
+
+A whitelist path admits only the files within that directory, where v7 admitted every path that
+started with the same characters: the whitelisted `/data/in` also admitted the files of `/data/inbox`
+and `/data/in_other`. Whitelist each such directory too if Dirmon must still process its files. A
+whitelist path that is an SFTP url with a user name, such as `sftp://acme@sftp.example.org/in`, or with
+a percent-encoded character, such as `my%20in`, now admits the files within it, where v7 skipped every
+one of them, so Dirmon starts processing the files of an entry that watches it. Its user name is not
+compared, as IOStreams lists the files without it: on a server that gives each user a root directory
+of its own, the whitelisted `sftp://acme@sftp.example.org/in` also admits the files in the `/in` of
+another user.
+
+A Dirmon entry, and an `UploadFileJob`, check the category properties that they hold for a batch job
+when they are saved: the value of each one, such as an `encoding` that is not valid, or an
+`invalid_characters` that is not one of its values, the name of each one, and that the job defines
+each category. `input_categories` and `output_categories` must each be a list of the properties of
+each category, and a job without categories rejects them. So an entry that v7 saved with a property
+that is not valid fails validation, and must be corrected before it can be saved again, such as in
+Mission Control. Each error names the category, such as
+`Input category main: Unknown property: blah`. An `UploadFileJob` checks its job class and
+properties only when it is created, or when they change, so one that v7 saved can still be aborted,
+retried or paused, and fails when it runs until they are corrected. Once v8 is deployed, and before
+its servers start, list both from a console:
+
+~~~ruby
+RocketJob::DirmonEntry.all.each do |entry|
+  next if entry.valid?
+
+  puts "#{entry.name}: #{entry.errors.full_messages.join(', ')}"
+end
+
+RocketJob::Jobs::UploadFileJob.where(:state.in => %w[queued paused failed]).each do |job|
+  errors = RocketJob::Jobs::UploadFileJob.job_errors(job.job_class_name, job.properties)
+  puts "#{job.id}: #{errors.join(', ')}" if errors.any?
+end
+~~~
+
 ### A paused Singleton job is active
 
 A job that includes `RocketJob::Plugins::Singleton` is not valid while another job of its class is
@@ -6681,6 +7173,57 @@ if active.size > 1
   end
 end
 ~~~
+
+### A slice whose callbacks halt fails
+
+A `before_slice` callback that halts the slice callbacks with `throw(:abort)`, or an `around_slice`
+callback that does not yield, now fails the slice with `RocketJob::Batch::Worker::SliceHalted`, so
+the job fails once only failed slices are left, and its retry processes the records of the slice. v7
+removed such a slice as though its records had been processed, so they were lost without a word, and
+the job could complete without them. A job that halted to skip a slice on purpose must skip its
+records in `perform` instead, see [Batch callbacks](batch.html#batch-callbacks).
+
+### Transaction and ThrottleDependentJobs apply to the slices of a batch job
+
+`RocketJob::Plugins::Transaction` wraps each slice of a batch job in a transaction, and
+`RocketJob::Plugins::ThrottleDependentJobs` throttles its slices, whether the job includes them
+before or after `RocketJob::Batch`. v7 did so only when the job included them after it: a job that
+included `Transaction` first had a transaction around each record, and one that included
+`ThrottleDependentJobs` first did not throttle its slices. So check each batch job that includes
+one of them before `RocketJob::Batch`:
+
+* With `Transaction`, a record that raises now also rolls back the changes that the records of its
+  slice before it made, and the transaction stays open while the whole slice is processed, so lower
+  the `slice_size` where a transaction must stay short.
+* With `ThrottleDependentJobs`, the job's slices are not processed while one of its
+  `dependent_jobs` is running, where v7 only kept the job from starting.
+
+In every batch job with `Transaction`, a slice whose transaction rolled back, because a record raised,
+or a slice callback that runs within the transaction, is now processed again from its first record
+when it is retried, see [Transactions](guide.html#transactions). v7 resumed at the record that failed,
+so the changes that the records before it made, which the transaction rolled back, were lost. The
+results of that attempt replace the output that the failed attempt stored, and with
+`RocketJob::Batch::Statistics`, the counts of the attempt that rolled back are not kept. What
+`perform` does outside the transaction, such as calling another service, is done again for the
+records before the one that failed, so make it safe to repeat.
+
+A slice that v7 failed still resumes at the record that failed when it is retried on v8, since v7 did
+not save whether its transaction rolled back. When v7 put the transaction around each slice, because
+the job included `Transaction` after `RocketJob::Batch`, the changes of the records before the one
+that failed were rolled back: before you retry such a job, have its failed slices processed again
+from their first record, by removing the record that v7 saved for them to resume at. Remove it under
+both of its names, since v8 moves it to `processing_at_record` once it saves the slice, such as when
+a failed record is corrected in Mission Control:
+
+~~~ruby
+job.input.failed.update_all("$unset" => {processing_record_number: true, processing_at_record: true})
+~~~
+
+When v7 put the transaction around each record instead, because the job included `Transaction`
+before `RocketJob::Batch`, the records before the one that failed were committed, so retry the job as
+it is, unless its output category has a format: such a slice must be processed again from its first
+record, which does those records again, see
+[Output in a format is written by IOStreams](#output-in-a-format-is-written-by-iostreams).
 
 ### A job paused while queued resumes to queued
 
@@ -6701,6 +7244,18 @@ end
 A batch job holds a `started_at` only when it was paused while it ran, so it needs nothing. A simple job
 whose class sets `self.pausable = true` can be paused while it runs too, and then keeps its
 `started_at` to resume to `running`: check by hand those of its paused jobs that v7 paused while queued.
+
+### perform_now does not save a Cron or ProcessingWindow job that is not saved
+
+`perform_now` runs a job that includes `RocketJob::Plugins::Cron` or
+`RocketJob::Plugins::ProcessingWindow`, and that is not saved, such as one built with `new`, in
+memory, without saving it, as it runs any other job. v7 saved such a job: a Cron job then scheduled
+its next run, and a ProcessingWindow job outside its processing window was saved and queued rather
+than run. So such a Cron job run with `perform_now`, such as from a console or a test, no longer
+schedules its next run, and such a ProcessingWindow job runs at once, also outside its window. Use
+`create!` where the next run is to be scheduled, or the job is to wait for its window, see
+[Running a job in a console](guide.html#running-a-job-in-a-console). A saved job, such as one read
+with `queued.first`, still schedules its next run, or is queued outside its window, as in v7.
 
 ### Declare what perform receives with an input contract
 
@@ -6751,6 +7306,15 @@ each reload it loads the application's classes again. Before, a worker could rea
 was still loading, and run it without its `perform`, which raised `NotImplementedError`. A file that
 fails to load, in the application, its engines, or a gem with a Zeitwerk loader of its own, now stops
 the server from starting, in development too, as does a `before_eager_load` hook that raises.
+
+### A server without Rails requires the gems of the default group
+
+`rocketjob` without Rails requires the gems of the `Gemfile` that are in no group, as well as those of
+the group of its environment, such as `production`, as a Rails application does, where v7.3 required
+only the latter. So a gem in no group that cannot be loaded as the server starts, such as one that
+needs a library that the server does not have, now stops it from starting: mark such a gem
+`require: false` in the `Gemfile`, and require it in the code that uses it, see
+[Standalone Installation](installation.html#standalone-installation).
 
 ### Semantic Logger v6 is required
 
@@ -6917,6 +7481,14 @@ These were deprecated or unused, and are removed in v8:
 * The `delimiter:`, `buffer_size:` and `embedded_within:` options of `upload`, deprecated in v7.2,
   which raise `ArgumentError`, as does any other option that `upload` does not take. See
   [Line options of upload](#line-options-of-upload).
+* The `format:`, `format_options:` and `default_format:` options of `upload`, which v7 applied only
+  with `stream_mode:`, and which raise `ArgumentError`, as `schema:` does, since IOStreams 3.0 reads
+  them only from the path. Set the format and the schema on the input category instead, see
+  [Replace the :hash mode with validate_rows](#replace-the-hash-mode-with-validate_rows). With
+  `format: :auto`, the category reads the format that the path gives, so set it on the path for a file
+  whose name does not give it, such as `job.upload(IOStreams.path("orders.txt").format(:psv))`, in
+  place of `default_format:`. A schema set on the path raises `ArgumentError` too, unless it is the
+  category's.
 
 ## Upgrading to v7.3
 
@@ -7469,8 +8041,9 @@ lists each Dirmon entry and `UploadFileJob` whose properties name a category tha
 not define, see [Check the database before upgrading to v8](#check-the-database-before-upgrading-to-v8).
 
 Fix such an entry before upgrading to v8. v8 does not save a Dirmon entry or an `UploadFileJob`
-whose properties name a category that its job class does not define, so an entry saved before v8
-fails when it picks up a file, after archiving it, without starting an `UploadFileJob` for it.
+whose properties name a category that its job class does not define, so Dirmon fails an entry saved
+before v8 when it picks up a file for it, and leaves the file where it was found, without archiving
+it or starting an `UploadFileJob` for it.
 
 ### Declare the file name of a simple job as a path
 

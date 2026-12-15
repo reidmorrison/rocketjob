@@ -5,6 +5,11 @@ module RocketJob
     module Worker
       extend ActiveSupport::Concern
 
+      # Raised for a slice whose callbacks halted before its records were processed, see #rocket_job_process_slice,
+      # which fails the slice, as an exception in a before_slice callback does.
+      class SliceHalted < RuntimeError
+      end
+
       included do
         # While working on a slice, the current slice is available via this reader, with the record number of the
         # record being processed, and the line of its file that it starts on, or nil when it is not a line of a file,
@@ -141,6 +146,11 @@ module RocketJob
       # again, as it was before its worker claimed it, to be processed once the job runs again, such as after it is
       # retried or resumed.
       #
+      # A slice callback that halts the slice callbacks while the job still runs, such as a before_slice callback that
+      # calls `throw(:abort)`, or an around_slice callback that does not yield, leaves the slice unprocessed too: it
+      # raises SliceHalted, which fails the slice, as an exception in a before_slice callback does, so that its records
+      # are processed once it is retried, rather than removed as though they were processed.
+      #
       # Records how long the slice took, see RocketJob::Metrics.slice, unless it was given back.
       def rocket_job_process_slice(slice, &block)
         @rocket_job_slice = slice
@@ -148,11 +158,21 @@ module RocketJob
 
         processed =
           RocketJob::Metrics.slice(rocket_job_class_name) do
+            # Until the callbacks run the block, which they never do once a callback halted them.
+            halted = true
             run_callbacks(:slice) do
+              halted = false
               # Skips the after_slice callbacks too.
               throw(RocketJob::Metrics::SLICE_NOT_PROCESSED) unless running?
 
               count = rocket_job_perform_slice(slice, &block)
+            end
+            if halted
+              # A callback that also stopped the job, such as by pausing it, leaves the slice to be given back.
+              throw(RocketJob::Metrics::SLICE_NOT_PROCESSED) unless running?
+
+              raise(SliceHalted, "A slice callback halted the slice before its records were processed, such as with " \
+                                 "throw(:abort) in a before_slice callback, or an around_slice callback that did not yield")
             end
             true
           end
@@ -180,7 +200,8 @@ module RocketJob
       # skipped, rather than passed to `#perform` as nil.
       #
       # Counts the records that it processed, see RocketJob::Metrics.slice_records, also when a record raises, since
-      # the results of those before it are kept, and its retry resumes after them.
+      # the results of those before it are kept, and its retry resumes after them, unless what they changed did not
+      # last, see Sliced::Slice#hold_changes: the retry then processes them again, which counts them again.
       def rocket_job_perform_slice(slice, &block)
         append = slice.partly_processed?
         record_number = slice.current_record_number if append

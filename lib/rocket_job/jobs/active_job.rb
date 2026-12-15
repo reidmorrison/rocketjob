@@ -13,8 +13,11 @@ module RocketJob
         {"$ifNull" => ["$active_job_class", "$_type"]}
       end
 
+      # Runs the Active Job job with the id of this job as its `provider_job_id`, as the adapter gave it once it was
+      # queued, see ActiveJob::QueueAdapters::RocketJobAdapter, since the adapter serialized its data before this job
+      # had an id.
       def perform
-        ::ActiveJob::Base.execute data
+        ::ActiveJob::Base.execute(data.merge("provider_job_id" => id.to_s))
       end
 
       # Returns [String] the class of the Active Job job that this job runs, which its metrics name, rather than this
