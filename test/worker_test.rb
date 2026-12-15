@@ -15,6 +15,28 @@ class WorkerTest < Minitest::Test
     end
   end
 
+  # Its throttle is always exceeded, and its filter is nil, or false once `false_filter` is set, so that it throttles
+  # nothing.
+  class NilFilterThrottledJob < RocketJob::Job
+    field :false_filter, type: Mongoid::Boolean, default: false
+
+    define_throttle :always_exceeded?, filter: :no_filter
+
+    def perform
+      # Do something here
+    end
+
+    private
+
+    def always_exceeded?
+      true
+    end
+
+    def no_filter
+      false_filter ? false : nil
+    end
+  end
+
   class BatchThrottleJob < RocketJob::Job
     include RocketJob::Batch
 
@@ -469,6 +491,19 @@ class WorkerTest < Minitest::Test
 
           assert_nil worker.next_available_job, -> { ThrottledJob.all.to_a.ai }
           assert_equal({:_type.nin => [ThrottledJob.name]}, worker.current_filter)
+        end
+
+        [false, true].each do |false_filter|
+          it "starts a job whose exceeded throttle returns a #{false_filter ? 'false' : 'nil'} filter, as though the throttle was not exceeded" do
+            job = NilFilterThrottledJob.create!(false_filter: false_filter)
+
+            assert found_job = worker.next_available_job, -> { NilFilterThrottledJob.all.to_a.ai }
+            assert_equal job.id, found_job.id
+            assert_predicate found_job, :running?
+            assert_predicate job.reload, :running?
+            assert_nil job.throttled_by
+            assert_empty worker.current_filter
+          end
         end
 
         it "records the throttle reason on the requeued job" do
