@@ -1920,9 +1920,11 @@ option is available on `define_batch_throttle` for batch jobs.
 Pass a `filter:` to choose which jobs the worker that found the throttle exceeded leaves out until it
 checks again. By default it leaves out every job of the class (`:throttle_filter_class`), while
 `:throttle_filter_id` leaves out only this job. A `filter:` can also name a method of the job, or be a
-Proc that receives the job, that returns MongoDB criteria as a Hash. A filter that returns `nil`
-throttles nothing: the job runs, as though the throttle was not exceeded, and the throttles defined
-after it are not checked.
+Proc that receives the job, that returns a Hash of MongoDB criteria that the worker adds to the query
+that it finds jobs with, so that it only works on jobs that match them, such as
+`{:_type.nin => [self.class.name]}`, which leaves out every job of the class. A filter that returns
+`nil` or `false` throttles nothing: the job runs, as though the throttle was not exceeded, and the
+throttles defined after it are not checked.
 
 ~~~ruby
 define_throttle :mysql_throttle_exceeded?,
@@ -4021,8 +4023,8 @@ the reason shown in Mission Control while slices are throttled. It is recorded o
 A `filter:` works as it does for [simple jobs](guide.html#custom-throttles), with a Proc that
 receives the job and the slice: by default the worker that found the throttle exceeded leaves out
 every job of the class until it checks again, and `:throttle_filter_id` leaves out only this job. A
-filter that returns `nil` throttles nothing: the slice is processed, as though the throttle was not
-exceeded, and the throttles defined after it are not checked.
+filter that returns `nil` or `false` throttles nothing: the slice is processed, as though the throttle
+was not exceeded, and the throttles defined after it are not checked.
 
 ### Processing windows
 

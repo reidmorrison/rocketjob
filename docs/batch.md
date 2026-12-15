@@ -1295,8 +1295,8 @@ the reason shown in Mission Control while slices are throttled. It is recorded o
 A `filter:` works as it does for [simple jobs](guide.html#custom-throttles), with a Proc that
 receives the job and the slice: by default the worker that found the throttle exceeded leaves out
 every job of the class until it checks again, and `:throttle_filter_id` leaves out only this job. A
-filter that returns `nil` throttles nothing: the slice is processed, as though the throttle was not
-exceeded, and the throttles defined after it are not checked.
+filter that returns `nil` or `false` throttles nothing: the slice is processed, as though the throttle
+was not exceeded, and the throttles defined after it are not checked.
 
 ### Processing windows
 
