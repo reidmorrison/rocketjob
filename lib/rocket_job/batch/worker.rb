@@ -92,7 +92,7 @@ module RocketJob
           return false
         end
 
-        # The filter and the description of the throttle can be methods of the job, which can raise, as can saving the
+        # Asking the throttle for its filter and its description can raise, see ThrottleDefinition, as can saving the
         # description: an exception fails the slice, see #rocket_job_work, which must then still be this worker's, so
         # the slice is given back only once nothing is left to raise. Once given back, another worker can claim it.
         worker.add_to_current_filter(throttle.extract_filter(self, slice))
