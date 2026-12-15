@@ -528,8 +528,12 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   its retry processed that record and those after it, which the slice had skipped, and Mission Control showed that
   record as the one that failed. In a job that includes `RocketJob::Plugins::Transaction`, the retry of a slice whose
   transaction rolled back that way committed what the records from that one on changed, and added their output to that
-  of the records before it, whose changes the transaction had rolled back. A callback that wraps the exception of a
-  record and raises it again still fails the slice at that record.
+  of the records before it, whose changes the transaction had rolled back, while the retry of a slice whose callback
+  outside the transaction rescued the exception of a record, once the transaction rolled back, processed every record
+  again. A slice that fails within its transaction after a callback within it rescued the exception of a record, such
+  as in an `after_slice` callback within the transaction, or as it commits, still rolls back what its records changed,
+  so its retry processes every record again. A callback that wraps the exception of a record and raises it again still
+  fails the slice at that record.
 - A Dirmon whitelist path that is an SFTP url with a user name, such as `sftp://acme@sftp.example.org/in`, or with a
   percent-encoded character, such as `my%20in`, admits the files within it. It compared the names as written with those
   of the files that IOStreams lists, without the user name and decoded, so Dirmon skipped every file that an entry found

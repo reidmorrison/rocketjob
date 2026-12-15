@@ -187,8 +187,8 @@ module RocketJob
               count = rocket_job_perform_slice(slice, &block)
               true
             rescue Exception => e
-              # Only the records can raise here: the exception that ended them, see #rocket_job_records_rescued?.
-              @rocket_job_records_exception = e
+              # Only the records can raise here.
+              rocket_job_records_ended_by(e)
               raise
             end
             if @rocket_job_slice_halted
@@ -223,8 +223,17 @@ module RocketJob
         @rocket_job_records_exception = nil
       end
 
+      # Records the supplied exception as the one that ended the records of the slice being processed, see
+      # #rocket_job_records_rescued?: the exception that one of them raised, see #rocket_job_process_slice, or one that
+      # undid what they changed, such as the exception that rolled back the transaction of the slice, see
+      # RocketJob::Plugins::Transaction, also once a callback within the transaction rescued the exception of a record,
+      # so that a slice that fails with it is not done, and its retry processes its records again.
+      def rocket_job_records_ended_by(exception)
+        @rocket_job_records_exception = exception
+      end
+
       # Returns [true|false] whether a slice callback rescued the exception that ended the records of the slice being
-      # processed, see #rocket_job_process_slice, rather than raised the supplied exception for it: true once one of
+      # processed, see #rocket_job_records_ended_by, rather than raised the supplied exception for it: true once one of
       # its records raised, and the supplied exception is neither that exception, nor one that has it as its cause, as
       # Ruby sets the cause of an exception raised while another is being rescued, such as one that wraps it.
       #
@@ -232,10 +241,9 @@ module RocketJob
       # clause has ended, fails the slice as done, as it would have left it without raising, so that the retry of the
       # slice processes none of its records again.
       def rocket_job_records_rescued?(exception)
-        records_exception = @rocket_job_records_exception
-        return false unless records_exception
+        return false unless @rocket_job_records_exception
 
-        exception = exception.cause until exception.nil? || exception.equal?(records_exception)
+        exception = exception.cause until exception.nil? || exception.equal?(@rocket_job_records_exception)
         exception.nil?
       end
 

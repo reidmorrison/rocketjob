@@ -1517,9 +1517,11 @@ corrected record is the next one processed.
 A slice that fails once every record in it is processed, such as in an `after_slice` callback, has no
 `failed_record`, and its retry processes none of its records again, only the slice callbacks. So does
 a slice that fails once an `around_slice` callback rescued the exception of one of its records, which
-leaves the slice done, as though the records after that one were processed. A callback that rescues
-it to raise another, such as one that wraps it, fails the slice at that record, as the record would
-have.
+leaves the slice done, as though the records after that one were processed, unless the slice then
+fails within the transaction of [`RocketJob::Plugins::Transaction`](guide.html#transactions), such as
+in an `after_slice` callback within it, which rolls back what its records changed: the retry then
+processes every record again. A callback that rescues it to raise another, such as one that wraps it,
+fails the slice at that record, as the record would have.
 
 When the output of a slice cannot be stored, such as output too large for a MongoDB document, its
 retry processes again the records whose output was lost. A slice that is processed again from its
