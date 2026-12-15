@@ -8,8 +8,12 @@ module RocketJob
 
       # Halts the slice callbacks after a before_slice callback that throws :abort, as ActiveSupport does, or that stops
       # the job, such as with `pause!` or `fail!`, whose slice is then given back, see
-      # Batch::Worker#rocket_job_process_slice, so that the callbacks after it do not run either.
+      # Batch::Worker#rocket_job_process_slice, so that the callbacks after it do not run either. Once the job stopped,
+      # such as within an around_slice callback that stopped it and still yielded, it halts them before the next
+      # before_slice callback runs.
       SLICE_TERMINATOR = lambda do |job, result_lambda|
+        next true unless job.running?
+
         halted = true
         catch(:abort) do
           result_lambda.call
@@ -35,9 +39,10 @@ module RocketJob
           set_callback(:slice, :before, *filters, &blk)
         end
 
-        # Runs the callback once the records of each slice are processed, see SLICE_PROCESSED, and as the options say.
+        # Runs the callback once the records of each slice are processed, see SLICE_PROCESSED, and as the options say,
+        # which it leaves as they are, since they can be shared, or frozen.
         def self.after_slice(*filters, &blk)
-          options      = filters.extract_options!
+          options      = filters.extract_options!.dup
           options[:if] = Array(options[:if]) + [SLICE_PROCESSED]
           set_callback(:slice, :after, *filters, options, &blk)
         end

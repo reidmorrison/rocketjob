@@ -55,8 +55,11 @@ module Batch
 
       field :call_list, type: Array, default: []
 
+      # Options that can be shared, such as by a constant, which after_slice must not change.
+      UNLESS_RUN_AFTER_SLICE = {unless: :run_after_slice?}.freeze
+
       after_slice :after_slice_if, if: :run_after_slice?
-      after_slice :after_slice_unless, unless: :run_after_slice?
+      after_slice :after_slice_unless, UNLESS_RUN_AFTER_SLICE
       after_slice(if: -> { call_list.any? }) { call_list << "after_slice_block" }
 
       def perform(record)
@@ -145,13 +148,14 @@ module Batch
           assert_equal expected, @job.call_list, "Sequence of slice callbacks is incorrect"
         end
 
-        it "runs an after_slice callback as its options say, once the records of the slice are processed" do
+        it "runs an after_slice callback as its options say, once the records of the slice are processed, and keeps them" do
           @job = ConditionalAfterSliceJob.new
           @job.upload { |stream| stream << 1 }
           @job.perform_now
 
           assert_predicate @job, :completed?, @job.attributes.ai
           assert_equal %w[perform1 after_slice_block after_slice_unless], @job.call_list
+          assert_equal({unless: :run_after_slice?}, ConditionalAfterSliceJob::UNLESS_RUN_AFTER_SLICE)
         end
       end
 

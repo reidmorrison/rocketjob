@@ -261,10 +261,11 @@ module Batch
 
       # Not fields, which a worker reloads, such as once only failed slices are left.
       attr_accessor :halt_with
-      attr_writer :after_slice_calls
+      attr_writer :after_slice_calls, :inner_before_slice_calls
 
       before_slice :halt_before_slice
       around_slice :skip_slice
+      before_slice :count_inner_before_slice
       after_slice :count_after_slice
 
       # Returns [Array] the records that #perform processed, in the order that it processed them.
@@ -274,6 +275,11 @@ module Batch
 
       def after_slice_calls
         @after_slice_calls ||= 0
+      end
+
+      # Returns [Integer] how many times the before_slice callback within the around_slice callback ran.
+      def inner_before_slice_calls
+        @inner_before_slice_calls ||= 0
       end
 
       def perform(record)
@@ -303,6 +309,10 @@ module Batch
         end
 
         yield
+      end
+
+      def count_inner_before_slice
+        self.inner_before_slice_calls += 1
       end
 
       def count_after_slice
@@ -1185,6 +1195,7 @@ module Batch
             assert_predicate job, :paused?
             assert_equal({"queued" => 2}, job.slices_left)
             assert_empty job.processed
+            assert_equal 0, job.inner_before_slice_calls, "Skips the before_slice callbacks within it"
             assert_equal 0, job.after_slice_calls, "Skips the after_slice callbacks of the slice that was not processed"
             assert_equal 0, job.output.count
 
@@ -1193,6 +1204,7 @@ module Batch
 
             assert_predicate job, :completed?, -> { job.as_document.ai }
             assert_equal %w[a b c], job.processed
+            assert_equal 2, job.inner_before_slice_calls
             assert_equal 2, job.after_slice_calls
             assert_equal %w[a b c], job.output.flat_map(&:to_a)
           end
