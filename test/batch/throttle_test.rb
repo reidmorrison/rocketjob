@@ -46,6 +46,48 @@ module Batch
       end
     end
 
+    # Its batch throttle is always exceeded, and its filter, or its description, as `raise_in` names, raises once another
+    # worker claimed the slice that the throttle saw, which another worker can once the slice is back in the queue.
+    class RaisingThrottleJob < RocketJob::Job
+      include RocketJob::Batch
+
+      self.destroy_on_complete = false
+
+      input_category slice_size: 1
+
+      field :raise_in, type: String
+
+      define_batch_throttle :always_exceeded?,
+                            filter:      :claim_and_raise_in_filter,
+                            description: ->(job, _slice) { job.claim_and_raise("description") || "Always exceeded" }
+
+      # Returns [RocketJob::Sliced::Slice|nil] the slice that another worker claimed while the throttle ran.
+      attr_reader :claimed_by_other
+
+      def perform(record)
+        record
+      end
+
+      # Claims the slice for another worker, if it can, then raises, when `raise_in` names the supplied part.
+      def claim_and_raise(part)
+        return unless raise_in == part
+
+        @claimed_by_other = input.next_slice("other:0")
+        raise(ArgumentError, "The #{part} of the throttle failed")
+      end
+
+      private
+
+      def always_exceeded?(_slice)
+        true
+      end
+
+      def claim_and_raise_in_filter(_slice)
+        claim_and_raise("filter")
+        {:id.nin => [id]}
+      end
+    end
+
     describe RocketJob::Batch::Throttle do
       before do
         skip("Throttle tests fail intermittently on Travis CI") if ENV["TRAVIS"]
@@ -252,6 +294,27 @@ module Batch
           refute job.rocket_job_work(worker, true)
           assert_equal 0, job.input.count, -> { job.input.first.attributes.ai }
           assert_predicate job, :completed?, -> { job.ai }
+        end
+      end
+
+      describe "#rocket_job_work with a batch throttle that raises" do
+        %w[filter description].each do |part|
+          it "fails the slice that its worker still holds once the #{part} of the throttle raises" do
+            raising_job = RaisingThrottleJob.new(raise_in: part)
+            raising_job.upload { |stream| stream << "first" }
+            raising_job.start!
+
+            refute raising_job.rocket_job_work(worker, false), "Looks for other work at once"
+            assert_nil raising_job.claimed_by_other, "No other worker can claim the slice while its throttle runs"
+
+            slice = raising_job.input.first
+
+            assert_predicate slice, :failed?
+            assert_nil slice.worker_name
+            assert_equal worker.name, slice.exception.worker_name
+            assert_equal "The #{part} of the throttle failed", slice.exception.message
+            assert_predicate raising_job, :failed?, "Fails, as it does once only failed slices are left"
+          end
         end
       end
     end
