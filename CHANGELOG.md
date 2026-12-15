@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Fixes
+
+- A batch throttle whose filter or description raises, such as a filter method of the job or a description Proc, or
+  whose description cannot be saved, fails the slice that its worker still holds. Since 7.0.0, the worker gave the
+  slice back to the queue before it asked the throttle for them, so another worker could claim the slice before the
+  exception marked it failed while that worker processed it, and the job could fail as though only failed slices were
+  left.
+
 ## [7.3.0] 2026-12-13
 
 7.3 lists what to change in the database before upgrading to Rocket Job 8, and makes the changes that need no change of
