@@ -120,6 +120,20 @@ module Jobs
           assert_equal ["Failed to parse :before_code, embedded document meets end of file (line 2)"], job.errors[:before_code]
         end
 
+        {
+          "x = 1\n@ = 1"    => /.@' without identifiers is not allowed as an instance variable name \(line 2\)\z/,
+          "x = 1\nx = ?\\x" => /invalid hex escape.* \(line 2\)\z/
+        }.each_pair do |before_code, message|
+          it "names the syntax error of #{before_code.inspect}, which JRuby's Ripper fails to read" do
+            job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: before_code)
+
+            refute_predicate job, :valid?
+            assert_equal 1, job.errors[:before_code].size
+            assert_match(/\AFailed to parse :before_code, /, job.errors[:before_code].first)
+            assert_match(message, job.errors[:before_code].first)
+          end
+        end
+
         it "names a backslash at the end of the before_code, which only a newline after it would make valid" do
           job = RocketJob::Jobs::OnDemandBatchJob.new(code: "row", before_code: "x = 1 \\")
 

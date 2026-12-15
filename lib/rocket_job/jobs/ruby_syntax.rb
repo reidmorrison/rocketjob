@@ -14,7 +14,7 @@ module RocketJob
     class RubySyntax < Ripper
       # The exceptions that JRuby's Ripper raises for code that it fails to read, rather than report its error, see
       # .error. None on MRI.
-      RIPPER_FAILURES = (defined?(JRUBY_VERSION) ? [Java::JavaLang::IndexOutOfBoundsException] : []).freeze
+      RIPPER_FAILURES = (defined?(JRUBY_VERSION) ? [Java::JavaLang::RuntimeException] : []).freeze
       private_constant :RIPPER_FAILURES
 
       # Returns [String] the first syntax error in the supplied Ruby code, with its line, or nil when it has none.
@@ -32,13 +32,16 @@ module RocketJob
         # runs the code, where JRuby's Ripper reports it as a syntax error.
         e.message.lines.first.to_s.strip
       rescue *RIPPER_FAILURES
-        raise if code.end_with?("\n")
-
-        # JRuby's Ripper raises java.lang.ArrayIndexOutOfBoundsException for code whose last line is `=begin`, without
-        # a newline after it: an embedded document without its `=end`, which a newline leaves without one, so the code
-        # is read again ending with a newline, which reports that error. Only then, since a newline can change what code
-        # means: a backslash at its end is an error, which a newline turns into the continuation of its last line.
-        error("#{code}\n", line: line)
+        # JRuby's Ripper raises a Java exception for some code, rather than report its syntax error: such as
+        # java.lang.ArrayIndexOutOfBoundsException for code whose last line is `=begin`, without a newline after it, an
+        # embedded document without its `=end`, which a newline leaves without one, so the code is read again ending with
+        # a newline, which reports that error. First, since JRuby's compiler raises it for that code too. Otherwise the
+        # code is compiled, which finds the error, such as that of `?\x` or `@ = 1`, for which it raises
+        # java.lang.ClassCastException or java.lang.NullPointerException, also when the code is valid once it ends with
+        # a newline, which can change what code means: a backslash at its end is an error, which a newline turns into
+        # the continuation of its last line. JRuby's compiler can name a line after that of the error, such as the line
+        # after `?\x`, as it does when it runs the code.
+        (error("#{code}\n", line: line) unless code.end_with?("\n")) || syntax.compiled_error
       else
         syntax.error
       end
@@ -59,6 +62,14 @@ module RocketJob
       def error
         return @error || "syntax error" if error?
 
+        compiled_error
+      end
+
+      # Returns [String] the first syntax error that compiling the code finds, see #compile, with its line, or nil when
+      # it has none, without parsing it first, such as for code that Ripper fails to read, see .error. On JRuby,
+      # compiling code whose last line is `=begin`, without a newline after it, raises
+      # java.lang.ArrayIndexOutOfBoundsException, as its Ripper does.
+      def compiled_error
         compile
         nil
       rescue SyntaxError => e
