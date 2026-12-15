@@ -51,17 +51,30 @@ module RocketJob
     # Returns [ThrottleDefinition] the first throttle that was triggered,
     # or nil if no throttles were triggered.
     #
-    # The returned definition exposes both the filter (`extract_filter`) and the
-    # human readable reason (`extract_description`) so callers can apply the filter
-    # and persist why the job was throttled.
+    # A caller that applies the filter asks #matching_throttle_and_filter instead, since a throttle whose filter is nil
+    # or false throttles nothing.
     def matching_throttle(job, *args)
       throttles.find { |throttle| throttle.throttled?(job, *args) }
     end
 
-    # Returns the matching filter,
+    # Returns [Array(ThrottleDefinition, Object)] the first throttle that was triggered, see #matching_throttle, and the
+    # filter that it returns, see ThrottleDefinition#extract_filter, so that a worker can apply the filter and persist
+    # why the job was throttled, or nil when no throttle was triggered.
+    #
+    # Also nil when the filter of the first throttle that was triggered is nil or false, as it was in Rocket Job 6: such
+    # a throttle throttles nothing, and the throttles after it are not checked.
+    def matching_throttle_and_filter(job, *)
+      throttle = matching_throttle(job, *)
+      return unless throttle
+
+      filter = throttle.extract_filter(job, *)
+      [throttle, filter] if filter
+    end
+
+    # Returns the matching filter, see #matching_throttle_and_filter,
     # or nil if no throttles were triggered.
     def matching_filter(job, *)
-      matching_throttle(job, *)&.extract_filter(job, *)
+      matching_throttle_and_filter(job, *)&.last
     end
 
     def deep_dup

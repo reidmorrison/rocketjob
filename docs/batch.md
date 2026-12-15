@@ -1292,6 +1292,12 @@ As with simple jobs, pass a `description:` (a String, or a Proc receiving the jo
 the reason shown in Mission Control while slices are throttled. It is recorded on the job in
 `throttled_by` and cleared once slices resume processing.
 
+A `filter:` works as it does for [simple jobs](guide.html#custom-throttles), with a Proc that
+receives the job and the slice: by default the worker that found the throttle exceeded leaves out
+every job of the class until it checks again, and `:throttle_filter_id` leaves out only this job. A
+filter that returns `nil` or `false` throttles nothing: the slice is processed, as though the throttle
+was not exceeded, and the throttles defined after it are not checked.
+
 ### Processing windows
 
 `RocketJob::Batch::ThrottleWindows` restricts when slices may be processed, which is useful for a
