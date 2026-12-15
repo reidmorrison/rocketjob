@@ -216,6 +216,37 @@ module Plugins
       end
     end
 
+    # Its before_slice callback, registered after the plugin, runs within the transaction: it creates a user, then stops
+    # the job, or halts the slice callbacks, once, as `stop_with` names: "pause" pauses the job, and "abort" throws
+    # :abort. Not a field, which a worker reloads, such as once only failed slices are left.
+    class StopWithinTransactionJob < RocketJob::Job
+      include RocketJob::Batch
+      include RocketJob::Plugins::Transaction
+
+      self.destroy_on_complete = false
+      output_category
+
+      attr_accessor :stop_with
+
+      before_slice :create_and_stop
+
+      def perform(login)
+        User.create!(login: login)
+        login
+      end
+
+      private
+
+      def create_and_stop
+        return unless stop_with
+
+        User.create!(login: "before_slice")
+        event          = stop_with
+        self.stop_with = nil
+        event == "abort" ? throw(:abort) : pause!
+      end
+    end
+
     class TransactionSubclassBatchJob < CommitTransactionJob
       include RocketJob::Batch
 
@@ -389,6 +420,48 @@ module Plugins
           assert_equal "b", @job.input.first.failed_record
 
           @job.fail_on = nil
+          @job.retry!
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :completed?, -> { @job.as_document.ai }
+          assert_equal %w[a b c], User.order(:id).pluck(:login)
+          assert_equal %w[a b c], @job.output.flat_map(&:to_a)
+        end
+
+        it "rolls back what a before_slice callback changed once it paused the job, and is processed once resumed" do
+          @job           = StopWithinTransactionJob.new
+          @job.stop_with = "pause"
+          @job.upload do |records|
+            %w[a b c].each { |login| records << login }
+          end
+          @job.start
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :paused?
+          assert_equal 0, User.count, "Rolls back the user that the callback created"
+          assert_equal({"queued" => 1}, @job.slices_left)
+
+          @job.resume!
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :completed?, -> { @job.as_document.ai }
+          assert_equal %w[a b c], User.order(:id).pluck(:login)
+          assert_equal %w[a b c], @job.output.flat_map(&:to_a)
+        end
+
+        it "rolls back what a before_slice callback changed once it halted the slice callbacks, and is processed once retried" do
+          @job           = StopWithinTransactionJob.new
+          @job.stop_with = "abort"
+          @job.upload do |records|
+            %w[a b c].each { |login| records << login }
+          end
+          @job.start
+          @job.rocket_job_work(RocketJob::Worker.new, false)
+
+          assert_predicate @job, :failed?
+          assert_equal 0, User.count, "Rolls back the user that the callback created"
+          assert_equal "RocketJob::Batch::Worker::SliceHalted", @job.input.first.exception.class_name
+
           @job.retry!
           @job.rocket_job_work(RocketJob::Worker.new, false)
 
