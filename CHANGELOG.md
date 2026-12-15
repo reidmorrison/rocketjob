@@ -577,7 +577,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - `RocketJob::Jobs::ReEncrypt::RelationalJob` encrypts each value again with a random IV, and compressed, when its
   Symmetric Encryption header says that it was, rather than as `SymmetricEncryption.encrypt` does by default, which
   lost them: a value that was encrypted with a random IV, so that equal values differ, was encrypted again with the
-  fixed IV of the cipher, and a compressed value was no longer compressed.
+  fixed IV of the cipher, and a compressed value was no longer compressed. A value that an authenticated cipher, such
+  as Symmetric Encryption 5's `aes-256-gcm`, encrypted without a random IV, so that it can be queried, is encrypted
+  again without one, although its header holds its IV, as the header of every value that such a cipher encrypts
+  does: when the cipher that encrypted it returns the same value for it without a random IV.
 - Any number of Dirmon entries can leave their name out, or blank, as Mission Control's form submits it: only a name
   that is set must be unique. A second entry without a name failed validation with "Name has already been taken".
 - A Dirmon entry whose pattern is a url with a user name, such as `sftp://acme@host/archive/in/*.csv`, or with a
