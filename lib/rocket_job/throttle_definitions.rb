@@ -28,9 +28,8 @@ module RocketJob
     # Returns [ThrottleDefinition] the first throttle that was triggered,
     # or nil if no throttles were triggered.
     #
-    # The returned definition exposes both the filter (`extract_filter`) and the
-    # human readable reason (`extract_description`) so callers can apply the filter
-    # and persist why the job was throttled.
+    # A caller that applies the filter asks #matching_throttle_and_filter instead, since a throttle whose filter is nil
+    # or false throttles nothing.
     def matching_throttle(job, *args)
       throttles.find { |throttle| throttle.throttled?(job, *args) }
     end
