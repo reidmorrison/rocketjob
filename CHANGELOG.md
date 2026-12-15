@@ -518,7 +518,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   whose description cannot be saved, fails the slice that its worker still holds. The worker gave the slice back to the
   queue before it asked the throttle for its filter and description and saved the description, so another worker could
   claim the slice before the exception marked it failed, without a worker, while that worker processed it. The job could
-  then fail as though only failed slices were left.
+  then fail as though only failed slices were left. Its filter and its description now see the slice as the throttle
+  does: still running, and held by the worker.
 - The records that the block of `upload` writes before it breaks out with `break` are added to the job's
   `record_count`, as when the block ends. They were kept in the input without being counted, so that a job with no
   other upload, whose `record_count` stayed `nil`, never completed. `upload` still returns what `break` gives, as Ruby
