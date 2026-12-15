@@ -610,10 +610,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   such as a job whose `primary_schedule` or `primary_duration` was cleared in Mission Control. It never throttled
   them, since it only looked at the secondary window outside the primary one. Slices are throttled outside every
   window that has both a schedule and a duration, and never without one.
-- A batch throttle whose filter or description raises, such as a method of the job, or whose description cannot be
-  saved, fails the slice that its worker still holds. The worker gave the slice back to the queue before it asked
-  the throttle for them, so another worker could claim the slice before the exception marked it failed, without a
-  worker, while that worker processed it, and the job could fail as though only failed slices were left.
+- A batch throttle whose filter or description raises, such as a filter method of the job or a description Proc, or
+  whose description cannot be saved, fails the slice that its worker still holds. The worker gave the slice back to the
+  queue before it asked the throttle for its filter and description and saved the description, so another worker could
+  claim the slice before the exception marked it failed, without a worker, while that worker processed it. The job could
+  then fail as though only failed slices were left.
 - The records that the block of `upload` writes before it breaks out with `break` are added to the job's
   `record_count`, as when the block ends. They were kept in the input without being counted, so that a job with no
   other upload, whose `record_count` stayed `nil`, never completed. `upload` still returns what `break` gives, as Ruby

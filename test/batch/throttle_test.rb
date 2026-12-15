@@ -46,8 +46,9 @@ module Batch
       end
     end
 
-    # Its batch throttle is always exceeded, and its filter, or its description, as `raise_in` names, raises once another
-    # worker claimed the slice that the throttle saw, which another worker can once the slice is back in the queue.
+    # Its batch throttle is always exceeded, and its filter, its description, or the save of its description, as
+    # `raise_in` names, tries to claim the slice that the throttle saw for another worker, which it can only once the
+    # slice is back in the queue, then raises.
     class RaisingThrottleJob < RocketJob::Job
       include RocketJob::Batch
 
@@ -74,6 +75,12 @@ module Batch
 
         @claimed_by_other = input.next_slice("other:0")
         raise(ArgumentError, "The #{part} of the throttle failed")
+      end
+
+      # Saves the description of the throttle, unless `raise_in` names the save of the description.
+      def rocket_job_set_throttled(reason)
+        claim_and_raise("save of the description")
+        super
       end
 
       private
@@ -298,7 +305,7 @@ module Batch
       end
 
       describe "#rocket_job_work with a batch throttle that raises" do
-        %w[filter description].each do |part|
+        ["filter", "description", "save of the description"].each do |part|
           it "fails the slice that its worker still holds once the #{part} of the throttle raises" do
             raising_job = RaisingThrottleJob.new(raise_in: part)
             raising_job.upload { |stream| stream << "first" }
