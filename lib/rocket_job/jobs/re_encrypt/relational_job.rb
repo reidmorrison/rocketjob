@@ -164,18 +164,33 @@ if defined?(ActiveRecord)
             connection.update(update)
           end
 
-          # Returns [String] the supplied value encrypted again with the current key, with a random IV and compressed when
-          # it was, as its Symmetric Encryption header says, so that equal values do not become equal ciphertexts. A value
-          # without a header had neither.
+          # Returns [String] the supplied value encrypted again with the current key, compressed when it was, as its
+          # Symmetric Encryption header says, and with a random IV when it had one, see #random_iv?, so that equal values
+          # do not become equal ciphertexts, while a value encrypted without one, so that it can be queried, can still be
+          # queried. A value without a header had neither.
           def re_encrypt(encrypted_value)
             return encrypted_value if (encrypted_value == "") || encrypted_value.nil?
 
+            value  = SymmetricEncryption.decrypt(encrypted_value)
             header = SymmetricEncryption.header(encrypted_value)
             SymmetricEncryption.encrypt(
-              SymmetricEncryption.decrypt(encrypted_value),
-              random_iv: header ? !header.iv.nil? : false,
+              value,
+              random_iv: header ? random_iv?(encrypted_value, value, header) : false,
               compress:  header ? header.compressed? : false
             )
+          end
+
+          # Returns [true|false] whether the supplied encrypted value, whose decrypted value and header are supplied,
+          # was encrypted with a random IV.
+          #
+          # A value without an IV in its header was not. An authenticated cipher, such as `aes-256-gcm`, keeps the IV of
+          # every value in its header, also of a value that it encrypted without a random IV, whose IV it derives from
+          # the value, so that the value is always encrypted the same way: such a value is the one that the cipher that
+          # encrypted it returns for it again without a random IV.
+          def random_iv?(encrypted_value, value, header)
+            return false unless header.iv
+
+            header.cipher.encrypt(value, random_iv: false, compress: header.compressed?) != encrypted_value
           end
 
           # Upload the range of ids of all rows in the specified table, highest ids first, one range per slice, see

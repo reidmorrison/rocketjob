@@ -102,6 +102,48 @@ module Jobs
           job&.cleanup!
         end
 
+        it "keeps a value that an authenticated cipher encrypted without a random IV, whose header holds its IV, queryable" do
+          unless SymmetricEncryption::Cipher.method_defined?(:authenticated?)
+            skip "Symmetric Encryption #{SymmetricEncryption::VERSION} has no authenticated ciphers"
+          end
+
+          cipher            = SymmetricEncryption.cipher
+          secondary_ciphers = SymmetricEncryption.secondary_ciphers
+          begin
+            # Rotated from one aes-256-gcm key to the next, keeping the earlier keys to read what they encrypted.
+            old_key = SymmetricEncryption::Cipher.new(cipher_name: "aes-256-gcm", key: "1" * 32, iv: "1" * 12, version: 2)
+            new_key = SymmetricEncryption::Cipher.new(cipher_name: "aes-256-gcm", key: "2" * 32, iv: "2" * 12, version: 3)
+
+            SymmetricEncryption.cipher = old_key
+            compressed = SymmetricEncryption.encrypt("two", random_iv: false, compress: true)
+            connection.execute("update relational_job_users set encrypted_name = '#{compressed}' where id = 2")
+            fixed_iv = SymmetricEncryption.encrypt("four", random_iv: false)
+            connection.execute("update relational_job_users set encrypted_name = '#{fixed_iv}' where id = 4")
+            random_iv = SymmetricEncryption.encrypt("five", random_iv: true)
+            connection.execute("update relational_job_users set encrypted_name = '#{random_iv}' where id = 5")
+
+            SymmetricEncryption.cipher            = new_key
+            SymmetricEncryption.secondary_ciphers = [old_key, cipher]
+
+            job = RangesJob.create!(table_name: "relational_job_users")
+            job.perform_now
+
+            assert_predicate job, :completed?, -> { job.input.failed.first&.exception&.message }
+            values = connection.select_rows("select encrypted_name from relational_job_users order by id").flatten
+
+            assert_equal(names, values.map { |value| SymmetricEncryption.decrypt(value) })
+            assert_equal([3, 3, 3, 3, 3], values.map { |value| SymmetricEncryption.header(value).version })
+            # As the new key encrypts them without a random IV, which is what a query looks for.
+            assert_equal SymmetricEncryption.encrypt("two", random_iv: false, compress: true), values[1]
+            assert_equal SymmetricEncryption.encrypt("four", random_iv: false), values[3]
+            refute_equal SymmetricEncryption.encrypt("five", random_iv: false), values[4]
+          ensure
+            job&.cleanup!
+            SymmetricEncryption.cipher            = cipher
+            SymmetricEncryption.secondary_ciphers = secondary_ciphers
+          end
+        end
+
         describe ".encrypted_columns" do
           it "finds the encrypted columns of each table" do
             columns = RangesJob.encrypted_columns
