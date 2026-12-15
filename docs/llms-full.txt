@@ -1933,6 +1933,10 @@ committed, such as in an `after_slice` callback that was registered before the j
 plugin, and so runs outside the transaction, processes none of its records again, as in any batch
 job.
 
+A slice whose records are not processed, because a slice callback halted the slice callbacks, such as
+with `throw(:abort)`, or a `before_slice` callback stopped the job, such as with `pause!`, rolls back
+what the callbacks within its transaction changed, since they run again when the slice is processed.
+
 `ActiveRecord::Rollback` is the exception that Active Record rescues to roll a transaction back
 without an error. Raised in `perform`, it rolls back what the job, or the whole slice, changed, and
 the job completes as though `perform` had returned. In a batch job the slice is then done, so its
@@ -4276,7 +4280,8 @@ slice and batch level:
   is not supported.
 
 A `before_slice` callback that stops the job, such as with `pause!` or `fail!`, gives its slice back
-to the queue, so that the slice is processed once the job is resumed or retried.
+to the queue, so that the slice is processed once the job is resumed or retried. The `before_slice`
+callbacks after it, and the `after_slice` callbacks, do not run.
 
 A `before_slice` callback that halts the slice callbacks with `throw(:abort)`, or an `around_slice`
 callback that does not yield, keeps the records of the slice from being processed, so the slice fails
@@ -7206,6 +7211,10 @@ results of that attempt replace the output that the failed attempt stored, and w
 `RocketJob::Batch::Statistics`, the counts of the attempt that rolled back are not kept. What
 `perform` does outside the transaction, such as calling another service, is done again for the
 records before the one that failed, so make it safe to repeat.
+
+What the slice callbacks within the transaction changed is now rolled back too when one of them halts
+the slice callbacks, such as with `throw(:abort)`, or stops the job, such as with `pause!`, since
+they run again when the slice is processed. v7 committed it.
 
 A slice that v7 failed still resumes at the record that failed when it is retried on v8, since v7 did
 not save whether its transaction rolled back. When v7 put the transaction around each slice, because

@@ -1566,7 +1566,8 @@ slice and batch level:
   is not supported.
 
 A `before_slice` callback that stops the job, such as with `pause!` or `fail!`, gives its slice back
-to the queue, so that the slice is processed once the job is resumed or retried.
+to the queue, so that the slice is processed once the job is resumed or retried. The `before_slice`
+callbacks after it, and the `after_slice` callbacks, do not run.
 
 A `before_slice` callback that halts the slice callbacks with `throw(:abort)`, or an `around_slice`
 callback that does not yield, keeps the records of the slice from being processed, so the slice fails

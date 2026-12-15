@@ -1064,6 +1064,10 @@ committed, such as in an `after_slice` callback that was registered before the j
 plugin, and so runs outside the transaction, processes none of its records again, as in any batch
 job.
 
+A slice whose records are not processed, because a slice callback halted the slice callbacks, such as
+with `throw(:abort)`, or a `before_slice` callback stopped the job, such as with `pause!`, rolls back
+what the callbacks within its transaction changed, since they run again when the slice is processed.
+
 `ActiveRecord::Rollback` is the exception that Active Record rescues to roll a transaction back
 without an error. Raised in `perform`, it rolls back what the job, or the whole slice, changed, and
 the job completes as though `perform` had returned. In a batch job the slice is then done, so its

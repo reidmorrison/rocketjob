@@ -503,6 +503,10 @@ results of that attempt replace the output that the failed attempt stored, and w
 `perform` does outside the transaction, such as calling another service, is done again for the
 records before the one that failed, so make it safe to repeat.
 
+What the slice callbacks within the transaction changed is now rolled back too when one of them halts
+the slice callbacks, such as with `throw(:abort)`, or stops the job, such as with `pause!`, since
+they run again when the slice is processed. v7 committed it.
+
 A slice that v7 failed still resumes at the record that failed when it is retried on v8, since v7 did
 not save whether its transaction rolled back. When v7 put the transaction around each slice, because
 the job included `Transaction` after `RocketJob::Batch`, the changes of the records before the one
