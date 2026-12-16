@@ -7393,24 +7393,58 @@ for its other changes.
 ### Symmetric Encryption v5 is required
 
 Rocket Job v8 requires Symmetric Encryption v5, while v7.3 requires v4.6, so Symmetric Encryption is
-upgraded with Rocket Job. An existing `config/symmetric-encryption.yml` keeps working: each cipher
-names its own `cipher_name`, and one that leaves it out is still `aes-256-cbc`, so the data that it
-encrypted, in the slices of an encrypted category or in an encrypted field, stays readable.
+upgraded with Rocket Job. The data that an existing `config/symmetric-encryption.yml` encrypted, in
+the slices of an encrypted category or in an encrypted field, stays readable: each cipher names its
+own `cipher_name`, and one that leaves it out is still `aes-256-cbc`.
 
-Symmetric Encryption v5 refuses some configurations when it loads them that v4.6 accepted, such as
-a key or iv that is not the length its cipher requires, so a server that started under v7.3 can stop
-as it starts under v8. Start the application under v8 in each environment, with that environment's
-keys, before deploying there. See
-[Upgrading to v5](https://encryption.reidmorrison.com/upgrading.html#upgrading-to-v5) for its other
-changes, such as the removal of `attr_encrypted`.
+Symmetric Encryption v5 refuses some configurations when it loads them that v4.6 accepted, so a
+server that started under v7.3 can fail to start under v8:
+
+* A key or iv that is not the length its cipher requires.
+* An AWS or Google Cloud KMS key file that other users can read, or that another user owns.
+* Ciphers whose encodings cannot read each other.
+
+Start the application under v8 in each environment, with that environment's keys, before deploying
+there.
+
+Data that cannot be decrypted raises `SymmetricEncryption::DecryptionError`, where v4.6 raised
+`OpenSSL::Cipher::CipherError`, so a `#perform` that rescues `OpenSSL::Cipher::CipherError`, such as
+to skip a value that it cannot decrypt, no longer rescues it: rescue
+`SymmetricEncryption::DecryptionError` instead. `SymmetricEncryption::CipherError` is now the
+deprecated name of `SymmetricEncryption::Error`, so a `rescue SymmetricEncryption::CipherError` also
+rescues a key that is missing or not configured, and would skip every value rather than fail the
+job: rescue `SymmetricEncryption::DecryptionError` there too. See
+[Exceptions have classes of their own](https://encryption.reidmorrison.com/upgrading.html#exceptions-have-classes-of-their-own).
+
+IOStreams 3.0 reports a damaged `.enc` file that a job uploads or reads as
+`IOStreams::Errors::MissingKey` under Symmetric Encryption v5, rather than as
+`IOStreams::Errors::Corrupt`, as though its key were missing. To have each failure reported as what
+it is, register Symmetric Encryption's own format for `.enc` files, once both gems are loaded, such
+as in an initializer:
+
+~~~ruby
+IOStreams.register_extension(:enc, SymmetricEncryption::IOStreams::Format)
+~~~
+
+See [Upgrading to v5](https://encryption.reidmorrison.com/upgrading.html#upgrading-to-v5) for the
+other changes, such as the removal of `attr_encrypted`.
 
 `symmetric-encryption --generate` now writes the authenticated cipher `aes-256-gcm`, which detects
 an encrypted value that was changed, rather than decrypting it to whatever the changed bytes
 decrypt to. To move an existing application to it, add an `aes-256-gcm` key as described in
 [Upgrading to v5](https://encryption.reidmorrison.com/upgrading.html#new-configurations-are-generated-with-aes-256-gcm),
 and keep the old key as a secondary cipher, so that the slices and fields that it encrypted stay
-readable. Once the new key is the active key, the [Re-Encrypt Job](jobs.html#re-encrypt-job)
-encrypts the `encrypted_` columns of a relational database again with it.
+readable. Before the new key becomes the active key:
+
+* Check each column that holds encrypted values: an `aes-256-gcm` value can be longer, by up to 52
+  base64 characters for a value without a header, as that guide says.
+* Encrypt again the values without a header, written under `always_add_header: false`, as
+  [Key Rotation](https://encryption.reidmorrison.com/key_rotation.html) describes.
+* Stay on v8: Rocket Job v7.3 runs on Symmetric Encryption v4.6, which cannot read what
+  `aes-256-gcm` encrypts, so v7.3 servers cannot be brought back once the new key encrypts.
+
+Once the new key is the active key, the [Re-Encrypt Job](jobs.html#re-encrypt-job) encrypts the
+`encrypted_` columns of a relational database again with it.
 
 ### MongoDB commands are logged as the driver logs them
 

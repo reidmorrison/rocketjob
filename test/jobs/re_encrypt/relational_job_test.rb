@@ -121,6 +121,10 @@ module Jobs
             SymmetricEncryption.cipher = cbc_key
             unauthenticated = SymmetricEncryption.encrypt("one", random_iv: false)
             connection.execute("update relational_job_users set encrypted_name = '#{unauthenticated}' where id = 1")
+            unauthenticated_random_iv = SymmetricEncryption.encrypt("three", random_iv: true)
+            connection.execute(
+              "update relational_job_users set encrypted_name = '#{unauthenticated_random_iv}' where id = 3"
+            )
 
             SymmetricEncryption.cipher = old_key
             compressed = SymmetricEncryption.encrypt("two", random_iv: false, compress: true)
