@@ -57,6 +57,8 @@ Ruby 3.3.0 rejects some of Rocket Job's code. On JRuby that is JRuby 10.0 or lat
 before upgrading Rocket Job. It also requires Semantic Logger 6.0, which v7.3 runs on too, so
 upgrade Semantic Logger first, on v7.3, see
 [Semantic Logger v6 is required](#semantic-logger-v6-is-required).
+It requires Symmetric Encryption 5.0, which is upgraded with Rocket Job, see
+[Symmetric Encryption v5 is required](#symmetric-encryption-v5-is-required).
 
 Upgrade every server that runs workers at the same time, rather than running v7 and v8 workers
 together. A v7 worker reads the jobs that v8 saves, but ignores the options that v8 adds, such as a
@@ -618,7 +620,7 @@ needs a library that the server does not have, now stops it from starting: mark 
 
 ### Semantic Logger v6 is required
 
-Rocket Job v8 requires Semantic Logger v6, a pre-release until 6.0.0 is released. Rocket Job v7.3
+Rocket Job v8 requires Semantic Logger v6. Rocket Job v7.3
 runs on Semantic Logger v5 or v6, so upgrade Semantic Logger, and in a Rails application Rails
 Semantic Logger, to v6 on their own first, while still on v7.3, and deploy that before upgrading to
 v8, see [Upgrade Semantic Logger to v6](#upgrade-semantic-logger-to-v6). Then a problem with the new
@@ -626,12 +628,12 @@ Semantic Logger shows up on its own, before v8 also renames Rocket Job's metrics
 [Metrics follow the OpenTelemetry names](#metrics-follow-the-opentelemetry-names).
 
 Then upgrade Rocket Job. In a Rails application, keep `rails_semantic_logger` at v6: without a
-version, Bundler can choose `rails_semantic_logger` 5.3, which is not supported with Semantic Logger
-v6.
+version, Bundler can keep or choose `rails_semantic_logger` 5.3, which allows Semantic Logger v6
+but is not supported with it.
 
 ~~~ruby
 # Gemfile
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "rails_semantic_logger", "~> 6.0"
 gem "rocketjob"
 ~~~
 
@@ -644,6 +646,62 @@ on a server started with `--log_level warn`, where Semantic Logger v5 recorded i
 entry was logged. See
 [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6)
 for its other changes.
+
+### Symmetric Encryption v5 is required
+
+Rocket Job v8 requires Symmetric Encryption v5, while v7.3 requires v4.6, so Symmetric Encryption is
+upgraded with Rocket Job. The data that an existing `config/symmetric-encryption.yml` encrypted, in
+the slices of an encrypted category or in an encrypted field, stays readable: each cipher names its
+own `cipher_name`, and one that leaves it out is still `aes-256-cbc`.
+
+Symmetric Encryption v5 refuses some configurations when it loads them that v4.6 accepted, so a
+server that started under v7.3 can fail to start under v8:
+
+* A key or iv that is not the length its cipher requires.
+* An AWS or Google Cloud KMS key file that other users can read, or that another user owns.
+* Ciphers whose encodings cannot read each other.
+
+Start the application under v8 in each environment, with that environment's keys, before deploying
+there.
+
+Data that cannot be decrypted raises `SymmetricEncryption::DecryptionError`, where v4.6 raised
+`OpenSSL::Cipher::CipherError`, so a `#perform` that rescues `OpenSSL::Cipher::CipherError`, such as
+to skip a value that it cannot decrypt, no longer rescues it: rescue
+`SymmetricEncryption::DecryptionError` instead. `SymmetricEncryption::CipherError` is now the
+deprecated name of `SymmetricEncryption::Error`, so a `rescue SymmetricEncryption::CipherError` also
+rescues a key that is missing or not configured, and would skip every value rather than fail the
+job: rescue `SymmetricEncryption::DecryptionError` there too. See
+[Exceptions have classes of their own](https://encryption.reidmorrison.com/upgrading.html#exceptions-have-classes-of-their-own).
+
+IOStreams 3.0 reports a damaged `.enc` file that a job uploads or reads as
+`IOStreams::Errors::MissingKey` under Symmetric Encryption v5, rather than as
+`IOStreams::Errors::Corrupt`, as though its key were missing. To have each failure reported as what
+it is, register Symmetric Encryption's own format for `.enc` files, once both gems are loaded, such
+as in an initializer:
+
+~~~ruby
+IOStreams.register_extension(:enc, SymmetricEncryption::IOStreams::Format)
+~~~
+
+See [Upgrading to v5](https://encryption.reidmorrison.com/upgrading.html#upgrading-to-v5) for the
+other changes, such as the removal of `attr_encrypted`.
+
+`symmetric-encryption --generate` now writes the authenticated cipher `aes-256-gcm`, which detects
+an encrypted value that was changed, rather than decrypting it to whatever the changed bytes
+decrypt to. To move an existing application to it, add an `aes-256-gcm` key as described in
+[Upgrading to v5](https://encryption.reidmorrison.com/upgrading.html#new-configurations-are-generated-with-aes-256-gcm),
+and keep the old key as a secondary cipher, so that the slices and fields that it encrypted stay
+readable. Before the new key becomes the active key:
+
+* Check each column that holds encrypted values: an `aes-256-gcm` value can be longer, by up to 52
+  base64 characters for a value without a header, as that guide says.
+* Encrypt again the values without a header, written under `always_add_header: false`, as
+  [Key Rotation](https://encryption.reidmorrison.com/key_rotation.html) describes.
+* Stay on v8: Rocket Job v7.3 runs on Symmetric Encryption v4.6, which cannot read what
+  `aes-256-gcm` encrypts, so v7.3 servers cannot be brought back once the new key encrypts.
+
+Once the new key is the active key, the [Re-Encrypt Job](jobs.html#re-encrypt-job) encrypts the
+`encrypted_` columns of a relational database again with it.
 
 ### MongoDB commands are logged as the driver logs them
 
@@ -919,27 +977,26 @@ deployed.
 
 v8 requires Semantic Logger v6. v7.3 runs on Semantic Logger v5 or v6, so upgrade Semantic Logger,
 and in a Rails application Rails Semantic Logger, to v6 on their own, while still on v7.3. Deploy,
-and only then upgrade to v8. Semantic Logger v6 is a pre-release until 6.0.0 is released, which
-Bundler only chooses when the Gemfile asks for it:
+and only then upgrade to v8:
 
 ~~~ruby
 # Gemfile
-gem "semantic_logger", "~> 6.0.0.beta1"
+gem "semantic_logger", "~> 6.0"
 # Only in a Rails application:
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "rails_semantic_logger", "~> 6.0"
 gem "rocketjob", "~> 7.3"
 ~~~
 
-Upgrade `rails_semantic_logger` at the same time: without a version, Bundler can choose
-`rails_semantic_logger` 5.3, which is not supported with Semantic Logger v6. See
+Upgrade `rails_semantic_logger` at the same time: without a version, Bundler can keep or choose
+`rails_semantic_logger` 5.3, which allows Semantic Logger v6 but is not supported with it. See
 [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6),
 and in a Rails application
 [Upgrading Rails Semantic Logger to v6](https://logger.reidmorrison.com/rails-upgrading.html#upgrading-to-v6),
 for their other changes.
 
 To stay on Semantic Logger v5 for now, name it in the Gemfile, such as with
-`gem "semantic_logger", "~> 5.4"`: since v7.3 runs on either, once Semantic Logger 6.0.0 is released
-`bundle update` can otherwise move an application to v6. In a Rails application,
+`gem "semantic_logger", "~> 5.4"`: since v7.3 runs on either, `bundle update` can otherwise move an
+application to v6. In a Rails application,
 `gem "rails_semantic_logger", "~> 5.4"` keeps it on v5 too.
 
 v7.3 logs each MongoDB command itself, as a `Mongo` entry at the `debug` level with the whole
