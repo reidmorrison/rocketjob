@@ -155,11 +155,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Require IOStreams 3.0, and so Ruby 3.3 or later, which IOStreams 3.0 requires (was Ruby 3.2). Rocket Job requires
   Ruby 3.3.1 or later, since Ruby 3.3.0 raises a `SyntaxError` for an anonymous block argument passed on from inside a
   block, as Rocket Job does, which Ruby 3.2 and 3.3.1 allow.
-- Require Semantic Logger 6.0 (was 5.0), a pre-release until 6.0.0 is released, and so, in a Rails application,
-  Rails Semantic Logger 6.0. Once a metric appender is added, each metric that Rocket Job records, such as the
-  duration of each job, is recorded whatever the log level, such as on a server started with `--log_level warn`,
-  where Semantic Logger 5 recorded it only when its log entry was logged. Rocket Job 7.3 runs on Semantic Logger 5
-  or 6, so upgrade Semantic Logger first, on 7.3, see
+- Require Semantic Logger 6.0 (was 5.0), and so, in a Rails application, Rails Semantic Logger 6.0. Once a metric
+  appender is added, each metric that Rocket Job records, such as the duration of each job, is recorded whatever the
+  log level, such as on a server started with `--log_level warn`, where Semantic Logger 5 recorded it only when its
+  log entry was logged. Rocket Job 7.3 runs on Semantic Logger 5 or 6, so upgrade Semantic Logger first, on 7.3, see
   [Semantic Logger v6 is required](https://rocketjob.reidmorrison.com/upgrading.html#semantic-logger-v6-is-required).
 - Require Symmetric Encryption 5.0 (was 4.6). The data that an existing `symmetric-encryption.yml` encrypted stays
   readable, but Symmetric Encryption 5 refuses some configurations when it loads them, such as a key or iv of the

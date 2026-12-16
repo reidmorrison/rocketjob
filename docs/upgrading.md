@@ -620,7 +620,7 @@ needs a library that the server does not have, now stops it from starting: mark 
 
 ### Semantic Logger v6 is required
 
-Rocket Job v8 requires Semantic Logger v6, a pre-release until 6.0.0 is released. Rocket Job v7.3
+Rocket Job v8 requires Semantic Logger v6. Rocket Job v7.3
 runs on Semantic Logger v5 or v6, so upgrade Semantic Logger, and in a Rails application Rails
 Semantic Logger, to v6 on their own first, while still on v7.3, and deploy that before upgrading to
 v8, see [Upgrade Semantic Logger to v6](#upgrade-semantic-logger-to-v6). Then a problem with the new
@@ -628,12 +628,12 @@ Semantic Logger shows up on its own, before v8 also renames Rocket Job's metrics
 [Metrics follow the OpenTelemetry names](#metrics-follow-the-opentelemetry-names).
 
 Then upgrade Rocket Job. In a Rails application, keep `rails_semantic_logger` at v6: without a
-version, Bundler can choose `rails_semantic_logger` 5.3, which is not supported with Semantic Logger
-v6.
+version, Bundler can keep or choose `rails_semantic_logger` 5.3 or 5.4, which allow Semantic Logger
+v6 but are not supported with it.
 
 ~~~ruby
 # Gemfile
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "rails_semantic_logger", "~> 6.0"
 gem "rocketjob"
 ~~~
 
@@ -977,27 +977,26 @@ deployed.
 
 v8 requires Semantic Logger v6. v7.3 runs on Semantic Logger v5 or v6, so upgrade Semantic Logger,
 and in a Rails application Rails Semantic Logger, to v6 on their own, while still on v7.3. Deploy,
-and only then upgrade to v8. Semantic Logger v6 is a pre-release until 6.0.0 is released, which
-Bundler only chooses when the Gemfile asks for it:
+and only then upgrade to v8:
 
 ~~~ruby
 # Gemfile
-gem "semantic_logger", "~> 6.0.0.beta1"
+gem "semantic_logger", "~> 6.0"
 # Only in a Rails application:
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "rails_semantic_logger", "~> 6.0"
 gem "rocketjob", "~> 7.3"
 ~~~
 
-Upgrade `rails_semantic_logger` at the same time: without a version, Bundler can choose
-`rails_semantic_logger` 5.3, which is not supported with Semantic Logger v6. See
+Upgrade `rails_semantic_logger` at the same time: without a version, Bundler can keep or choose
+`rails_semantic_logger` 5.3 or 5.4, which allow Semantic Logger v6 but are not supported with it. See
 [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6),
 and in a Rails application
 [Upgrading Rails Semantic Logger to v6](https://logger.reidmorrison.com/rails-upgrading.html#upgrading-to-v6),
 for their other changes.
 
 To stay on Semantic Logger v5 for now, name it in the Gemfile, such as with
-`gem "semantic_logger", "~> 5.4"`: since v7.3 runs on either, once Semantic Logger 6.0.0 is released
-`bundle update` can otherwise move an application to v6. In a Rails application,
+`gem "semantic_logger", "~> 5.4"`: since v7.3 runs on either, `bundle update` can otherwise move an
+application to v6. In a Rails application,
 `gem "rails_semantic_logger", "~> 5.4"` keeps it on v5 too.
 
 v7.3 logs each MongoDB command itself, as a `Mongo` entry at the `debug` level with the whole

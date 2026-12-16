@@ -6,7 +6,7 @@
 # observability generator and Rocket Job's, just as a user would, then adds the demo's jobs and the task that
 # creates them. The dashboards that the demo shows are then those that the generators write.
 
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "rails_semantic_logger", "~> 6.0"
 gem "mongoid", "~> 9.1"
 gem "rocketjob", path: File.expand_path("..", __dir__)
 
