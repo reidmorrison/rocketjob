@@ -57,6 +57,8 @@ Ruby 3.3.0 rejects some of Rocket Job's code. On JRuby that is JRuby 10.0 or lat
 before upgrading Rocket Job. It also requires Semantic Logger 6.0, which v7.3 runs on too, so
 upgrade Semantic Logger first, on v7.3, see
 [Semantic Logger v6 is required](#semantic-logger-v6-is-required).
+It requires Symmetric Encryption 5.0, which is upgraded with Rocket Job, see
+[Symmetric Encryption v5 is required](#symmetric-encryption-v5-is-required).
 
 Upgrade every server that runs workers at the same time, rather than running v7 and v8 workers
 together. A v7 worker reads the jobs that v8 saves, but ignores the options that v8 adds, such as a
@@ -644,6 +646,28 @@ on a server started with `--log_level warn`, where Semantic Logger v5 recorded i
 entry was logged. See
 [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6)
 for its other changes.
+
+### Symmetric Encryption v5 is required
+
+Rocket Job v8 requires Symmetric Encryption v5, while v7.3 requires v4.6, so Symmetric Encryption is
+upgraded with Rocket Job. An existing `config/symmetric-encryption.yml` keeps working: each cipher
+names its own `cipher_name`, and one that leaves it out is still `aes-256-cbc`, so the data that it
+encrypted, in the slices of an encrypted category or in an encrypted field, stays readable.
+
+Symmetric Encryption v5 refuses some configurations when it loads them that v4.6 accepted, such as
+a key or iv that is not the length its cipher requires, so a server that started under v7.3 can stop
+as it starts under v8. Start the application under v8 in each environment, with that environment's
+keys, before deploying there. See
+[Upgrading to v5](https://encryption.reidmorrison.com/upgrading.html#upgrading-to-v5) for its other
+changes, such as the removal of `attr_encrypted`.
+
+`symmetric-encryption --generate` now writes the authenticated cipher `aes-256-gcm`, which detects
+an encrypted value that was changed, rather than decrypting it to whatever the changed bytes
+decrypt to. To move an existing application to it, add an `aes-256-gcm` key as described in
+[Upgrading to v5](https://encryption.reidmorrison.com/upgrading.html#new-configurations-are-generated-with-aes-256-gcm),
+and keep the old key as a secondary cipher, so that the slices and fields that it encrypted stay
+readable. Once the new key is the active key, the [Re-Encrypt Job](jobs.html#re-encrypt-job)
+encrypts the `encrypted_` columns of a relational database again with it.
 
 ### MongoDB commands are logged as the driver logs them
 

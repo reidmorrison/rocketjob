@@ -161,6 +161,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   where Semantic Logger 5 recorded it only when its log entry was logged. Rocket Job 7.3 runs on Semantic Logger 5
   or 6, so upgrade Semantic Logger first, on 7.3, see
   [Semantic Logger v6 is required](https://rocketjob.reidmorrison.com/upgrading.html#semantic-logger-v6-is-required).
+- Require Symmetric Encryption 5.0 (was 4.6). An existing `symmetric-encryption.yml` keeps working, and the data it
+  encrypted stays readable, but Symmetric Encryption 5 refuses some configurations when it loads them, such as a key
+  or iv of the wrong length, so that a server that started under 4.6 can stop as it starts. Rocket Job 7.3 requires
+  Symmetric Encryption 4.6, so it is upgraded with Rocket Job, see
+  [Symmetric Encryption v5 is required](https://rocketjob.reidmorrison.com/upgrading.html#symmetric-encryption-v5-is-required).
 - Rocket Job no longer changes how the MongoDB driver logs its commands. It replaced the driver's line as a command
   starts and its line as it completes with one `Mongo` debug entry, with its duration and the whole command, for
   every client of the process, which kept Rails Semantic Logger 6 from logging its own structured entry for each

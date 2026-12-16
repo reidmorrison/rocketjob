@@ -96,25 +96,29 @@ module Jobs
           headers = values.map { |value| SymmetricEncryption.header(value) }
 
           assert_equal(names, values.map { |value| SymmetricEncryption.decrypt(value) })
-          assert_equal([true, true, true, false, true], headers.map { |header| !header.iv.nil? })
+          # Only the value encrypted without a random IV is the one that the cipher returns for it without one again,
+          # so that it can still be queried.
+          random_ivs = values.zip(names, headers).map do |value, name, header|
+            SymmetricEncryption.encrypt(name, random_iv: false, compress: header.compressed?) != value
+          end
+
+          assert_equal [true, true, true, false, true], random_ivs
           assert_equal [false, true, false, false, false], headers.map(&:compressed?)
         ensure
           job&.cleanup!
         end
 
         it "keeps a value that an authenticated cipher encrypted without a random IV, whose header holds its IV, queryable" do
-          unless SymmetricEncryption::Cipher.method_defined?(:authenticated?)
-            skip "Symmetric Encryption #{SymmetricEncryption::VERSION} has no authenticated ciphers"
-          end
-
           cipher            = SymmetricEncryption.cipher
           secondary_ciphers = SymmetricEncryption.secondary_ciphers
           begin
-            # Rotated from the test cipher, aes-128-cbc, to an aes-256-gcm key, and then to the next, keeping the earlier
-            # keys to read what they encrypted.
-            old_key = SymmetricEncryption::Cipher.new(cipher_name: "aes-256-gcm", key: "1" * 32, iv: "1" * 12, version: 2)
-            new_key = SymmetricEncryption::Cipher.new(cipher_name: "aes-256-gcm", key: "2" * 32, iv: "2" * 12, version: 3)
+            # Rotated from an aes-128-cbc key to an aes-256-gcm key, and then to the next, keeping the earlier keys to
+            # read what they encrypted.
+            cbc_key = SymmetricEncryption::Cipher.new(cipher_name: "aes-128-cbc", key: "1" * 16, iv: "1" * 16, version: 2)
+            old_key = SymmetricEncryption::Cipher.new(cipher_name: "aes-256-gcm", key: "2" * 32, iv: "2" * 12, version: 3)
+            new_key = SymmetricEncryption::Cipher.new(cipher_name: "aes-256-gcm", key: "3" * 32, iv: "3" * 12, version: 4)
 
+            SymmetricEncryption.cipher = cbc_key
             unauthenticated = SymmetricEncryption.encrypt("one", random_iv: false)
             connection.execute("update relational_job_users set encrypted_name = '#{unauthenticated}' where id = 1")
 
@@ -127,7 +131,7 @@ module Jobs
             connection.execute("update relational_job_users set encrypted_name = '#{random_iv}' where id = 5")
 
             SymmetricEncryption.cipher            = new_key
-            SymmetricEncryption.secondary_ciphers = [old_key, cipher]
+            SymmetricEncryption.secondary_ciphers = [old_key, cbc_key, cipher]
 
             job = RangesJob.create!(table_name: "relational_job_users")
             job.perform_now
@@ -136,7 +140,7 @@ module Jobs
             values = connection.select_rows("select encrypted_name from relational_job_users order by id").flatten
 
             assert_equal(names, values.map { |value| SymmetricEncryption.decrypt(value) })
-            assert_equal([3, 3, 3, 3, 3], values.map { |value| SymmetricEncryption.header(value).version })
+            assert_equal([4, 4, 4, 4, 4], values.map { |value| SymmetricEncryption.header(value).version })
             # Those encrypted without a random IV as the new key encrypts them without one, which is what a query looks
             # for, and the others with a random IV.
             assert_equal SymmetricEncryption.encrypt("one", random_iv: false), values[0]
