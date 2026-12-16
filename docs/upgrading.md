@@ -628,8 +628,8 @@ Semantic Logger shows up on its own, before v8 also renames Rocket Job's metrics
 [Metrics follow the OpenTelemetry names](#metrics-follow-the-opentelemetry-names).
 
 Then upgrade Rocket Job. In a Rails application, keep `rails_semantic_logger` at v6: without a
-version, Bundler can keep or choose `rails_semantic_logger` 5.3 or 5.4, which allow Semantic Logger
-v6 but are not supported with it.
+version, Bundler can keep or choose `rails_semantic_logger` 5.3, which allows Semantic Logger v6
+but is not supported with it.
 
 ~~~ruby
 # Gemfile
@@ -988,7 +988,7 @@ gem "rocketjob", "~> 7.3"
 ~~~
 
 Upgrade `rails_semantic_logger` at the same time: without a version, Bundler can keep or choose
-`rails_semantic_logger` 5.3 or 5.4, which allow Semantic Logger v6 but are not supported with it. See
+`rails_semantic_logger` 5.3, which allows Semantic Logger v6 but is not supported with it. See
 [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6),
 and in a Rails application
 [Upgrading Rails Semantic Logger to v6](https://logger.reidmorrison.com/rails-upgrading.html#upgrading-to-v6),
